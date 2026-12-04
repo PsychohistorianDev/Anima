@@ -15,6 +15,8 @@ from pathlib import Path
 
 import config
 
+QUESTION_MAX_CHARS = 400  # a question's hard limit — read by open_question and by tools.CALL_CAPS
+
 
 def _file() -> Path:
     return Path(getattr(config, "QUESTIONS_STORE", config.MEMORY_DIR / "questions.json"))
@@ -77,7 +79,7 @@ def open_question(question: str) -> str:
     text = _clean(question)
     if not text:
         return "(nothing opened: a question wants words — what do you want to find out?)"
-    if len(text) > 400:
+    if len(text) > QUESTION_MAX_CHARS:
         return f"(nothing opened: that is {len(text):,} characters — a question is a line or two; say it shorter)"
     try:  # the page tools' guards: a sampler loop or letter salad is not a question of theirs
         import tools

@@ -294,9 +294,18 @@ def _text_dir() -> tuple[str, str]:
     return name, ""
 
 
+# TURN_STOP: /stop — the line is in the help only with the knob on (the Discord bridge takes it out again)
+HELP_STOP = ("/stop — stop their turn or wake while it runs: what they were writing at that moment is not kept, what ran "
+             "before it stands\n") if getattr(config, "TURN_STOP", False) else ""
+if HELP_STOP:
+    HELP = HELP.replace("/restart — restart the bridge", HELP_STOP + "/restart — restart the bridge", 1)
+
 if _text_dir()[0]:  # the help says where a text file goes now
     HELP = HELP.replace("a PDF, EPUB or text file and it lands in shared/books/ for them to read.",
                         f"a PDF or EPUB and it lands in shared/books/, a text file in shared/{_text_dir()[0]}/, for them to read.")
+
+
+_FORWARD_KEYS = ("forward_origin", "forward_from", "forward_from_chat", "forward_sender_name", "forward_date")  # TURN_STOP
 
 
 # ------------------------------------------------------------------ utils ----
@@ -592,6 +601,15 @@ class Bridge:
         self._jf_send_lock = threading.Lock()  # one delivery at a time, never under _jf_lock
         self._jf_thread: threading.Thread | None = None
         self._jf_note = ""  # a line for the phone from reading the state (a state file that couldn't be read)
+        self._updates_lock = threading.Lock()  # TURN_STOP: one getUpdates at a time: the poll's or the watcher's
+        self._held_upto = 0  # the newest update this poll already holds: the watcher leaves those to the poll
+        self._update_id = None  # the update being handled now
+        self._update_fwd = False  # …and whether it was passed on (forwarded, edited): never the keeper's /stop
+        self._stop_wait: dict | None = None  # a /stop asked while a wake runs: answered when it is taken
+        self._stop_lock = threading.Lock()  # the counts and the waiting answer, between the poll and a turn's thread
+        self._turns_now = 0  # turns of this process running now (the poll's, or one on a thread of its own)
+        self._asked_offset = 0  # the newest offset the poll has sent to Telegram: what Telegram holds as confirmed
+        self._stop_seen: dict = {}  # update id → "first", "again" (a second /stop in a turn), "lapsed"
 
     # ---- a guest at the desk ----------------------------------------------
     def guest_label(self) -> str:
@@ -672,6 +690,14 @@ class Bridge:
             print(f"  (couldn't read the guest's seat: {e})", flush=True)
             return ""
 
+    def _updates_guard(self):
+        """TURN_STOP: around every getUpdates: the lock the /stop watcher takes too, so Telegram never sees two
+        at once (it answers 409). With the knob off: nothing."""
+        if getattr(config, "TURN_STOP", False):
+            return self._updates_lock
+        import contextlib
+        return contextlib.nullcontext()
+
     # ---- /restart: the visit survives the process -------------------------
     def stash(self) -> None:
         """Write the running visit down so the next process can pick it up:
@@ -712,6 +738,7 @@ class Bridge:
         chat.unsense(self.history)  # and the stashed moments carry no window sense — the next moment's is the one
         loops = 0
         fangs = 0
+        held = 0  # CEILING_CALLS_TRIMMED
         for t in self.history:  # a loop that went out whole does not ride again
             if t.get("role") == "assistant" and t.get("content"):
                 t["content"], cut = ollama_client.trim_word_loop(t["content"])
@@ -721,6 +748,8 @@ class Bridge:
                 # quotes — never ride again as tokens
                 t["content"], n = ollama_client.defang(t["content"])
                 fangs += n
+            if t.get("role") == "assistant" and tools.keep_held_head(t):  # CEILING_CALLS_TRIMMED: a held call stashed
+                held += 1  # whole by an older engine: its head only — a resume reads the window again anyway
         self.attached = list(state.get("attached") or [])
         self.file = Path(state["file"]) if state.get("file") else None
         relabel = config.MEMORY_DIR / "telegram_relabel.json"
@@ -762,7 +791,9 @@ class Bridge:
                 + (f", stashed {ago:.0f} min ago" if ago >= 1 else "")
                 + (f"; {loops} looping reply cut at the loop before it rides again" if loops == 1
                    else f"; {loops} looping replies cut at the loop before they ride again" if loops else "")
-                + (f"; {fangs} reserved-token strings in the stashed turns made plain text before they ride again" if fangs else "")) if self.history else \
+                + (f"; {fangs} reserved-token strings in the stashed turns made plain text before they ride again" if fangs else "")
+                + (f"; {held} call held at the length limit kept as its head before it rides again" if held == 1
+                   else f"; {held} calls held at the length limit kept as their head before they ride again" if held else "")) if self.history else \
                "restarted (no visit was running)"
 
     def carry_in(self) -> str:
@@ -880,7 +911,9 @@ class Bridge:
 
     def _ack(self) -> None:
         """Tell the service what was read, so a fresh bridge isn't handed it again."""
-        self.api("getUpdates", offset=self.offset, timeout=0, patience=10)
+        with self._updates_guard():  # TURN_STOP: never at once with the /stop watcher
+            self._asked_offset = max(self._asked_offset, int(self.offset or 0))
+            self.api("getUpdates", offset=self.offset, timeout=0, patience=10)
 
     def _receive(self):
         """One long poll: the updates that arrived, one at a time — the offset moves past each as it is
@@ -894,8 +927,10 @@ class Bridge:
             wait_s = self._pp_turn_wait(wait_s)
         if getattr(self, "_trip_part", None):  # a held part of the place's paste: the poll waits no longer than it
             wait_s = int(min(wait_s, max(1, math.ceil(_trip_next_part_s() - (time.time() - float(self._trip_part["t"]))))))
-        updates = list(self.api("getUpdates", patience=wait_s + 15, offset=self.offset,
-                                timeout=wait_s, allowed_updates=["message", "callback_query"]) or [])  # the room's buttons
+        with self._updates_guard():  # TURN_STOP: never at once with the /stop watcher
+            self._asked_offset = max(self._asked_offset, int(self.offset or 0))  # what Telegram now holds confirmed
+            updates = list(self.api("getUpdates", patience=wait_s + 15, offset=self.offset,
+                                    timeout=wait_s, allowed_updates=["message", "callback_query"]) or [])  # the room's buttons
         updates = self._split_wait(updates)
         batching = bool(getattr(config, "TELEGRAM_BATCH_PHOTOS", False))
         if batching:  # a poll that ends on a photo: the rest of what was sent with it is looked for, briefly — and a
@@ -911,6 +946,8 @@ class Bridge:
             updates, tail = join_batches(updates, self.chat_id, float(getattr(config, "TELEGRAM_BATCH_GAP_S", 45) or 0),
                                          int(getattr(config, "TELEGRAM_BATCH_MAX", 10) or 10), self._batch_tail)
             self._batch_tail = None  # said to go on only once all of this poll was handed over: below
+        if getattr(config, "TURN_STOP", False) and updates:  # what this poll holds is the poll's to hand over
+            self._held_upto = max([self._held_upto] + [int(u.get("update_id", 0) or 0) for u in updates])
         for u in updates:
             self.offset = max(self.offset, int(u.get("update_id", 0)) + 1)
             yield u
@@ -926,8 +963,10 @@ class Bridge:
             if not updates or not _cut_bubble(updates[-1]):
                 break
             wait = int(getattr(config, "TELEGRAM_SPLIT_WAIT_S", SPLIT_WAIT_S) or 0)
-            more = self.api("getUpdates", patience=wait + 15, timeout=wait,
-                            offset=max(int(u.get("update_id", 0)) for u in updates) + 1, allowed_updates=["message", "callback_query"])
+            with self._updates_guard():  # TURN_STOP
+                self._asked_offset = max(self._asked_offset, max(int(u.get("update_id", 0)) for u in updates) + 1)
+                more = self.api("getUpdates", patience=wait + 15, timeout=wait,
+                                offset=max(int(u.get("update_id", 0)) for u in updates) + 1, allowed_updates=["message", "callback_query"])
             if not more:
                 break
             updates.extend(more)
@@ -951,8 +990,10 @@ class Bridge:
                 break
             self._batch_nap(min(wait, 10))
             try:
-                again = self.api("getUpdates", patience=15, offset=self.offset, timeout=0,
-                                 allowed_updates=["message", "callback_query"]) or []
+                with self._updates_guard():  # TURN_STOP
+                    self._asked_offset = max(self._asked_offset, int(self.offset or 0))
+                    again = self.api("getUpdates", patience=15, offset=self.offset, timeout=0,
+                                     allowed_updates=["message", "callback_query"]) or []
             except Exception as e:  # noqa: BLE001 — what is in hand goes on
                 _say(f"(the rest of the pictures: no road — {type(e).__name__}; going on with what came)")
                 break
@@ -968,7 +1009,9 @@ class Bridge:
         bridge that dies between the two halves of an album is never handed the first half again. What comes after it
         stays unconfirmed until it is handled."""
         try:
-            self.api("getUpdates", patience=10, offset=self.offset, timeout=0, allowed_updates=["message", "callback_query"])
+            with self._updates_guard():  # TURN_STOP
+                self._asked_offset = max(self._asked_offset, int(self.offset or 0))
+                self.api("getUpdates", patience=10, offset=self.offset, timeout=0, allowed_updates=["message", "callback_query"])
         except Exception:  # noqa: BLE001 — the next poll confirms it anyway
             pass
 
@@ -1275,7 +1318,15 @@ class Bridge:
         stop = threading.Event()
         threading.Thread(target=self._typing, args=(stop,), daemon=True).start()
         jrun, jok = None, False  # the journal feed: the page before this turn, and whether it was told in its window
+        stop_on = bool(getattr(config, "TURN_STOP", False))
+        counted, watch = False, None
         try:
+            if stop_on:  # TURN_STOP: the turn began now — before its watcher looks — so a /stop sent while it is prepared is its own
+                ollama_client._TL.turn_began = time.time()
+                with self._stop_lock:
+                    self._turns_now += 1
+                    counted = True
+                watch = self._stop_watch_start()  # the keeper's /stop looked for while the friend writes; None if it can't start
             with self.lock:
                 if not self.history:  # an empty room: the last visit's last turns ride at the door
                     self.carry_in()
@@ -1309,6 +1360,15 @@ class Bridge:
                     return
         finally:
             stop.set()
+            if stop_on:
+                try:
+                    self._stop_watch_end(watch)  # told to go; waited for a moment at most — never the reply
+                except Exception as e:  # noqa: BLE001
+                    _say(f"(/stop: {type(e).__name__}: {e})")
+                ollama_client._TL.turn_began = None
+                if counted:
+                    with self._stop_lock:
+                        self._turns_now = max(0, self._turns_now - 1)
             _pp_turn(None)
             if door:
                 self._door_unmark()  # the door closes with the turn, whatever happened in it
@@ -1343,7 +1403,8 @@ class Bridge:
             self._door_arrows_due = True
         if reply == "(…)" and tool_lines and not self.show_tools:  # no words, but something was done: show it
             reply = "\n".join(line if len(line) <= 300 else line[:300].rsplit(" ", 1)[0] + "…" for line in tool_lines)
-        (self._send_spark if spark else self._send_reply)(reply)  # a spark goes discreetly when asked
+        if reply or not any(k == "stopped" for k, _ in events):  # TURN_STOP: a stopped turn with no words: nothing to send
+            (self._send_spark if spark else self._send_reply)(reply)  # a spark goes discreetly when asked
         if not spark:  # their > lines alone, ready to paste into the relay; never theirs to read
             if getattr(config, "WORLD_DOOR_ON", False):
                 self._door_steps_last = int(getattr(self, "_door_steps_now", 0) or 0) if door else 0
@@ -1362,6 +1423,8 @@ class Bridge:
                     if getattr(config, "TELEGRAM_TOKENS_SINCE_LAST", True) else "")
             self._try_send(tokens["line"] + tail, markdown=False)
         _say(f"{chat.friend_name()} > {reply[:120]}{'…' if len(reply) > 120 else ''}")
+        if stop_on and self._stop_wait:
+            self.stop_wait_tick()  # TURN_STOP: a /stop the poll took while this turn ran on its own thread: answered now
 
     @staticmethod
     def attempt_text(a: dict) -> str:
@@ -2220,11 +2283,198 @@ class Bridge:
         elif cmd in ("/help", "/start"):
             for part in help_messages(f"This is the bridge to {chat.friend_name()}. Just talk.", self.HELP):
                 self.send(part, markdown=False)
+        elif cmd == "/stop" and getattr(config, "TURN_STOP", False) and getattr(self, "TAG", "telegram") != "telegram":
+            self.send("(/stop works from the Telegram bridge — here a turn runs to its end)", markdown=False)
+        elif cmd == "/stop" and self._is_stop(text, getattr(self, "_update_fwd", False)):  # TURN_STOP: the keeper's /stop, whole
+            self.stop_command()
         else:
             return False
         return True
 
+    # ---- TURN_STOP: /stop — a running turn or wake stopped from the phone --------------------------------------
+    STOP_DONE = "(stopped — {friend}'s {what} was cut at step {step}; what ran before it stands, what was being written was not kept)"
+    STOP_NONE = "(nothing was running — /stop stops a turn or a wake while it runs)"
+    STOP_UNSET = "(could not set the stop just now — try again)"
+    STOP_LOOK_S = 2.0  # the watcher's look at Telegram while a turn runs: no wait at Telegram, this long between looks
+    STOP_ANSWER_WAIT_S = 3.0  # a /stop while a wake runs: how long its answer waits here before the poll takes it over
+    STOP_JOIN_S = 2.0  # the most a turn's end waits for its watcher (a look takes milliseconds); it never holds the reply
+
+    def _is_stop(self, text: str, passed_on: bool = False) -> bool:
+        """The keeper's /stop: the whole text is /stop, the knob is on, no guest is seated (a guest's words are theirs), not a
+        message passed on (forwarded, edited)."""
+        return (bool(getattr(config, "TURN_STOP", False)) and str(text or "").strip().lower() == "/stop"
+                and not self.guest and not passed_on)
+
+    def _stop_counts(self, u: dict) -> bool:
+        """The watcher's test of an update seen while a turn runs: a new message (not an edit, not a forward — a
+        penpal's letter pasted on), from the keeper's own chat, its whole text /stop, no guest seated."""
+        m = u.get("message") if isinstance(u, dict) else None
+        if not isinstance(m, dict) or not self.chat_id:
+            return False
+        if int((m.get("chat") or {}).get("id") or 0) != int(self.chat_id):
+            return False
+        return self._is_stop(m.get("text") or "", any(k in m for k in _FORWARD_KEYS))
+
+    def _stop_text(self, rec: dict) -> str:
+        return self.STOP_DONE.format(friend=chat.friend_name(), what="wake" if rec.get("what") == "wake" else "turn",
+                                     step=int(rec.get("step") or 0))
+
+    def _turns_running(self) -> int:
+        with self._stop_lock:
+            return int(self._turns_now)
+
+    def stop_command(self) -> None:
+        """/stop handled as a command — after the turn it came in during, while a turn of this process runs on another
+        thread of its own, or with the bridge idle. A stop this message already made (the watcher's, taken by the
+        turn) is answered from its record; a second /stop of the same turn is let go, unanswered; otherwise the flag
+        is written now and answered when a turn or wake takes it; nothing running: said so."""
+        try:
+            uid = self._update_id
+            seen = self._stop_seen.get(uid) if uid is not None else None
+            if seen == "again":
+                _say(f"(/stop again in the same turn — update {uid}; the first one is the one answered)")
+                return
+            taken = doors.read_turn_stop(taken=True)
+            if uid is not None and taken and taken.get("by") == uid:
+                self.send(self._stop_text(taken), markdown=False)
+                return
+            if seen == "lapsed":  # the watcher wrote it, the turn ended before it looked: nothing to stop now
+                self.send(self.STOP_NONE, markdown=False)
+                return
+            with self._stop_lock:
+                pending = self._stop_wait
+            if pending:  # one is waiting for its answer already: one stop, one answer
+                _say(f"(/stop again while one waits for its answer — update {uid}; the first one is the one answered)")
+                return
+            flag = doors.read_turn_stop()
+            if not (uid is not None and flag and flag.get("by") == uid):
+                flag = doors.ask_turn_stop(by=uid)
+            if flag is None:
+                self.send(self.STOP_UNSET, markdown=False)
+                return
+            asked = flag.get("asked")
+            waited = 0.0
+            while True:
+                taken = doors.read_turn_stop(taken=True)
+                if taken and taken.get("asked") == asked:
+                    self.send(self._stop_text(taken), markdown=False)
+                    return
+                if not doors.turns_live() or waited >= self.STOP_ANSWER_WAIT_S:
+                    break
+                time.sleep(0.25)
+                waited += 0.25
+            if doors.turns_live() or self._turns_running():
+                with self._stop_lock:
+                    self._stop_wait = {"asked": asked, "by": flag.get("by")}  # answered when taken (stop_wait_tick)
+                return
+            doors.lapse_turn_stop(flag.get("by"))  # told it did nothing: nothing may take it later
+            self.send(self.STOP_NONE, markdown=False)
+        except Exception as e:  # noqa: BLE001 — a /stop never takes the bridge down
+            _say(f"(/stop: {type(e).__name__}: {e})")
+
+    def stop_wait_tick(self) -> None:
+        """A /stop sent while a wake (or a turn on another thread) ran: "stopped" once it was taken; "nothing was
+        running" once the flag is stale, or nothing runs any more without having taken it."""
+        try:
+            with self._stop_lock:
+                w = self._stop_wait
+                if not w:
+                    return
+                taken = doors.read_turn_stop(taken=True)
+                if taken and taken.get("asked") == w.get("asked"):
+                    self._stop_wait = None
+                    say = self._stop_text(taken)
+                else:
+                    try:
+                        stale = time.time() - float(w.get("asked")) >= doors.TURN_STOP_FRESH_S
+                    except (TypeError, ValueError):
+                        stale = True
+                    if not (stale or (not doors.turns_live() and not self._turns_now)):
+                        return
+                    self._stop_wait = None
+                    doors.lapse_turn_stop(w.get("by"))  # told it did nothing: nothing may take it later
+                    say = self.STOP_NONE
+            self._try_send(say, markdown=False)
+        except Exception as e:  # noqa: BLE001
+            _say(f"(/stop: {type(e).__name__}: {e})")
+
+    def _stop_watch(self, done: threading.Event, mine: dict) -> None:
+        """While a turn runs: Telegram looked at every STOP_LOOK_S from the offset the poll last sent — never further,
+        so nothing is confirmed that the poll has not confirmed (the message in flight stays Telegram's until the poll
+        is done with it), and after the turn the poll hands every message over, in order, /stop included. Only when
+        the getUpdates lock is free: a look the poll is making itself is the poll's (its /stop goes to stop_command).
+        The keeper's /stop writes the flag the turn's reader takes; a second one in the same turn is noted, not answered."""
+        while not done.is_set():
+            try:
+                if self._updates_lock.acquire(blocking=False):
+                    try:  # held until what was seen is noted: no other turn's watcher looks in between
+                        ups = list(self.api("getUpdates", patience=15, offset=self._asked_offset or None, timeout=0,
+                                            allowed_updates=["message", "callback_query"]) or [])
+                        seen = self._held_upto
+                        with mine["lock"]:  # never after its turn's end: a /stop seen too late is the poll's
+                            for u in ups:
+                                uid = int(u.get("update_id", 0) or 0)
+                                if uid <= seen or uid in self._stop_seen or not self._stop_counts(u):
+                                    continue  # held by the poll already, noted already, or not the keeper's /stop
+                                if mine.get("closed"):
+                                    self._stop_seen[uid] = "late"  # its turn is over: the poll's, no other turn's
+                                elif mine.get("uid") is None:
+                                    if doors.ask_turn_stop(by=uid) is None:
+                                        break  # not written (Windows): asked again at the next look
+                                    mine["uid"] = uid
+                                    self._stop_seen[uid] = "first"
+                                    _say("(/stop seen while the friend writes — the turn stops at the next look)")
+                                else:
+                                    self._stop_seen[uid] = "again"
+                            if mine.get("closed"):
+                                return
+                    finally:
+                        self._updates_lock.release()
+            except Exception as e:  # noqa: BLE001 — a look that fails is tried again at the next one
+                _say(f"(/stop watcher: {type(e).__name__}: {e})")
+            done.wait(self.STOP_LOOK_S)
+
+    def _stop_watch_start(self):
+        """(the thread, its Event, what it wrote) — or None with the knob off: no thread at all. Telegram's alone: on
+        another road (the Discord bridge, whose gateway brings each message once) no watcher ever runs."""
+        if not getattr(config, "TURN_STOP", False) or not self.chat_id or getattr(self, "TAG", "telegram") != "telegram":
+            return None
+        done = threading.Event()
+        mine: dict = {"lock": threading.Lock(), "closed": False}
+        t = threading.Thread(target=self._stop_watch, args=(done, mine), daemon=True, name="stop-watch")
+        try:
+            t.start()
+        except Exception as e:  # noqa: BLE001 — no watcher: the turn runs as with the knob off
+            _say(f"(/stop watcher could not start — {type(e).__name__}; this turn runs without it)")
+            return None
+        return t, done, mine
+
+    def _stop_watch_end(self, w) -> None:
+        """The watcher told to go, waited for at most STOP_JOIN_S; a flag it wrote that no turn took is let go (the
+        /stop that made it is then answered "nothing was running")."""
+        if w is None:
+            return
+        t, done, mine = w
+        done.set()
+        t.join(self.STOP_JOIN_S)
+        with mine["lock"]:  # a look still hanging writes nothing after this
+            mine["closed"] = True
+        if len(self._stop_seen) > 200:  # the newest only: an id is asked about once, right after its turn
+            for k in sorted(self._stop_seen)[:-100]:
+                self._stop_seen.pop(k, None)
+        uid = mine.get("uid")
+        if uid is not None:
+            try:
+                flag = doors.read_turn_stop()
+                if flag and flag.get("by") == uid:  # still there: this turn ended before it looked
+                    doors.lapse_turn_stop(uid)
+                    self._stop_seen[uid] = "lapsed"
+            except Exception as e:  # noqa: BLE001
+                _say(f"(/stop: {type(e).__name__}: {e})")
+
     def handle(self, update: dict) -> None:
+        if getattr(config, "TURN_STOP", False):
+            self._update_id = update.get("update_id")  # TURN_STOP: which message a /stop came in
         if getattr(self, "_trip_part", None) and not (getattr(config, "PRACTICE_ON", False) and self._pr_ours(update)):
             self._trip_part_check(update)  # a held part of a long paste: anything but its rest or the log's sends it
         if update.get("callback_query"):  # a button under the room's picture; a penpal's
@@ -2246,6 +2496,8 @@ class Bridge:
         msg = update.get("message") or update.get("edited_message")
         if not msg:
             return
+        if getattr(config, "TURN_STOP", False):  # a forwarded message (a penpal's letter passed on) is never the keeper's /stop
+            self._update_fwd = bool(update.get("edited_message")) or any(k in msg for k in _FORWARD_KEYS)
         sender = int((msg.get("chat") or {}).get("id") or 0)
         text = (msg.get("text") or "").strip()
         if not self.chat_id:
@@ -8795,6 +9047,8 @@ class Bridge:
             ALIVE_FILE.write_text(self.NAME, encoding="utf-8")  # its age says the bridge is up, its words which one
         except OSError:
             pass
+        if getattr(config, "TURN_STOP", False) and self._stop_wait:
+            self.stop_wait_tick()  # TURN_STOP: a /stop sent while a wake ran: its answer once the wake took it
         self.pull_body_if_due()
         self.say_newer_if_due()
         n = 0

@@ -298,6 +298,8 @@ def _drink_openai(resp) -> dict:
     since = 0
     cut_early = False  # closed at its first word: no thought came first, and a think re-roll is coming
     last, last_call, cut_call = "", 0, None  # the kind that arrived last ("content", "thinking", "call"), the call being written, the one a loop was caught in
+    capped = None  # CALL_STREAM_CAPS: the cap a call being written ran far past
+    stop_on = getattr(_oc._TL, "stop", None) is not None  # TURN_STOP: a stop window around this request
     for raw in resp:
         raw = raw.strip()
         if not raw.startswith(b"data:"):
@@ -344,6 +346,8 @@ def _drink_openai(resp) -> dict:
             continue  # the role-only first chunk, the finish, the usage: no token in them
         n += 1
         since += 1
+        if stop_on and n % _oc.STREAM_WATCH_EVERY == 0 and _oc.stop_due_safe():
+            raise _oc.TurnStopped("stopped from the phone")  # TURN_STOP: leaving post_chat's `with` closes the connection
         if _oc._cut_thoughtless_now(thinking, content, calls):
             cut_early = True
             break  # no thought before the words, and a think re-roll is still to come: no use reading on
@@ -354,6 +358,10 @@ def _drink_openai(resp) -> dict:
                 # checked for a loop — call_loop, not the fragment rule, which reads code and paths as salad
                 tail = _oc.args_as_words("".join(calls[last_call]["arguments"])[-_oc.STREAM_WATCH_TAIL:])
                 span = _oc.call_loop(tail)
+                if not span and getattr(config, "CALL_STREAM_CAPS", False):
+                    # CALL_STREAM_CAPS: a call far past what its tool holds can never be taken: cut as a loop is
+                    capped = _oc.call_cap_safe(calls[last_call]["name"], "".join(calls[last_call]["arguments"])) or None
+                    span = _oc.cap_span(capped) if capped else ""
             else:
                 tail = ("".join(content) if content else "".join(thinking))[-_oc.STREAM_WATCH_TAIL:]
                 span = _oc.garble_span(tail, single=bool(content))  # in a thought, one glued word alone does not cut it
@@ -372,9 +380,20 @@ def _drink_openai(resp) -> dict:
         # the call a loop was caught in stays (a call was made), its arguments its head, closed and trimmed — the
         # loop never reaches the history (ollama_client.runaway_call); `index` is its place in tool_calls
         i = sorted(calls).index(cut_call)
-        kept, chars, loop = _oc.runaway_call("".join(calls[cut_call]["arguments"]), aborted)
+        if capped:  # CALL_STREAM_CAPS: its head, closed, the cap's line at its end
+            try:
+                kept, chars, _cut = _oc.trim_long_args("".join(calls[cut_call]["arguments"]), _oc.CAP_TAIL)
+                kept = _args(kept) if isinstance(kept, str) else kept  # nothing past the keep: parsed as any call is
+                loop = ""
+            except Exception as e:  # noqa: BLE001 — kept as a looped call is kept, refused all the same
+                print(f"   (the capped call's head could not be cut — {type(e).__name__}; kept as a loop's is)", flush=True)
+                kept, chars, loop = _oc.runaway_call("".join(calls[cut_call]["arguments"]), aborted)
+        else:
+            kept, chars, loop = _oc.runaway_call("".join(calls[cut_call]["arguments"]), aborted)
         msg["tool_calls"][i]["function"]["arguments"] = kept
         cut = {"index": i, "name": calls[cut_call]["name"], "span": loop, "kept": kept, "chars": chars}
+        if capped:
+            cut["capped"] = capped
     out = _counted(model, msg, fin, t, u) if (ended or t or u) else {"message": msg}
     if late:
         out["split_tail"] = "".join(late)

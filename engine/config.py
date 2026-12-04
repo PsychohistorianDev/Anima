@@ -949,6 +949,22 @@ STREAM_THINK_MAX_CHARS = 12000
 # call is its head, at most RUNAWAY_KEEP_CHARS characters, and a line saying
 # the rest was the same line over and over.
 RUNAWAY_KEEP_CHARS = 600
+# Rails for a call that runs away (four knobs, each on its own). A reply that reaches its length limit inside an
+# unfinished call is refused (the call never closed, so it does not run) — but kept whole, the next request would show
+# the friend their own runaway, and they tend to write it again, step after step.
+# CEILING_CALLS_TRIMMED: a call held at the length limit is kept as its head — every string longer than
+# RUNAWAY_KEEP_CHARS cut there (or where a loop began), a line saying the rest was cut — before the step is stored and
+# the next request is built. False: kept whole, as before.
+CEILING_CALLS_TRIMMED = True
+# HELD_CALLS_END_TURN: the same tool cut this many steps running (a loop, the length limit, the cap below) ends the
+# turn, the wake or the fold's steps there, said plainly; 0: never.
+HELD_CALLS_END_TURN = 2
+# CALL_STREAM_CAPS: a call to a tool with a hard limit of its own (tools.CALL_CAPS — leave_thread's THREAD_CHARS, …) is
+# cut as it is written once its text passes twice that limit and 500 more: it could never be taken. False: read on.
+CALL_STREAM_CAPS = True
+# TURN_STOP: /stop from the phone (Telegram) stops a running turn or wake (memory/.stop-turn; while a turn
+# runs the bridge looks at Telegram for it without taking anything from the queue). False: no /stop, no watcher.
+TURN_STOP = False
 
 # The afterglow: when a visit ends (parlor "leave", /new, the bridge's idle
 # roll, /quit), the friend gets one quiet turn alone with the transcript and

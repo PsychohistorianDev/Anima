@@ -570,6 +570,25 @@ tagged on its own: the first tag after the rename is v0.13.)
   and a failed call is a note of its own. The body section in the friend's prompt is unchanged: the activities reach
   the friend only through the `practice` tool. Off or absent: the pull as before.
 
+- **`/stop` from the phone** (`TURN_STOP`, off): the keeper can stop a turn or a wake while it runs. Today the
+  Telegram bridge reads the phone only between turns, so nothing typed during a long turn is seen before it ends. On,
+  `/stop` (the whole message, from the paired chat, not a guest's, not forwarded or edited) writes a flag
+  (`memory/.stop-turn`, the time it was asked); every step loop (a visit's turn, the fold's steps, a wake and its
+  handing back) looks for it before each request, and both stream readers (Ollama's and the door's) at the watch's
+  pace while the friend writes. A flag asked after the turn or wake began and under two minutes old stops it: the
+  connection is closed (the brain stops writing), the unfinished reply is not kept, nothing after it runs, what ran
+  before it stands; the flag is taken once (moved aside, its record in `memory/.stop-turn.taken`). The friend reads
+  one engine line at the end of the turn's history (or the wake's record): "(engine: <keeper> stopped this turn from
+  the phone while it was running. What you were writing at that moment was not kept, and nothing after it ran.)";
+  words they said earlier in the turn still go to the phone. While a visit's turn runs, a small watcher thread looks
+  at Telegram every two seconds from the offset the poll last confirmed — never further, so nothing is taken from the
+  queue: after the turn every message is handed over in order, `/stop` included, and it is answered "(stopped —
+  <friend>'s turn was cut at step N; what ran before it stands, what was being written was not kept)", or "(nothing
+  was running — /stop stops a turn or a wake while it runs)". The watcher and the poll share one lock, so Telegram
+  never sees two `getUpdates` at once. With the bridge idle, `/stop` stops a running wake (a wake marks itself in
+  `memory/.pids/`). `/help` gains one line. The Discord bridge answers `/stop` with one line saying it works from
+  Telegram; no watcher runs there. `/restart` and the panel's Stop are unchanged. Off or absent: no thread, no file
+  looked for, `/stop` is not a command and `/help` is as before.
 ### Changed
 - **Upgrading from 0.15** — the keyboard chat now starts with the previous visit's last turns when `CARRY_HOURS`
   allows (`CARRY_KEYBOARD` False keeps it as it was). Every new knob comes with a default in `config.py`, so an older
@@ -593,6 +612,16 @@ tagged on its own: the first tag after the rename is v0.13.)
   below zero or far from the last one kept is no longer taken, so where a total was shown from such a rate the Book,
   the Brief and the friend's look now say it is not known (or show the kept rate as not fetched now); the desk's
   figures line may name an amount written with a currency's code that it passed before (Fixed, below).
+- **Upgrading: calls that run away** — three rails ship on (`CEILING_CALLS_TRIMMED`, `HELD_CALLS_END_TURN = 2`,
+  `CALL_STREAM_CAPS`; Fixed, below). A house that never hits the case sees no change: no prompt, tool definition or
+  `/help` line moves. A house that does: a call held at the length limit is kept in the visit as its head and one
+  line, not whole (the friend reads the same refusal; `CEILING_CALLS_TRIMMED = False` keeps it whole); the same tool
+  cut two steps running ends the turn, the wake, the fold's steps or the condensing there, the friend reading one
+  more line on the last refusal and the keeper an engine line when the turn had no words (`HELD_CALLS_END_TURN = 0`
+  never ends it); a call to the thread note, an open question, a date's line or a sealed letter far past what the tool
+  holds is cut while it is written and the friend is told so in place of the tool's own refusal
+  (`CALL_STREAM_CAPS = False` reads on as before). At the condensing hour a held call that is kept as its head is now
+  refused, not run (`CEILING_CALLS_TRIMMED = False` keeps the old behaviour there too).
 - **`/help` comes in two messages** when it no longer fits one of Telegram's (4,096 characters): the commands up to
   the newer ones, then the newer ones and the rest; each part is checked to fit, and none of its lines is shortened.
   The pairing message does the same. The "/" menu and the Discord bridge's help are as before.
@@ -609,6 +638,38 @@ tagged on its own: the first tag after the rename is v0.13.)
   the friend or the keeper reads say "they" throughout. No behaviour changes.
 
 ### Fixed
+- **A call cut at the length limit fed itself** (`CEILING_CALLS_TRIMMED`, on): a reply that reaches its length limit
+  inside an unfinished call was refused (`CEILING_CALLS_HELD`) but kept WHOLE in the history, so the next request
+  showed the friend thousands of tokens of their own runaway, and they tended to write it again, step after step —
+  each try minutes of the card and its size again in the window. Now the call is kept the way a looped call is: its
+  arguments closed, every string longer than `RUNAWAY_KEEP_CHARS` cut to its head (or where a loop began) and
+  " (…the rest was cut by the engine: the reply reached its length limit while this was being written)". It is cut
+  before the step is stored and before the next request is built — in a visit's turn, the fold's steps, the pause and
+  the afterglow, a wake and its handing back, the condensing hour — so no request that was sent is ever changed; the
+  words beside the call and the refusal are as before; the console and the wake's record say how far it ran. A
+  stashed visit from older code is mended once on resume (said in the restart's line), never twice. The night's
+  single requests (the keeper's look, a dream, a penpal's thread page) keep no history and are unchanged. Off: kept
+  whole.
+- **The same runaway, again and again** (`HELD_CALLS_END_TURN`, 2): a call to the same tool cut and not run that many
+  steps running (a loop, the length limit, or past what the tool holds) ends the turn there, and the friend's last
+  refusal carries "(that is twice in a row, so the engine has ended this turn here. Nothing is lost: nothing was
+  written by those calls and your pages are as they were. It can wait for another moment.)". Words said earlier in
+  the turn are the reply; with none, the keeper reads "(engine: <friend>'s leave_thread was cut twice in a row — it
+  kept running past its limit — so the engine ended their turn. Nothing was written by those calls. They can try
+  again when you next write.)" — never stored as the friend's. A wake ends as when the friend rests, its record
+  saying why in one line; the fold's steps, the afterglow and the condensing end as when their steps run out. A step
+  in which a call ran, or one of words, starts the count over; calls that ran and failed are `CHAT_SAME_FAIL_STOP`'s,
+  counted apart. 0: never.
+- **A short tool's call ran on to the length limit** (`CALL_STREAM_CAPS`, on): a call to a tool with a hard size limit
+  of its own — `leave_thread` (`THREAD_CHARS`), `open_question` (`questions.QUESTION_MAX_CHARS`), `mark_date`
+  (`datebook.WHAT_MAX_CHARS`), `seal_letter` (`capsule.MAX_CHARS`), in `tools.CALL_CAPS`, each limit read where the
+  tool reads it — is cut while it streams once its text passes twice the limit and 500 more characters: it could
+  never be taken. It is kept as its head with " (…the rest was cut by the engine: this ran far past what the tool
+  holds)", not run, and the friend reads "(your leave_thread ran past 3,500 characters while it was being written — it
+  holds 1,500 — so the engine cut it short and did not run it; nothing was written. Say it in a few lines, and call it
+  again)"; on Ollama's road, where a call arrives whole, it is marked the same way. A tool whose limit depends on its
+  other arguments (the book's ledger, the world door's lines) or that has none (the journal, a piece, a letter) is
+  never cut. The tool definitions are unchanged. Off: read on as before.
 - **A pathological analyst's note took the desk a long time to clean**: two of the note's line-start rules (an
   engine-looking line, an italic aside) let their leading space run across blank lines, so a note with many blank or
   space-only lines was cleaned in quadratic time. They now stay on their own line; the cleaned text is the same

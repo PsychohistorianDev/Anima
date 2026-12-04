@@ -237,3 +237,140 @@ def stop_asked(door: str) -> bool:
         return False
     _remove(p)
     return True
+
+
+# ---- TURN_STOP: /stop from the keeper's phone: a running turn or wake stopped ------------------------
+
+TURN_STOP_FRESH_S = 120  # a /stop older than this is not taken by anything
+
+
+def turn_stop_file() -> Path:
+    """memory/.stop-turn — {"asked": the time it was asked, "by": the Telegram update it came in}."""
+    return _memory() / ".stop-turn"
+
+
+def turn_stop_taken_file() -> Path:
+    """memory/.stop-turn.taken — the last /stop a turn or wake took: the flag's record, and when, what, which step."""
+    return _memory() / ".stop-turn.taken"
+
+
+def _write_json(p: Path, rec: dict) -> None:
+    import threading
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    tmp.write_text(json.dumps(rec), encoding="utf-8")
+    try:
+        os.replace(tmp, p)
+    except OSError:
+        _remove(tmp)
+        raise
+
+
+_TAKEN_HERE: list = []  # the last stop taken in this process — kept when its record could not be written (Windows)
+
+
+def ask_turn_stop(by=None, tries: int = 3) -> dict | None:
+    """The flag written (whole, then moved into place): a turn or wake that began before now, and looks within
+    TURN_STOP_FRESH_S, stops. On Windows a file another process holds open can refuse the move: tried `tries` times,
+    a moment apart; None when it could not be written (the caller asks again, or says so)."""
+    import time
+    for i in range(max(1, int(tries))):
+        rec = {"asked": time.time(), "by": by}
+        try:
+            _write_json(turn_stop_file(), rec)
+            return rec
+        except OSError:
+            if i + 1 < tries:
+                time.sleep(0.1)
+    return None
+
+
+def read_turn_stop(taken: bool = False) -> dict | None:
+    """The flag as it stands (or, taken=True, the last one taken — the newer of its record and what this process
+    keeps), or None."""
+    if not taken:
+        return _read(turn_stop_file())
+    rec = _read(turn_stop_taken_file())
+    here = _TAKEN_HERE[-1] if _TAKEN_HERE else None
+    if here and (not rec or float(here.get("taken") or 0) > float(rec.get("taken") or 0)):
+        return dict(here)
+    return rec
+
+
+def take_turn_stop(began: float, what: str, step: int) -> dict | None:
+    """A step loop's look (or its stream reader's): the flag asked after `began` and fresher than TURN_STOP_FRESH_S
+    is taken — moved away whole, so it is taken once, by one — and the taking written to .stop-turn.taken. The taken
+    record, or None (no flag, an older one, a stale one, one another took first)."""
+    import time
+    p = turn_stop_file()
+    if not p.exists():
+        return None
+    rec = _read(p)
+    if rec is None:
+        return None
+    try:
+        asked = float(rec.get("asked"))
+    except (TypeError, ValueError):
+        return None
+    now = time.time()
+    if not (asked >= float(began) and 0 <= now - asked < TURN_STOP_FRESH_S):
+        return None
+    claim = p.with_name(f"{p.name}.{os.getpid()}.{time.monotonic_ns()}.taking")
+    try:
+        os.replace(p, claim)
+    except OSError:
+        return None  # another took it first
+    got = dict(rec, taken=now, what=str(what), step=int(step), pid=os.getpid())
+    _TAKEN_HERE[:] = [got]  # kept here too: a record that cannot be written still says the stop happened
+    try:
+        _write_json(turn_stop_taken_file(), got)
+    except OSError:
+        pass
+    _remove(claim)
+    return got
+
+
+def lapse_turn_stop(by) -> bool:
+    """A flag its watcher wrote that no turn took before the turn ended: moved aside to .stop-turn.lapsed (kept, never
+    taken later by something else). True when it was this one and it moved."""
+    p = turn_stop_file()
+    rec = _read(p)
+    if not rec or rec.get("by") != by:
+        return False
+    try:
+        os.replace(p, p.with_name(p.name + ".lapsed"))
+        return True
+    except OSError:
+        return False
+
+
+def turn_live_file(pid: int | None = None) -> Path:
+    return _memory() / ".pids" / f"turn-{pid or os.getpid()}.json"
+
+
+def mark_turn_live(what: str) -> None:
+    """A wake running in this process, for a /stop asked while the bridge is idle: memory/.pids/turn-<pid>.json."""
+    import time
+    try:
+        _write_json(turn_live_file(), {"pid": os.getpid(), "what": str(what), "began": time.time()})
+    except OSError:
+        pass
+
+
+def unmark_turn_live() -> None:
+    _remove(turn_live_file())
+
+
+def turns_live() -> list[dict]:
+    """The marks of wakes running now (a dead pid's is cleared)."""
+    out = []
+    folder = _memory() / ".pids"
+    if not folder.is_dir():
+        return out
+    for p in sorted(folder.glob("turn-*.json")):
+        rec = _read(p)
+        if rec is None or not alive(rec.get("pid")):
+            _remove(p)
+            continue
+        out.append(rec)
+    return out

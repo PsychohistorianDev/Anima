@@ -7697,6 +7697,81 @@ def repair_raw(args: dict) -> tuple[dict | None, str]:
     return fixed, "\n".join(x for x in (seam, CLOSED_NOTE) if x)
 
 
+def _capsule_cap() -> int:
+    import capsule
+    return int(capsule.MAX_CHARS)
+
+
+def _question_cap() -> int:
+    import questions
+    return int(questions.QUESTION_MAX_CHARS)
+
+
+def _date_cap() -> int:
+    import datebook
+    return int(datebook.WHAT_MAX_CHARS)
+
+
+# CALL_STREAM_CAPS: every tool that refuses its text, whole, for being longer than a fixed limit of its own:
+# name → (the argument, the limit — read where the tool reads it, at the moment of asking). A call to one of these
+# whose text passes twice the limit and 500 more as it is written can never be taken, and is cut there. Left out: a
+# tool with no hard limit of its own (the journal, a piece, a page, a song's words — cut, not refused — the fold's
+# account — cut at a paragraph) and a tool whose limit depends on its other arguments (the book's ledger — the
+# portfolio's action; the world door's lines — the verb).
+CALL_CAPS = {
+    "leave_thread": ("text", lambda: int(getattr(config, "THREAD_CHARS", 1500) or 0)),  # config.THREAD_CHARS
+    "seal_letter": ("text", _capsule_cap),  # capsule.MAX_CHARS
+    "open_question": ("question", _question_cap),  # questions.QUESTION_MAX_CHARS
+    "mark_date": ("what", _date_cap),  # datebook.WHAT_MAX_CHARS
+}
+
+
+def trim_held_call(msg: dict) -> bool:
+    """CEILING_CALLS_TRIMMED: a call held at the length limit (the CEILING_CALLS_HELD case of runaway_refusal: the
+    reply reached its length limit while the last call was still being written) kept as its head, in place, before the
+    step is stored and the next request is built — its arguments closed, every string past RUNAWAY_KEEP_CHARS cut
+    there (or where a loop began) with CEILING_TAIL. The words beside it are not touched; the refusal the friend
+    reads is the same. msg["_held_call"] keeps how far it ran (an engine key: never rendered into a prompt). True
+    when something was cut."""
+    if not getattr(config, "CEILING_CALLS_TRIMMED", False) or not isinstance(msg, dict):
+        return False
+    if msg.get("_held_call"):
+        return False  # kept as its head already (a stash of this engine's, resumed): never cut twice
+    calls = msg.get("tool_calls") or []
+    tokens = msg.get("tokens") or {}
+    if not (tokens.get("done") == "length" and calls and getattr(config, "CEILING_CALLS_HELD", True)):
+        return False
+    fn = calls[-1].get("function") if isinstance(calls[-1], dict) else None
+    if not isinstance(fn, dict):
+        return False
+    import ollama_client
+    kept, chars, cut = ollama_client.trim_long_args(fn.get("arguments"), ollama_client.CEILING_TAIL)
+    if not cut:
+        return False
+    fn["arguments"] = kept
+    msg["_held_call"] = {"name": canonical_name(fn.get("name", "")), "chars": int(chars),
+                         "tokens": int(tokens.get("reply") or 0)}
+    return True
+
+
+def keep_held_head(msg: dict) -> bool:
+    """trim_held_call, contained: any fault leaves the call exactly as it came — held and kept as before."""
+    try:
+        return bool(trim_held_call(msg))
+    except Exception as e:  # noqa: BLE001
+        print(f"   (a held call's head could not be cut — {type(e).__name__}; kept as it came)", flush=True)
+        return False
+
+
+def held_call_line(msg: dict) -> str:
+    """The console's and the wake log's line for a held call kept as its head; "" when none was."""
+    h = msg.get("_held_call") if isinstance(msg, dict) else None
+    if not h:
+        return ""
+    return (f"(the {h['name']} call was held at the length limit — {h['chars']:,} characters, {h['tokens']:,} tokens; the "
+            "engine keeps its head)")
+
+
 def runaway_refusal(msg: dict, call: dict) -> str:
     """What a call the engine cut short in a loop returns in place of running (ollama_client: `aborted_call`, the
     door's watch or Ollama's whole call) — a fact, short, that the friend can act on; "" for any other call, which runs as
@@ -7717,6 +7792,11 @@ def runaway_refusal(msg: dict, call: dict) -> str:
     if not msg.get("aborted") or not isinstance(i, int) or not 0 <= i < len(calls) or calls[i] is not call:
         return ""
     name = canonical_name(cut.get("name") or (call.get("function") or {}).get("name", ""))
+    cap = cut.get("capped") if isinstance(cut.get("capped"), dict) else None
+    if cap and getattr(config, "CALL_STREAM_CAPS", False):  # CALL_STREAM_CAPS: cut for running far past what the tool holds
+        return (f"(your {name} ran past {int(cap.get('past') or 0):,} characters while it was being written — it holds "
+                f"{int(cap.get('limit') or 0):,} — so the engine cut it short and did not run it; nothing was written. "
+                "Say it in a few lines, and call it again)")
     span = " ".join(str(cut.get("span") or msg.get("aborted") or "").split())
     return (f"(your {name} fell into a loop as it ran — \u201c{span[:80]}\u201d over and over — so the engine cut the "
             f"sampler short at {int(cut.get('chars') or 0):,} characters and did not run the call; nothing was written. "

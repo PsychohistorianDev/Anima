@@ -217,6 +217,86 @@ _LAST_PROMPT = 0  # the newest prompt size the server reported — for a reply i
 _TL = threading.local()  # .cut_thoughtless: close the stream at the first word or call that comes with no thought
 
 
+class TurnStopped(Exception):
+    """TURN_STOP: the keeper asked from the phone to stop the turn or wake this request belongs to: the
+    connection was closed and nothing of the unfinished reply is kept. Not a BrainUnavailable: nothing retries it."""
+
+
+def stop_begin(what: str) -> dict | None:
+    """TURN_STOP: a step loop's stop window — {"began", "what"} — or None with TURN_STOP off (then nothing is looked for).
+    A visit's turn the bridge runs began when the bridge took it up (_TL.turn_began, set before its /stop watcher
+    starts), so a /stop sent while the turn is being prepared is its own."""
+    try:
+        if not getattr(config, "TURN_STOP", False):
+            return None
+        import time as _time
+        began = getattr(_TL, "turn_began", None) if what == "turn" else None
+        return {"began": float(began) if began is not None else _time.time(), "what": what}
+    except Exception:  # noqa: BLE001 — no window: as with the knob off
+        return None
+
+
+def stop_begin_safe(what: str) -> dict | None:
+    """stop_begin, contained: a fault in it is no window — nothing looked for, as with the knob off."""
+    try:
+        return stop_begin(what)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def stop_now(ctx: dict | None, step: int) -> bool:
+    """TURN_STOP: a step loop's look before a request: a /stop asked after the loop began, fresh, taken now (once)."""
+    if not ctx:
+        return False
+    try:
+        import doors
+        return bool(doors.take_turn_stop(ctx["began"], ctx["what"], step))
+    except Exception:  # noqa: BLE001 — a look that fails is no stop
+        return False
+
+
+class stop_window:
+    """TURN_STOP: around one request: the stream reader looks for a /stop at the watch's pace while it reads. ctx None: as
+    if it were not there."""
+
+    def __init__(self, ctx: dict | None, step: int):
+        self.ctx, self.step, self.old = ctx, step, None
+
+    def __enter__(self):
+        if self.ctx:
+            self.old = getattr(_TL, "stop", None)
+            _TL.stop = dict(self.ctx, step=self.step)
+        return self
+
+    def __exit__(self, *exc):
+        if self.ctx:
+            _TL.stop = self.old
+        return False
+
+
+def turn_stop_due() -> bool:
+    """TURN_STOP: the stream reader's look, inside a stop window: True when a /stop was taken now for this request."""
+    ctx = getattr(_TL, "stop", None)
+    return bool(ctx) and stop_now(ctx, int(ctx.get("step") or 0))
+
+
+def stop_due_safe() -> bool:
+    """The readers' look, contained: a fault in it is no stop — the reply is read on as it always was."""
+    try:
+        return bool(turn_stop_due())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def call_cap_safe(name, args) -> dict:
+    """The readers' cap, contained: a fault in it is no cap."""
+    try:
+        return call_cap(name, args) or {}
+    except Exception as e:  # noqa: BLE001
+        print(f"   (the call cap could not be read — {type(e).__name__}; no cap on this call)", flush=True)
+        return {}
+
+
 def _cut_thoughtless_now(thinking, content, calls) -> bool:
     """A reply begun with no thought while a think re-roll is still to come: no use reading on."""
     return (bool(getattr(_TL, "cut_thoughtless", False)) and not "".join(thinking).strip()
@@ -240,7 +320,9 @@ def _drink(resp) -> dict:
     aborted = ""
     since = 0
     looped = None  # (which call, the loop): a call that arrived with a loop in its arguments
+    capped = None  # CALL_STREAM_CAPS: (which call, its cap): a call that arrived far past what its tool holds
     cut_early = False  # closed at its first word: no thought came first, and a think re-roll is coming
+    stop_on = getattr(_TL, "stop", None) is not None  # TURN_STOP: a stop window around this request
     for raw in resp:
         raw = raw.strip()
         if not raw:
@@ -274,8 +356,19 @@ def _drink(resp) -> dict:
                     if span:
                         looped = (j, span)
                         break
+            if getattr(config, "CHAT_STREAM_ABORT", True) and looped is None and capped is None \
+                    and getattr(config, "CALL_STREAM_CAPS", False):
+                # CALL_STREAM_CAPS: …and a call far past what its tool holds: on this road it has arrived whole, so it is marked
+                # as the door's watch would have cut it — kept as its head, not run
+                for j, c in enumerate(msg["tool_calls"], start=len(calls) - len(msg["tool_calls"])):
+                    cap = call_cap_safe((c.get("function") or {}).get("name"), (c.get("function") or {}).get("arguments"))
+                    if cap:
+                        capped = (j, cap)
+                        break
         n += 1
         since += 1
+        if stop_on and n % STREAM_WATCH_EVERY == 0 and stop_due_safe():
+            raise TurnStopped("stopped from the phone")  # TURN_STOP: leaving the `with` closes the connection; nothing kept
         if _cut_thoughtless_now(thinking, content, calls):
             cut_early = True
             break  # no thought before the words, and a think re-roll is still to come: no use reading on
@@ -304,6 +397,18 @@ def _drink(resp) -> dict:
         calls[j] = dict(calls[j], function=dict(fn, arguments=kept))
         out["aborted"] = span  # the generation had ended already: its counters stand, nothing is counted by hand
         out["aborted_call"] = {"index": j, "name": fn.get("name", ""), "span": loop, "kept": kept, "chars": chars}
+    elif capped is not None:
+        j, cap = capped  # CALL_STREAM_CAPS: kept as its head, closed, the cap's line at its end; not run (tools.runaway_refusal)
+        fn = dict(calls[j].get("function") or {})
+        try:
+            kept, chars, _cut = trim_long_args(fn.get("arguments") or {}, CAP_TAIL)
+        except Exception as e:  # noqa: BLE001 — kept as a looped call is kept, refused all the same
+            print(f"   (the capped call's head could not be cut — {type(e).__name__}; kept as a loop's is)", flush=True)
+            kept, chars, _loop = runaway_call(fn.get("arguments") or {}, "")
+        calls[j] = dict(calls[j], function=dict(fn, arguments=kept))
+        out["aborted"] = cap_span(cap)
+        out["aborted_call"] = {"index": j, "name": fn.get("name", ""), "span": "", "kept": kept, "chars": chars,
+                               "capped": cap}
     if aborted:
         out["done_reason"] = "aborted"
         out["aborted"] = aborted
@@ -511,6 +616,8 @@ def _chat(messages: list[dict], tools: list[dict] | None = None,
             _TL.cut_thoughtless = left > 0  # another re-ask still to come: a thoughtless start is cut at its first word
             try:
                 got = _parse(_post("/api/chat", nudged, timeout=timeout))
+            except TurnStopped:
+                raise  # TURN_STOP: a stop from the phone is not a fault of the re-ask: the turn ends, nothing of it kept
             except Exception as e:  # noqa: BLE001 — a fault here: the step asked about goes out as it was
                 print(f"   (a letter's think re-ask failed: {type(e).__name__}: {e} — the step goes as it came)", flush=True)
                 kept = next((m for _c, m in reversed(tries) if not m.get("thoughtless_cut")), None)
@@ -1248,6 +1355,102 @@ def runaway_call(args, span: str) -> tuple[dict, int, str]:
     at = text.find(first[:40]) if first else -1
     whole[key] = ((text[:at] if at >= 0 else text)[:keep].rstrip() + RUNAWAY_TAIL).lstrip()
     return whole, chars, first
+
+
+# CEILING_CALLS_TRIMMED and CALL_STREAM_CAPS: a call held at the ceiling, or cut for running far past what its
+# tool holds, is kept the way a looped call is: its head, closed, and a line saying the rest was cut — never the whole.
+CEILING_TAIL = " (…the rest was cut by the engine: the reply reached its length limit while this was being written)"
+CAP_TAIL = " (…the rest was cut by the engine: this ran far past what the tool holds)"
+
+
+def _args_head(text: str, keep: int, tail: str) -> str:
+    """A string argument's head: at most `keep` characters — cut where a loop began (call_loop) when that is earlier."""
+    loop = call_loop(text)
+    at = text.find(loop[:40]) if loop else -1
+    return ((text[:at] if at >= 0 else text)[:keep].rstrip() + tail).lstrip()
+
+
+def trim_long_args(args, tail: str) -> tuple:
+    """A call's arguments as kept: closed (close_json) when they never closed, and every string longer than
+    RUNAWAY_KEEP_CHARS cut to its head, then `tail`. `args` as they came: a dict (Ollama's road), {"_raw": text} or
+    text (the door's, unfinished). (the arguments as kept, the characters the call ran to, whether anything was cut) —
+    nothing longer than the keep: the arguments as they came, untouched."""
+    keep = max(0, int(getattr(config, "RUNAWAY_KEEP_CHARS", 600) or 0))
+    raw = args["_raw"] if (isinstance(args, dict) and set(args) == {"_raw"} and isinstance(args["_raw"], str)) else \
+        args if isinstance(args, str) else None
+    if raw is not None:
+        chars = len(args_as_words(raw))
+        whole = close_json(raw)
+        if whole is None:
+            try:
+                whole = json.loads(raw)
+            except ValueError:
+                whole = None
+            whole = whole if isinstance(whole, dict) else None
+        if whole is None:  # not an object even closed: the words, as words
+            words = args_as_words(raw)
+            if len(words) <= keep or words.endswith((CEILING_TAIL, CAP_TAIL, RUNAWAY_TAIL)):
+                return args, chars, False
+            return {"_raw": _args_head(words, keep, tail)}, chars, True
+    elif isinstance(args, dict):
+        whole = dict(args)
+        chars = sum(len(x) for x in args.values() if isinstance(x, str))
+    else:
+        return args, 0, False
+    cut = False
+    for k, v in list(whole.items()):
+        if isinstance(v, str) and len(v) > keep and not v.endswith((CEILING_TAIL, CAP_TAIL, RUNAWAY_TAIL)):
+            whole[k] = _args_head(v, keep, tail)
+            cut = True
+    return (whole, chars, True) if cut else (args, chars, False)
+
+
+def call_cap(name, args) -> dict:
+    """CALL_STREAM_CAPS: a call to a tool that refuses its text past a hard limit of its own (tools.CALL_CAPS),
+    whose text is already past twice that limit and 500 more — it can never be taken: {"tool", "limit", "past",
+    "chars"}; {} for any other call, a text still short of it, or the knob off. `args` as streamed (JSON text, its
+    escapes undone as args_as_words does) or a dict."""
+    if not getattr(config, "CALL_STREAM_CAPS", False):
+        return {}
+    try:
+        import tools
+        tool = tools.canonical_name(str(name or ""))
+        row = tools.CALL_CAPS.get(tool)
+        if not row:
+            return {}
+        arg, limit_of = row
+        limit = int(limit_of() or 0)
+    except Exception:  # noqa: BLE001 — a cap that can't be read is no cap
+        return {}
+    if limit <= 0:
+        return {}
+    past = 2 * limit + 500
+    if isinstance(args, dict) and set(args) == {"_raw"} and isinstance(args["_raw"], str):
+        args = args["_raw"]
+    text = None
+    if isinstance(args, str):
+        whole = close_json(args)
+        if whole is None:
+            try:
+                whole = json.loads(args)
+            except ValueError:
+                whole = None
+        text = whole.get(arg) if isinstance(whole, dict) else None
+        if not isinstance(text, str):
+            text = args_as_words(args)  # the name slipped, or not an object yet: the whole text, as words
+    elif isinstance(args, dict):
+        text = args.get(arg)
+        if not isinstance(text, str):
+            text = max((v for v in args.values() if isinstance(v, str)), key=len, default="")
+    n = len(text) if isinstance(text, str) else 0
+    if n <= past:
+        return {}
+    return {"tool": tool, "limit": limit, "past": past, "chars": n}
+
+
+def cap_span(cap: dict) -> str:
+    """What the cut is called where an abort's span is shown (attempts.log, the glitch)."""
+    return f"{cap.get('tool') or 'a call'} past {int(cap.get('past') or 0):,} characters"
 
 
 def word_loop(text: str, window: int | None = None, distinct: int | None = None) -> str:
@@ -2507,12 +2710,15 @@ _TOOL_FAILED = ("(unknown tool", "(tool error", "(bad arguments", "(refused", "(
 
 
 _RUNAWAY_REFUSED_RE = re.compile(r"\(your [\w.:-]+ fell into a loop as it ran")
+_CAPPED_REFUSED_RE = re.compile(r"\(your [\w.:-]+ ran past [\d,]+ characters while it was being written")  # CALL_STREAM_CAPS
 
 
 def tool_failed(result) -> bool:
     """A tool's result that says it did not go through: one of _TOOL_FAILED, or a call the engine cut short in a
-    loop and did not run (tools.runaway_refusal)."""
-    return isinstance(result, str) and (result.startswith(_TOOL_FAILED) or bool(_RUNAWAY_REFUSED_RE.match(result)))
+    loop and did not run (tools.runaway_refusal) — or (CALL_STREAM_CAPS) cut for running far past what its tool
+    holds."""
+    return isinstance(result, str) and (result.startswith(_TOOL_FAILED) or bool(_RUNAWAY_REFUSED_RE.match(result))
+                                        or bool(_CAPPED_REFUSED_RE.match(result)))
 
 
 def claimed_act(msg: dict, messages: list[dict]):

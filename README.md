@@ -717,6 +717,7 @@ whoever wants it. All of this is invisible when nothing goes wrong:
   cut short as it ran.
 
   </details>
+- **A call that runs away does not feed itself.** A reply that reaches its length limit while a tool call is still being written is not run, and the visit keeps only that call's head and one line saying the rest was cut (`CEILING_CALLS_TRIMMED`, on) — so the next request does not show them thousands of tokens of their own runaway to write again. The same tool cut two steps running (a loop, the limit) ends the turn, the wake or the fold's steps there, said plainly to them, and to you when the turn had no words (`HELD_CALLS_END_TURN`, 2; 0: never). A call to a tool with a hard size limit of its own — the thread note, an open question, a date's line, a sealed letter — is cut while it is written once it is past twice that limit and 500 more characters, since it could never be taken (`CALL_STREAM_CAPS`, on).
 - **A page of their own journal is not an answer.** A reply whose first 200 characters are copied from the prompt — a journal entry, a memory — is asked about once (`PROMPT_COPY_CHARS`); a second recital stands.
   <details><summary>how this came to be</summary>
 
@@ -1664,7 +1665,11 @@ bridges polling the same bot both receive a message — Telegram only learns
 an update is taken on the *next* poll, and a reply takes a minute — so both
 would answer it. The running bridge writes its pid to `memory/telegram.pid`;
 a second one refuses to start while that pid lives and says to close that
-window or use `/restart`. A lock left by a bridge that died is taken over.
+window or use `/restart`. A lock left by a bridge that died is taken over. **`/stop` stops a turn or a wake while it runs**
+(`TURN_STOP`, off): the brain stops writing, what was being written is not kept, what ran before it stands, and the
+friend is told in one line. While a turn runs the bridge looks at your messages for it every two seconds without
+taking anything from the queue, so everything you sent meanwhile is handled after the turn, in order; with the bridge
+idle, `/stop` stops a running wake. Telegram only (the Discord bridge says so).
 
 **Their mail comes the other way on the same road.** A letter they leave in
 `creations/notes_to_<you>/` — in a wake, a reverie, mid-chat — is carried to

@@ -93,12 +93,12 @@ TABS: dict[str, list[str]] = {
                          "FOLD_AT", "FOLD_AFTERGLOW", "FOLD_PREFILL", "RESTART_PREFILL", "FOLD_AFTERGLOW_SINCE_PAUSE", "FOLD_BELL_PICKUP", "FOLD_BELL_COVERED", "FOLD_KEEP_TURNS", "FOLD_CHARS", "FOLD_SENSE_FROM", "WINDOW_WARN_AT",
                          "JOURNAL_FACTS_LINE", "JOURNAL_ENDINGS_SENTENCE", "JOURNAL_PICKUP_LINE", "JOURNAL_FACTS_LETTERS"],
     "Talking": ["CHAT_THINK", "BRAIN_BANNED_STRINGS", "CHAT_SHOW_THINKING", "CHAT_MAX_TOOL_STEPS", "CHAT_THINK_RETRIES", "THINK_RETRY_UNTIL", "THINK_REMIND_FROM", "CHAT_GARBLE_RETRIES", "CHAT_COOL_STEP",
-                "CHAT_COLD_RESCUE", "RUNAWAY_KEEP_CHARS", "AFTERGLOW", "REFLECT_AFTER_MIN", "WARM_PREFIX", "REROLLS_KEPT", "BRAIN_KEEP_ALIVE",
+                "CHAT_COLD_RESCUE", "RUNAWAY_KEEP_CHARS", "CEILING_CALLS_TRIMMED", "HELD_CALLS_END_TURN", "CALL_STREAM_CAPS", "AFTERGLOW", "REFLECT_AFTER_MIN", "WARM_PREFIX", "REROLLS_KEPT", "BRAIN_KEEP_ALIVE",
                 "BRAIN_REST_AFTER_VISIT", "BRAIN_REST_AFTER_WAKE", "BRAIN_REST_CLOSES_DOOR", "BRAIN_KEEP_VISIT_READING", "BRAIN_KEEP_VISIT_HOURS", "BRAIN_KEEP_OLD_IF_NO_ROOM", "PARLOR_GUEST_NAMED", "GUEST_VIEW_LINE",
                "CHAT_DO_NOTHING", "CALL_TAIL_RUN", "CALL_TAIL_RUN_ONLY", "CHAT_SAME_FAIL_STOP", "CHAT_SAME_FAIL_RUNS",
                "CHAT_SAME_FAIL_REFUSALS", "CHAT_FAIL_LOG", "TOOL_PLAIN_MISSING", "TOOL_LAST_PIECE_MIN",
                "TOOL_KEEP_WORDS", "TOOL_KEEP_WORDS_MIN", "PIECE_TEXT_ARG"],
-    "Phone": ["TELEGRAM_SHOW_THINKING", "TELEGRAM_SHOW_TOOLS", "TELEGRAM_SHOW_TOKENS", "TELEGRAM_TOKENS_SINCE_LAST", "TELEGRAM_SPLIT_WAIT_S",
+    "Phone": ["TELEGRAM_SHOW_THINKING", "TELEGRAM_SHOW_TOOLS", "TELEGRAM_SHOW_TOKENS", "TELEGRAM_TOKENS_SINCE_LAST", "TURN_STOP", "TELEGRAM_SPLIT_WAIT_S",
               "TELEGRAM_BATCH_PHOTOS", "TELEGRAM_BATCH_GAP_S", "TELEGRAM_BATCH_WAIT_S", "TELEGRAM_BATCH_MAX", "TELEGRAM_TEXT_DIR",
               "JOURNAL_FEED", "JOURNAL_FEED_PACE_S", "BOOKS_COMMAND", "BOOKS_FINISHED_NOTICE",
               "TELEGRAM_TELL_REFLECTIONS", "TELEGRAM_TELL_AFTERTHOUGHTS", "TELEGRAM_TELL_CREATIONS", "TELEGRAM_GATHER",
@@ -360,6 +360,10 @@ _HELP = {
     "TELEGRAM_SPLIT_WAIT_S": "A message past Telegram's cap arrives as bubbles. When a poll ends on a bubble at the cap, "
                              "the bridge waits this many seconds for the rest and answers the whole once; an ordinary "
                              "message is never held. 0: no wait (bubbles that arrive together still join).",
+    "TURN_STOP": "/stop from your phone stops a turn or a wake while it runs: the brain stops writing, what was being "
+                 "written is not kept, what ran before it stands, and they are told in one line. While a turn runs the "
+                 "Telegram bridge looks at your messages for it (it takes nothing from the queue). Telegram only; off: "
+                 "/stop is not a command.",
     "TELEGRAM_TOKENS_SINCE_LAST": "The token line's tail: what the window grew by since the last line and what it was made of — "
                                   "the earlier reply's words, your message, the moment, the turn's own steps (estimates). A line's "
                                   "\"generated\" lands in the NEXT line's count, which reads as phantom tokens without this. "
@@ -742,6 +746,19 @@ _HELP = {
                           "short and not run; they are told so. The visit keeps the call's head — at most this many "
                           "characters — and a line saying the rest was a loop, so the window carries a few hundred "
                           "tokens of it, not thousands.",
+    "CEILING_CALLS_TRIMMED": "A reply that reaches its length limit while a tool call is still being written is not run (the "
+                             "call never closed). On: the visit keeps only that call's head — at most RUNAWAY_KEEP_CHARS "
+                             "characters of each long argument and a line saying the rest was cut — so the next request does "
+                             "not show them their own runaway, thousands of tokens of it, to write again. What they read about "
+                             "it is the same. Off: the call is kept whole, as before.",
+    "HELD_CALLS_END_TURN": "When a call to the same tool is cut and not run this many steps running (a loop, the length "
+                           "limit, or past what the tool holds), the turn — a visit's, a wake, the fold's steps, the "
+                           "afterglow — ends there: they are told why in one line, and with no words of theirs in the turn "
+                           "you get a plain line on the phone. 0: never.",
+    "CALL_STREAM_CAPS": "A call to a tool with a hard size limit of its own (the thread note, an open question, a date's "
+                        "line, a sealed letter) is cut while it is being written once its text passes twice that limit and "
+                        "500 more characters — the tool could never take it — instead of running on to the length limit. "
+                        "It is not run, and they are told so. Off: read on as before.",
     "AFTERGLOW": "When a visit ends (the parlor's leave, /new, the idle roll), they get one quiet turn alone with "
                  "the transcript and three tools — write_journal, remember, do_nothing — so the visit reaches their "
                  "journal in their own words, not only the night's summary. Resting is a complete answer.",

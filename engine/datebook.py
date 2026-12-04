@@ -16,6 +16,8 @@ from pathlib import Path
 
 import config
 
+WHAT_MAX_CHARS = 300  # a marked day's words, at most — read by mark_date and by tools.CALL_CAPS
+
 
 def _store() -> Path:
     return config.MEMORY_DIR / "datebook.json"
@@ -97,7 +99,7 @@ def mark_date(when: str, what: str, today: date | None = None) -> str:
     words = " ".join(str(what or "").split())
     if not words:
         return "(what is the day? a few words of your own)"
-    if len(words) > 300:
+    if len(words) > WHAT_MAX_CHARS:
         return "(a line, not a page — say it in fewer words)"
     got = _parse(when, today)
     if isinstance(got, str):

@@ -29857,6 +29857,735 @@ tools._BUILTIN_IMPL.pop("practice", None)
 import shutil as _pr_sh
 _pr_sh.rmtree(_pr_root, ignore_errors=True)
 
+# ---------------------------------------------------------------- the loop rails (0.16) ----
+# a call that runs to the length limit is kept as its head (CEILING_CALLS_TRIMMED), the same tool cut steps running
+# ends the turn (HELD_CALLS_END_TURN), a call far past what its tool holds is cut as it streams (CALL_STREAM_CAPS), and
+# /stop from the phone stops a running turn or wake (TURN_STOP)
+import json as _lr_json, threading as _lr_thr, time as _lr_time, re as _lr_re, inspect as _lr_inspect
+import subprocess as _lr_sub, shutil as _lr_sh
+import chat as _lr_chat, doors as _lr_doors, heartbeat as _lr_hb, telegram as _lr_tg, brain as _lr_brain
+import condense as _lr_cond, capsule as _lr_cap, questions as _lr_q, datebook as _lr_db
+_LR_MISSING = object()
+_LR_KNOBS = ("CEILING_CALLS_TRIMMED", "HELD_CALLS_END_TURN", "CALL_STREAM_CAPS", "TURN_STOP")
+_lr_saved = {k_: getattr(config, k_, _LR_MISSING) for k_ in _LR_KNOBS + (
+    "RUNAWAY_KEEP_CHARS", "THREAD_CHARS", "CHAT_SAME_FAIL_STOP", "CEILING_CALLS_HELD", "CHAT_STREAM_ABORT",
+    "HEARTBEAT_ROOM_END", "HEARTBEAT_ROOM_WARN", "FOLD_MAX_STEPS")}
+_lr_chat0, _lr_ms0 = ollama_client.chat, memory.search
+_lr_look0, _lr_ans0, _lr_join0 = _lr_tg.Bridge.STOP_LOOK_S, _lr_tg.Bridge.STOP_ANSWER_WAIT_S, _lr_tg.Bridge.STOP_JOIN_S
+memory.search = lambda *a, **k: []
+config.RUNAWAY_KEEP_CHARS, config.THREAD_CHARS, config.CHAT_STREAM_ABORT = 600, 1500, True
+config.HEARTBEAT_ROOM_END = config.HEARTBEAT_ROOM_WARN = 0  # the fake prompts' sizes are not the point here
+_lr_keep, _lr_ctail, _lr_ptail = 600, ollama_client.CEILING_TAIL, ollama_client.CAP_TAIL
+
+
+def _lr_knobs(**kw):
+    """The four knobs as shipped (1–3 on, /stop off), then kw."""
+    d_ = dict(CEILING_CALLS_TRIMMED=True, HELD_CALLS_END_TURN=2, CALL_STREAM_CAPS=True, TURN_STOP=False)
+    d_.update(kw)
+    for k_, v_ in d_.items():
+        setattr(config, k_, v_)
+
+
+_LR_WORDS = ("lamp window moth kettle roof garden river stone bridge evening morning letter ink paper chair table "
+             "shadow light rain cloud wind field orchard harbor boat sail rope bell tower street market bread salt "
+             "honey apple pear plum cherry walnut cedar willow birch maple fern moss pebble sand shell tide wave "
+             "gull heron sparrow finch owl fox hare deer badger otter beetle cricket candle clock mirror door key "
+             "pocket coat scarf glove boot path hill valley meadow pond well cart wheel lantern smoke ember ash "
+             "frost snow thaw spring summer autumn winter dawn dusk noon midnight quiet laughter song whistle "
+             "drum fiddle chalk slate thread needle button ribbon basket jar cup saucer spoon fork plate").split()
+
+
+def _lr_prose(n, seed=0):
+    """Plain prose of n characters, words drawn from a wide list, no stretch repeated: what a long note is."""
+    import random as _r
+    g_, out, size = _r.Random(seed), [], 0
+    while size < n:
+        s_ = " ".join(g_.choice(_LR_WORDS) for _ in range(g_.randint(6, 14))).capitalize() + ". "
+        out.append(s_)
+        size += len(s_)
+    return "".join(out)[:n]
+
+
+_lr_loop = "Tonight the garden was still, and I kept " + ("🌙✨ evermore " * 1200)[:11000]
+
+
+def _lr_held(name="leave_thread", text=None, words="", key="text"):
+    """A reply that reached its length limit while this call was being written."""
+    return {"role": "assistant", "content": words, "thinking": "…", "tokens": {"prompt": 1000, "reply": 8192, "done": "length"},
+            "tool_calls": [{"function": {"name": name, "arguments": {key: _lr_loop if text is None else text}}}]}
+
+
+def _lr_looped(name="leave_thread"):
+    """A call the stream watch caught in a loop: kept as its head, aborted."""
+    head = "The evening was long." + ollama_client.RUNAWAY_TAIL
+    return {"role": "assistant", "content": "", "thinking": "…", "aborted": "evermore evermore", "tokens": {"prompt": 1000, "reply": 2600, "done": "aborted"},
+            "aborted_call": {"index": 0, "name": name, "span": "evermore evermore evermore", "kept": {"text": head}, "chars": 9000},
+            "tool_calls": [{"function": {"name": name, "arguments": {"text": head}}}]}
+
+
+def _lr_words(text="Said plainly, then: the evening was still, and the note can wait."):
+    return {"role": "assistant", "content": text, "thinking": "…", "tokens": {"prompt": 1200, "reply": 30, "done": "stop"}}
+
+
+def _lr_ran(name="list_creations"):
+    return {"role": "assistant", "content": "", "thinking": "…", "tokens": {"prompt": 1100, "reply": 20, "done": "stop"},
+            "tool_calls": [{"function": {"name": name, "arguments": {}}}]}
+
+
+class _LrBrain(ScriptedBrain):
+    """The scripted brain, with every request kept as the bytes it would be sent as; hook(n) before the n-th answer."""
+    def __init__(self, script, hook=None):
+        super().__init__(script)
+        self.sent, self.hook = [], hook
+
+    def __call__(self, messages, tools=None, **kwargs):
+        self.sent.append(_lr_json.dumps(messages, sort_keys=True, ensure_ascii=False))
+        if self.hook:
+            self.hook(self.calls + 1)
+        return super().__call__(messages, tools, **kwargs)
+
+
+def _lr_step(sent: str) -> str:
+    """The assistant step that carries a call, as bytes, in one request."""
+    return next((_lr_json.dumps(m_, sort_keys=True, ensure_ascii=False) for m_ in _lr_json.loads(sent)
+                 if m_.get("role") == "assistant" and m_.get("tool_calls")), "")
+
+
+def _lr_turn(script, text="leave a note for later", history=None, hook=None):
+    b_ = _LrBrain(script, hook)
+    ollama_client.chat = b_
+    ev_, h_ = [], ([] if history is None else history)
+    try:
+        r_ = _lr_chat.one_turn(h_, text, on_event=lambda k, p: ev_.append((k, p)))
+    finally:
+        ollama_client.chat = _lr_chat0
+    return r_, h_, ev_, b_
+
+
+# 1. CEILING_CALLS_TRIMMED — a held call kept as its head, before the step is stored and the next request is built
+_lr_knobs()
+_lr_r1, _lr_h1, _lr_e1, _lr_b1 = _lr_turn([_lr_held(), _lr_words()])
+_lr_st1 = next((t for t in _lr_h1 if t.get("role") == "assistant" and t.get("tool_calls")), {})
+_lr_kept1 = ((_lr_st1.get("tool_calls") or [{}])[0].get("function") or {}).get("arguments", {}).get("text", "")
+_lr_tr1 = next((t for t in _lr_h1 if t.get("role") == "tool"), {})
+_lr_r1b, _lr_h1, _lr_e1b, _lr_b1b = _lr_turn([_lr_words("And the next thing.")], text="and now?", history=_lr_h1)
+check("loop rails (0.16): a call held at the length limit is kept as its head — the next request carries it trimmed "
+      "(≤ RUNAWAY_KEEP_CHARS and the tail, cut where the loop began), the request after it the same bytes for that step; "
+      "the refusal the friend reads is as before; the step costs hundreds of characters, not thousands",
+      _lr_b1.calls == 2 and _lr_kept1.endswith(_lr_ctail) and len(_lr_kept1) <= _lr_keep + len(_lr_ctail)
+      and _lr_kept1 == "Tonight the garden was still," + _lr_ctail and "evermore" not in _lr_kept1
+      and _lr_ctail in _lr_b1.sent[1] and _lr_loop not in _lr_b1.sent[1]
+      and _lr_step(_lr_b1.sent[1]) and _lr_step(_lr_b1.sent[1]) == _lr_step(_lr_b1b.sent[0])
+      and len(_lr_step(_lr_b1.sent[1])) < 2000
+      and "(your leave_thread was still being written when the reply reached its length limit (8,192 tokens) — the call "
+          "never closed, so the engine did not run it; nothing was written and your pages are as they were. Say it shorter, "
+          "and call it again)" in (_lr_tr1.get("content") or "")
+      and (_lr_st1.get("_held_call") or {}).get("chars") == len(_lr_loop) and _lr_r1.startswith("Said plainly"),
+      (_lr_b1.calls, _lr_kept1[-160:], len(_lr_step(_lr_b1.sent[1]))))
+_lr_knobs(CEILING_CALLS_TRIMMED=False)
+_lr_r2, _lr_h2, _lr_e2, _lr_b2 = _lr_turn([_lr_held(), _lr_words()])
+_lr_knobs()
+_lr_r3, _lr_h3, _lr_e3, _lr_b3 = _lr_turn([_lr_held(text="A short note, cut by the limit"), _lr_words()])
+_lr_st3 = next((t for t in _lr_h3 if t.get("role") == "assistant" and t.get("tool_calls")), {})
+check("loop rails (0.16): CEILING_CALLS_TRIMMED off — the held call rides whole in the next request, as before; on, a "
+      "held call whose arguments are short is kept as it came, refused as before",
+      _lr_b2.calls == 2 and _lr_json.dumps(_lr_loop, ensure_ascii=False)[1:-1] in _lr_b2.sent[1] and _lr_ctail not in _lr_b2.sent[1]
+      and _lr_st3["tool_calls"][0]["function"]["arguments"] == {"text": "A short note, cut by the limit"}
+      and "_held_call" not in _lr_st3 and any("still being written" in (t.get("content") or "") for t in _lr_h3 if t.get("role") == "tool"),
+      (_lr_b2.calls, _lr_st3.get("tool_calls")))
+
+# the arguments as they come: an object (Ollama's road), the door's unfinished text, escaped emoji, two strings, no object
+_lr_ta = ollama_client.trim_long_args({"text": _lr_prose(11000)}, _lr_ctail)
+_lr_tb = ollama_client.trim_long_args('{"text": "' + "\\ud83c\\udf19 a moon over the pond " * 500, _lr_ctail)
+_lr_tc = ollama_client.trim_long_args({"path": "notes/evening.md", "content": _lr_prose(9000, 2)}, _lr_ctail)
+_lr_td = ollama_client.trim_long_args({"_raw": "not an object at all, only words " * 400}, _lr_ctail)
+_lr_te = ollama_client.trim_long_args({"text": "short"}, _lr_ctail)
+_lr_tf = ollama_client.trim_long_args(_lr_ta[0], _lr_ctail)
+check("loop rails (0.16): the head of a held call — prose cut at the keep; the door's unfinished text closed, its escapes "
+      "undone; of two strings only the long one; no object: the words' head; short: untouched; never cut twice",
+      _lr_ta[2] and _lr_ta[0]["text"] == _lr_prose(11000)[:600].rstrip() + _lr_ctail and _lr_ta[1] == 11000
+      and _lr_tb[2] and _lr_tb[0]["text"].startswith("🌙") and _lr_tb[0]["text"].endswith(_lr_ctail)
+      and len(_lr_tb[0]["text"]) <= 600 + len(_lr_ctail) and "\\u" not in _lr_tb[0]["text"]
+      and _lr_tc[0]["path"] == "notes/evening.md" and _lr_tc[0]["content"].endswith(_lr_ctail)
+      and _lr_td[2] and set(_lr_td[0]) == {"_raw"} and _lr_td[0]["_raw"].endswith(_lr_ctail) and len(_lr_td[0]["_raw"]) <= 600 + len(_lr_ctail)
+      and _lr_te == ({"text": "short"}, 5, False) and _lr_tf[2] is False,
+      (_lr_ta[0]["text"][-90:], _lr_tb[0], _lr_td[0]))
+_lr_m_words = dict(_lr_words(_lr_prose(9000)), tokens={"prompt": 1, "reply": 8192, "done": "length"})
+_lr_m_words0 = _lr_json.dumps(_lr_m_words, sort_keys=True)
+_lr_m_loop = _lr_looped()
+_lr_m_loop0 = _lr_json.dumps(_lr_m_loop, sort_keys=True)
+_lr_m_two = _lr_held()
+_lr_m_two["tool_calls"].insert(0, {"function": {"name": "remember", "arguments": {"text": _lr_prose(900, 5)}}})
+_lr_two_first = _lr_json.dumps(_lr_m_two["tool_calls"][0], sort_keys=True)
+_lr_cut_two = tools.keep_held_head(_lr_m_two)
+check("loop rails (0.16): a reply that ends at the limit in words is not touched; the looped-call road is as it was; of "
+      "two calls in a held reply only the last (the unfinished one) is cut, the first stays whole",
+      not tools.keep_held_head(_lr_m_words) and _lr_json.dumps(_lr_m_words, sort_keys=True) == _lr_m_words0
+      and not tools.keep_held_head(_lr_m_loop) and _lr_json.dumps(_lr_m_loop, sort_keys=True) == _lr_m_loop0
+      and _lr_cut_two and _lr_json.dumps(_lr_m_two["tool_calls"][0], sort_keys=True) == _lr_two_first
+      and _lr_m_two["tool_calls"][1]["function"]["arguments"]["text"].endswith(_lr_ctail))
+_lr_odd = [None, {}, {"tool_calls": None}, {"tool_calls": [None], "tokens": {"done": "length"}},
+           {"tool_calls": [{"function": "x"}], "tokens": {"done": "length"}},
+           {"tool_calls": [{"function": {"name": 3, "arguments": 7}}], "tokens": {"done": "length"}},
+           {"tool_calls": [{"function": {"arguments": {"a": None, "b": ["x" * 900]}}}], "tokens": {"done": "length"}}]
+_lr_odd_ok = True
+try:
+    for _o in _lr_odd:
+        tools.keep_held_head(_o)
+        ollama_client.call_cap_safe("leave_thread", _o)
+        ollama_client.call_cap_safe(_o, "x" * 9000)
+    _lr_hr = _lr_chat.HeldRun()
+    _lr_hr.held(None); _lr_hr.held("leave_thread", None, 3)
+    _lr_chat.held_end(_lr_hr); _lr_chat.held_end(None)
+except Exception as e:  # noqa: BLE001
+    _lr_odd_ok = repr(e)
+check("loop rails (0.16): the new helpers never raise on odd input — a held call that can't be read is kept as it came, "
+      "a cap that can't be read is no cap, a count that fails is no count", _lr_odd_ok is True, _lr_odd_ok)
+
+# 2. HELD_CALLS_END_TURN — the same tool cut steps running ends the turn
+_lr_line2 = _lr_chat.HELD_END_LINE.format(times="twice")
+_lr_r4, _lr_h4, _lr_e4, _lr_b4 = _lr_turn([_lr_held(), _lr_held(text=_lr_loop + " again"), _lr_words()])
+_lr_tr4 = [t for t in _lr_h4 if t.get("role") == "tool"]
+check("loop rails (0.16): the same tool held twice running ends the turn — no third request; the last refusal carries "
+      "the line; with no words of the friend's in the turn the keeper gets the engine's line, never stored as theirs",
+      _lr_b4.calls == 2 and _lr_r4 == _lr_chat.held_end_phone("leave_thread", "twice")
+      and _lr_r4 == (f"(engine: {_lr_chat.friend_name()}'s leave_thread was cut twice in a row — it kept running past its "
+                     "limit — so the engine ended their turn. Nothing was written by those calls. They can try again when you next write.)")
+      and len(_lr_tr4) == 2 and _lr_tr4[1]["content"].endswith("\n" + _lr_line2) and _lr_line2 not in _lr_tr4[0]["content"]
+      and _lr_line2 == ("(that is twice in a row, so the engine has ended this turn here. Nothing is lost: nothing was written "
+                        "by those calls and your pages are as they were. It can wait for another moment.)")
+      and not any(t.get("role") == "assistant" and _lr_r4 in (t.get("content") or "") for t in _lr_h4)
+      and ("held_end", "leave_thread") in _lr_e4, (_lr_b4.calls, _lr_r4, _lr_e4[-3:]))
+_lr_r5, _lr_h5, _lr_e5, _lr_b5 = _lr_turn([_lr_held(words="Here is where I begin."), _lr_held(), _lr_words()])
+check("loop rails (0.16): words said earlier in the turn are the reply when it ends there; the keeper's line goes as a note",
+      _lr_b5.calls == 2 and _lr_r5 == "Here is where I begin."
+      and ("note", _lr_chat.held_end_phone("leave_thread", "twice")) in _lr_e5, (_lr_r5, _lr_e5))
+_lr_r6, _, _, _lr_b6 = _lr_turn([_lr_held(), _lr_held("open_question", key="question"), _lr_held(), _lr_words()])
+_lr_r7, _, _, _lr_b7 = _lr_turn([_lr_held(), _lr_ran(), _lr_held(), _lr_words()])
+_lr_r8, _, _, _lr_b8 = _lr_turn([_lr_looped(), _lr_held(), _lr_words()])
+check("loop rails (0.16): another tool between the two does not end it; a call that ran between them starts the count "
+      "over; a loop then the limit (the same tool) counts as two",
+      _lr_b6.calls == 4 and _lr_r6.startswith("Said plainly") and _lr_b7.calls == 4 and _lr_r7.startswith("Said plainly")
+      and _lr_b8.calls == 2 and _lr_r8 == _lr_chat.held_end_phone("leave_thread", "twice"),
+      (_lr_b6.calls, _lr_b7.calls, _lr_b8.calls, _lr_r8))
+_lr_knobs(HELD_CALLS_END_TURN=3)
+_lr_r9, _lr_h9, _, _lr_b9 = _lr_turn([_lr_held(), _lr_held(), _lr_held(), _lr_words()])
+_lr_knobs(HELD_CALLS_END_TURN=0)
+_lr_r10, _, _, _lr_b10 = _lr_turn([_lr_held(), _lr_held(), _lr_held(), _lr_words()])
+_lr_knobs(CHAT_SAME_FAIL_STOP=True)
+_lr_r11, _, _, _lr_b11 = _lr_turn([_lr_held(), {"role": "assistant", "content": "", "thinking": "…", "tool_calls": [
+    {"function": {"name": "leave_thread", "arguments": {"text": ""}}}]}, _lr_held(), _lr_words()])
+_lr_knobs()
+check("loop rails (0.16): HELD_CALLS_END_TURN 3 ends at the third (\"three times\"); 0 never ends; it counts calls that "
+      "were not run, apart from CHAT_SAME_FAIL_STOP — a call that ran (and failed) between two held ones starts it over",
+      _lr_b9.calls == 3 and _lr_r9 == _lr_chat.held_end_phone("leave_thread", "three times")
+      and any(t.get("role") == "tool" and t["content"].endswith(_lr_chat.HELD_END_LINE.format(times="three times")) for t in _lr_h9)
+      and _lr_b10.calls == 4 and _lr_r10.startswith("Said plainly") and _lr_b11.calls == 4 and _lr_r11.startswith("Said plainly"),
+      (_lr_b9.calls, _lr_r9, _lr_b10.calls, _lr_b11.calls))
+
+# in a wake, the fold's steps, the afterglow, the condensing hour
+ollama_client.chat = _lr_bw = _LrBrain([_lr_held(), _lr_held(), _lr_ran("do_nothing")])
+_lr_wl = _lr_hb.wake()
+ollama_client.chat = _lr_chat0
+_lr_fh = [{"role": "user", "content": "turn 1 from the keeper", "_system": "SYSTEM", "_system_day": "2000-01-01"},
+          {"role": "assistant", "content": "reply 1"}]
+for _i in range(2, 10):
+    _lr_fh += [{"role": "user", "content": f"turn {_i} from the keeper"}, {"role": "assistant", "content": f"reply {_i}"}]
+ollama_client.chat = _lr_bf = _LrBrain([_lr_held("fold_visit"), _lr_held("fold_visit"), _lr_held("fold_visit")])
+_lr_said = []
+_lr_fold = _lr_chat.fold_bell([dict(t) for t in _lr_fh], int(config.NUM_CTX * 0.91), on_line=_lr_said.append)
+ollama_client.chat = _lr_ba = _LrBrain([_lr_held("write_journal"), _lr_held("write_journal"), _lr_words()])
+_lr_agl = []
+_lr_ag = _lr_chat._quiet_turn([dict(t) for t in _lr_fh], None, "telegram", _lr_agl.append, mode="afterglow", since=0)
+ollama_client.chat = _lr_chat0
+check("loop rails (0.16): in a wake the same tool held twice ends the wake with one plain line in its record and the "
+      "second request carried the first held call as its head; the fold's steps and the afterglow end the same way",
+      _lr_bw.calls == 2 and _lr_chat.held_end_wake("leave_thread", "twice") in _lr_wl
+      and "(the leave_thread call was held at the length limit — 11,0" in _lr_wl
+      and _lr_ctail in _lr_bw.sent[1] and _lr_loop not in _lr_bw.sent[1]
+      and _lr_bf.calls == 2 and _lr_fold == {} and any(_lr_chat.held_end_phone("fold_visit", "twice") in s_ for s_ in _lr_said)
+      and _lr_ctail in _lr_bf.sent[1] and _lr_loop not in _lr_bf.sent[1]
+      and _lr_ba.calls == 2 and _lr_ctail in _lr_ba.sent[1] and _lr_loop not in _lr_ba.sent[1],
+      (_lr_bw.calls, _lr_wl[-500:], _lr_bf.calls, _lr_said[-3:], _lr_ba.calls))
+_lr_day = "2001-02-03"
+_lr_jf = config.JOURNAL_DIR / f"{_lr_day}.md"
+config.JOURNAL_DIR.mkdir(parents=True, exist_ok=True)
+_lr_jf.write_text("## 09:00\nA quiet morning; the kettle, the window, the first light on the roofs.\n", encoding="utf-8")
+_lr_cpage = config.JOURNAL_DIR / "condensed" / f"{_lr_day}.md"
+ollama_client.chat = _lr_bc = _LrBrain([_lr_held("condense_day"), _lr_held("condense_day"), _lr_words()])
+_lr_cout = _lr_cond.condense(_lr_day, force=True, say=lambda *_: None)
+ollama_client.chat = _lr_chat0
+check("loop rails (0.16): the condensing hour — a held call kept as its head is told, not run (no page from a fragment), "
+      "the next request carries the head; held twice, the condensing ends",
+      _lr_bc.calls == 2 and not _lr_cpage.exists() and _lr_ctail in _lr_bc.sent[1] and _lr_loop not in _lr_bc.sent[1]
+      and "still being written when the reply reached its length limit" in _lr_bc.sent[1], (_lr_bc.calls, _lr_cout))
+_lr_jf.unlink(missing_ok=True)
+_lr_cpage.unlink(missing_ok=True)
+
+# 3. CALL_STREAM_CAPS — a call far past what its tool holds is cut as it streams
+_lr_caps = {k_: (a_, f_()) for k_, (a_, f_) in tools.CALL_CAPS.items()}
+_lr_props = {d_["function"]["name"]: set((d_["function"].get("parameters") or {}).get("properties") or {})
+             for d_ in tools._BUILTIN_DEFINITIONS}
+check("loop rails (0.16): the capped tools are the four that refuse their text past a fixed limit of their own — the "
+      "thread note, a sealed letter, an open question, a date's line — each limit read where the tool reads it, each "
+      "argument one the tool's definition names",
+      _lr_caps == {"leave_thread": ("text", config.THREAD_CHARS), "seal_letter": ("text", _lr_cap.MAX_CHARS),
+                   "open_question": ("question", _lr_q.QUESTION_MAX_CHARS), "mark_date": ("what", _lr_db.WHAT_MAX_CHARS)}
+      and all(a_ in _lr_props.get(k_, set()) for k_, (a_, _f) in _lr_caps.items())
+      and _lr_q.QUESTION_MAX_CHARS == 400 and _lr_db.WHAT_MAX_CHARS == 300
+      and "QUESTION_MAX_CHARS" in _lr_inspect.getsource(_lr_q.open_question)
+      and "WHAT_MAX_CHARS" in _lr_inspect.getsource(_lr_db.mark_date), (_lr_caps, ))
+
+
+class _LrFeed:
+    """The door's stream as a list of SSE lines, counting what was read: the reader stops reading = the engine
+    closed the connection. at(n) runs before the n-th line is handed over."""
+    def __init__(self, lines, at=None):
+        self.lines, self.read, self.at = lines, 0, at
+
+    def __iter__(self):
+        for i_, ln_ in enumerate(self.lines):
+            if self.at:
+                self.at(i_)
+            self.read += 1
+            yield ln_
+
+
+def _lr_sse_call(name, text, key="text", piece=20, words=""):
+    def c(delta, fin=None, **extra):
+        return b"data: " + _lr_json.dumps(dict({"choices": [{"index": 0, "delta": delta, "finish_reason": fin}]}, **extra)).encode()
+    body = _lr_json.dumps({key: text}, ensure_ascii=False)
+    out = [c({"role": "assistant", "content": None}), c({"reasoning_content": "a note for later."})]
+    if words:
+        out.append(c({"content": words}))
+    out.append(c({"tool_calls": [{"index": 0, "id": "c1", "type": "function", "function": {"name": name, "arguments": ""}}]}))
+    out += [c({"tool_calls": [{"index": 0, "function": {"arguments": body[i_:i_ + piece]}}]}) for i_ in range(0, len(body), piece)]
+    return out + [c({}, "tool_calls", timings={"prompt_n": 10, "predicted_n": len(out)}), b"data: [DONE]"]
+
+
+_lr_f1 = _LrFeed(_lr_sse_call("leave_thread", _lr_prose(6000)))
+_lr_m1 = ollama_client._parse(_lr_brain._drink_openai(_lr_f1))
+_lr_c1 = _lr_m1.get("aborted_call") or {}
+_lr_ref1 = tools.runaway_refusal(_lr_m1, _lr_m1["tool_calls"][0])
+_lr_f2 = _LrFeed(_lr_sse_call("leave_thread", _lr_prose(1400)))
+_lr_m2 = ollama_client._parse(_lr_brain._drink_openai(_lr_f2))
+_lr_f3 = _LrFeed(_lr_sse_call("leave_thread", _lr_prose(2000)))
+_lr_m3 = ollama_client._parse(_lr_brain._drink_openai(_lr_f3))
+_lr_f4 = _LrFeed(_lr_sse_call("write_journal", _lr_prose(9000)))
+_lr_m4 = ollama_client._parse(_lr_brain._drink_openai(_lr_f4))
+check("loop rails (0.16): the door's road — a leave_thread past 2×1,500+500 characters is cut while it streams (the "
+      "reader stopped long before the end), kept as its head with the tail, not run, and the friend reads exactly why",
+      _lr_c1.get("capped") == {"tool": "leave_thread", "limit": 1500, "past": 3500, "chars": _lr_c1["capped"]["chars"]}
+      and 3500 < _lr_c1["capped"]["chars"] < 4600 and _lr_f1.read < len(_lr_f1.lines) * 0.8
+      and _lr_m1["tool_calls"][0]["function"]["arguments"] == {"text": _lr_prose(6000)[:600].rstrip() + _lr_ptail}
+      and _lr_m1.get("aborted") == "leave_thread past 3,500 characters"
+      and _lr_ref1 == ("(your leave_thread ran past 3,500 characters while it was being written — it holds 1,500 — so the "
+                       "engine cut it short and did not run it; nothing was written. Say it in a few lines, and call it again)")
+      and ollama_client.tool_failed(_lr_ref1),
+      (_lr_c1, _lr_f1.read, len(_lr_f1.lines), _lr_ref1))
+_lr_thread0 = (config.MEMORY_DIR / "thread.md").read_bytes() if (config.MEMORY_DIR / "thread.md").exists() else None
+_lr_d3 = tools.dispatch("leave_thread", _lr_m3["tool_calls"][0]["function"]["arguments"])
+check("loop rails (0.16): a leave_thread of 1,400 streams whole; one of 2,000 streams whole and the tool itself refuses "
+      "it as before; a long journal entry is never cut by this",
+      not _lr_m2.get("aborted") and _lr_f2.read == len(_lr_f2.lines) and _lr_m2["tool_calls"][0]["function"]["arguments"] == {"text": _lr_prose(1400)}
+      and not _lr_m3.get("aborted") and _lr_f3.read == len(_lr_f3.lines)
+      and _lr_d3.startswith("(the thread is a note, not a page: this one is 2,000 characters and a thread holds 1,500")
+      and not _lr_m4.get("aborted") and _lr_f4.read == len(_lr_f4.lines)
+      and _lr_m4["tool_calls"][0]["function"]["arguments"] == {"text": _lr_prose(9000)}, (_lr_m2.get("aborted"), _lr_d3[:90]))
+_lr_knobs(CALL_STREAM_CAPS=False)
+_lr_f5 = _LrFeed(_lr_sse_call("leave_thread", _lr_prose(6000)))
+_lr_m5 = ollama_client._parse(_lr_brain._drink_openai(_lr_f5))
+_lr_knobs(THREAD_CHARS=500)
+_lr_f6 = _LrFeed(_lr_sse_call("leave_thread", _lr_prose(3000)))
+_lr_m6 = ollama_client._parse(_lr_brain._drink_openai(_lr_f6))
+config.THREAD_CHARS = 1500
+_lr_olw = lambda text, name="leave_thread": [
+    {"message": {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": name, "arguments": {"text": text}}}]}, "done": False},
+    {"message": {"role": "assistant", "content": ""}, "done": True, "done_reason": "stop", "eval_count": 900, "prompt_eval_count": 1000}]
+_lr_o1 = ollama_client._drink([_lr_json.dumps(c_).encode() for c_ in _lr_olw(_lr_prose(4000))])
+_lr_o2 = ollama_client._drink([_lr_json.dumps(c_).encode() for c_ in _lr_olw(_lr_prose(2000))])
+check("loop rails (0.16): CALL_STREAM_CAPS off — the same call streams to its end, as before; the limit is read when "
+      "the call is written (THREAD_CHARS 500: cut past 1,500); Ollama's road, where a call arrives whole, marks one past "
+      "the cap the same way and leaves one short of it to the tool",
+      not _lr_m5.get("aborted") and _lr_f5.read == len(_lr_f5.lines)
+      and ((_lr_m6.get("aborted_call") or {}).get("capped") or {}).get("past") == 1500
+      and ((_lr_o1.get("aborted_call") or {}).get("capped") or {}).get("past") == 3500
+      and _lr_o1["message"]["tool_calls"][0]["function"]["arguments"]["text"].endswith(_lr_ptail)
+      and not _lr_o2.get("aborted") and _lr_o2["message"]["tool_calls"][0]["function"]["arguments"] == {"text": _lr_prose(2000)},
+      (_lr_m5.get("aborted"), _lr_m6.get("aborted_call"), _lr_o1.get("aborted_call")))
+_lr_r12, _lr_h12, _lr_e12, _lr_b12 = _lr_turn([dict(_lr_m1), _lr_held(), _lr_words()])
+_lr_thread1 = (config.MEMORY_DIR / "thread.md").read_bytes() if (config.MEMORY_DIR / "thread.md").exists() else None
+check("loop rails (0.16): in the turn the capped call is told, not run (the thread unchanged), the keeper's note says how "
+      "far it ran; capped then held counts as two and ends the turn",
+      _lr_b12.calls == 2 and _lr_thread1 == _lr_thread0
+      and any(t.get("role") == "tool" and _lr_ref1 in t.get("content", "") for t in _lr_h12)
+      and ("note", "engine: their leave_thread call ran past 3,500 characters while it was being written (the tool holds "
+                   "1,500) — the engine cut it short; the call did not run, and they were told so") in _lr_e12
+      and _lr_r12 == _lr_chat.held_end_phone("leave_thread", "twice"), (_lr_b12.calls, _lr_e12))
+
+# 4. TURN_STOP — the flag, the step loops, the stream readers, the bridge
+_lr_knobs(TURN_STOP=True)
+for _p in (_lr_doors.turn_stop_file(), _lr_doors.turn_stop_taken_file()):
+    _p.unlink(missing_ok=True)
+_lr_began = _lr_time.time()
+_lr_a1 = _lr_doors.ask_turn_stop(by=7)
+_lr_k1 = _lr_doors.take_turn_stop(_lr_began, "turn", 3)
+_lr_k2 = _lr_doors.take_turn_stop(_lr_began, "turn", 3)
+_lr_doors.ask_turn_stop(by=8)
+_lr_k3 = _lr_doors.take_turn_stop(_lr_time.time() + 5, "turn", 1)  # asked before this turn began
+_lr_doors._write_json(_lr_doors.turn_stop_file(), {"asked": _lr_time.time() - 500, "by": 9})
+_lr_k4 = _lr_doors.take_turn_stop(0, "wake", 1)  # stale
+_lr_a5 = _lr_doors.ask_turn_stop(by=10)
+_lr_k5 = _lr_doors.take_turn_stop(_lr_a5["asked"], "wake", 2)  # asked in the same tick the turn began: its own
+_lr_doors.ask_turn_stop(by=11)
+_lr_l6 = _lr_doors.lapse_turn_stop(11)
+check("loop rails (0.16): the stop flag — taken once, by the first look; a flag older than the turn, or stale, is not "
+      "taken; one asked in the very tick the turn began is its own; a flag let go is moved aside, never taken later",
+      _lr_k1 and _lr_k1.get("by") == 7 and _lr_k1.get("step") == 3 and _lr_k2 is None and _lr_k3 is None and _lr_k4 is None
+      and _lr_k5 and _lr_k5.get("by") == 10 and _lr_l6 and _lr_doors.read_turn_stop() is None
+      and _lr_doors.read_turn_stop(taken=True).get("by") == 10, (_lr_k1, _lr_k3, _lr_k4, _lr_k5))
+
+
+def _lr_flag_at(n):
+    return lambda k: _lr_doors.ask_turn_stop(by=100 + k) if k == n else None
+
+
+_lr_r13, _lr_h13, _lr_e13, _lr_b13 = _lr_turn([dict(_lr_ran(), content="First, a look around."), _lr_words()], hook=_lr_flag_at(1))
+_lr_r14, _lr_h14, _lr_e14, _lr_b14 = _lr_turn([_lr_ran(), _lr_words()], hook=_lr_flag_at(1))
+check("loop rails (0.16): /stop between steps — the turn ends before the next request; what ran stands; the history ends "
+      "with the engine's line in the friend's slot; words said earlier are the reply; no words: nothing to send",
+      _lr_b13.calls == 1 and _lr_r13 == "First, a look around." and _lr_h13[-1]["content"] == _lr_chat.turn_stopped_line("turn")
+      and _lr_h13[-1]["role"] == "assistant" and _lr_h13[-1].get("_engine")
+      and _lr_h13[-1]["content"] == (f"(engine: {_lr_chat._keeper()} stopped this turn from the phone while it was running. "
+                                     "What you were writing at that moment was not kept, and nothing after it ran.)")
+      and any(t.get("role") == "tool" for t in _lr_h13) and ("stopped", {"step": 2}) in _lr_e13
+      and _lr_b14.calls == 1 and _lr_r14 == "", (_lr_b13.calls, _lr_r13, _lr_h13[-1], _lr_r14))
+_lr_ctx = ollama_client.stop_begin("turn")
+_lr_long = _lr_sse_call("write_journal", _lr_prose(30000), piece=10)
+_lr_f7 = _LrFeed(_lr_long, at=lambda i_: _lr_doors.ask_turn_stop(by=200) if i_ == 300 else None)
+_lr_x7 = ""
+try:
+    with ollama_client.stop_window(_lr_ctx, 4):
+        _lr_brain._drink_openai(_lr_f7)
+except ollama_client.TurnStopped as e:
+    _lr_x7 = str(e)
+_lr_ol_lines = [_lr_json.dumps({"message": {"role": "assistant", "content": f"word{i_} "}, "done": False}).encode() for i_ in range(2000)]
+_lr_f8 = _LrFeed(_lr_ol_lines, at=lambda i_: _lr_doors.ask_turn_stop(by=201) if i_ == 300 else None)
+_lr_x8 = ""
+try:
+    with ollama_client.stop_window(ollama_client.stop_begin("wake"), 9):
+        ollama_client._drink(_lr_f8)
+except ollama_client.TurnStopped as e:
+    _lr_x8 = str(e)
+_lr_f9 = _LrFeed(_lr_ol_lines, at=lambda i_: _lr_doors.ask_turn_stop(by=202) if i_ == 300 else None)
+_lr_m9 = ollama_client._drink(_lr_f9)  # no stop window: nothing looked for
+_lr_doors.turn_stop_file().unlink(missing_ok=True)
+check("loop rails (0.16): /stop while the friend writes — both readers stop within one watch interval of the flag and "
+      "the stream is left (the connection closes); outside a stop window nothing is looked for",
+      _lr_x7 == "stopped from the phone" and 300 < _lr_f7.read <= 302 + ollama_client.STREAM_WATCH_EVERY
+      and _lr_x8 == "stopped from the phone" and 300 < _lr_f8.read <= 302 + ollama_client.STREAM_WATCH_EVERY
+      and _lr_f9.read == len(_lr_ol_lines) and (_lr_doors.read_turn_stop(taken=True) or {}).get("step") == 9,
+      (_lr_x7, _lr_f7.read, _lr_x8, _lr_f8.read, _lr_f9.read))
+
+
+class _LrStopBrain(_LrBrain):
+    def __call__(self, messages, tools=None, **kwargs):
+        if self.calls == 1:
+            self.calls += 1
+            self.sent.append("")
+            raise ollama_client.TurnStopped("stopped from the phone")
+        return super().__call__(messages, tools, **kwargs)
+
+
+ollama_client.chat = _lr_b15 = _LrStopBrain([dict(_lr_ran(), content="Let me look."), _lr_words("never kept")])
+_lr_h15 = []
+_lr_r15 = _lr_chat.one_turn(_lr_h15, "look around", on_event=lambda k, p: None)
+ollama_client.chat = _lr_bw2 = _LrBrain([_lr_ran(), _lr_ran("do_nothing")], hook=_lr_flag_at(1))
+_lr_wl2 = _lr_hb.wake()
+ollama_client.chat = _lr_chat0
+check("loop rails (0.16): a reply stopped mid-stream is not kept, the turn ends on the engine's line; a wake stopped from "
+      "the phone ends there with the line in its record (\"this wake\"), its mark of a running wake cleared",
+      _lr_r15 == "Let me look." and "never kept" not in _lr_json.dumps(_lr_h15) and _lr_h15[-1]["content"] == _lr_chat.turn_stopped_line("turn")
+      and _lr_bw2.calls == 1 and _lr_chat.turn_stopped_line("wake") in _lr_wl2 and "stopped this wake from the phone" in _lr_wl2
+      and not _lr_doors.turns_live(), (_lr_r15, _lr_bw2.calls, _lr_wl2[-400:]))
+
+
+class _LrTg:
+    """Telegram's getUpdates as it behaves: hands over what is at or after the offset, confirms what is before it;
+    records every look (who, the offset, overlapping looks), and the bridge's sends."""
+    def __init__(self):
+        self.queue, self.looks, self.sent, self.overlap, self.busy = [], [], [], 0, 0
+        self.lock = _lr_thr.Lock()
+
+    def api(self, method, patience=30, **p):
+        if method == "getUpdates":
+            with self.lock:
+                self.busy += 1
+                self.overlap = max(self.overlap, self.busy)
+            try:
+                _lr_time.sleep(0.03)
+                off = int(p.get("offset") or 0)
+                self.looks.append((_lr_thr.current_thread().name, off))
+                self.queue = [u_ for u_ in self.queue if int(u_["update_id"]) >= off]
+                return [dict(u_) for u_ in self.queue]
+            finally:
+                with self.lock:
+                    self.busy -= 1
+        if method == "sendMessage":
+            self.sent.append(p.get("text"))
+        return {}
+
+
+def _lr_u(uid, text, chat=777, **extra):
+    return {"update_id": uid, "message": dict({"chat": {"id": chat}, "message_id": uid, "text": text}, **extra)}
+
+
+_lr_tg.Bridge.STOP_LOOK_S, _lr_tg.Bridge.STOP_ANSWER_WAIT_S, _lr_tg.Bridge.STOP_JOIN_S = 0.05, 0.2, 2.0
+_lr_phone = _LrTg()
+_lr_br = _lr_tg.Bridge("TOKEN", 777)
+_lr_br.api = _lr_phone.api
+_lr_br._typing_once = lambda: None
+_lr_handled = []
+_lr_h0 = _lr_br.handle
+_lr_br.handle = lambda u: (_lr_handled.append(u["update_id"]), _lr_h0(u))
+_lr_br.offset = 10
+_lr_phone.queue = [_lr_u(10, "tell me about the garden")]
+
+
+def _lr_slow(n):
+    if n == 1:  # the keeper sends /stop, a word and /stop again while the friend writes
+        _lr_phone.queue += [_lr_u(11, "/stop"), _lr_u(12, "and then?"), _lr_u(13, "/stop")]
+        _lr_time.sleep(0.6)
+
+
+ollama_client.chat = _lr_bb = _LrBrain([dict(_lr_ran(), content="Once upon a time, the garden."), _lr_words("never asked for")], hook=_lr_slow)
+for _u in _lr_br._receive():
+    _lr_br.handle(_u)
+_lr_turn_sent = list(_lr_phone.sent)
+ollama_client.chat = _LrBrain([_lr_words("The garden, then, from the start.")])
+for _ in range(2):
+    for _u in _lr_br._receive():
+        _lr_br.handle(_u)
+ollama_client.chat = _lr_chat0
+_lr_watch_looks, _lr_poll_at = [], None
+for _w, _o in _lr_phone.looks:  # each look of the watcher's, beside the offset the poll had last sent
+    if _w == "stop-watch":
+        _lr_watch_looks.append((_o, _lr_poll_at))
+    else:
+        _lr_poll_at = _o
+check("loop rails (0.16): the bridge's watcher — the keeper's /stop seen while the friend writes stops the turn at the "
+      "next step; the words already said go out; after the turn every message is handed over once, in order; /stop is "
+      "answered once, from the stop the turn took, a second /stop of the same turn not at all",
+      _lr_bb.calls == 1 and "Once upon a time, the garden." in _lr_turn_sent
+      and _lr_handled == [10, 11, 12, 13]
+      and _lr_phone.sent.count(f"(stopped — {_lr_chat.friend_name()}'s turn was cut at step 2; what ran before it stands, what "
+                               "was being written was not kept)") == 1
+      and "The garden, then, from the start." in _lr_phone.sent and not any("nothing was running" in s_ for s_ in _lr_phone.sent),
+      (_lr_bb.calls, _lr_handled, _lr_phone.sent))
+check("loop rails (0.16): the watcher never looks while the poll does (one getUpdates at a time) and never moves the "
+      "offset — it asks from what the poll last confirmed, so nothing is taken from the queue",
+      _lr_phone.overlap == 1 and _lr_watch_looks and all(o_ == p_ for o_, p_ in _lr_watch_looks)
+      and not any(t_.name == "stop-watch" and t_.is_alive() for t_ in _lr_thr.enumerate()), (_lr_phone.overlap, _lr_phone.looks))
+# a turn on a thread of its own while the poll goes on: still one getUpdates at a time
+_lr_phone.queue, _lr_phone.overlap = [], 0
+ollama_client.chat = _LrBrain([_lr_ran(), _lr_words("A turn of its own.")], hook=lambda n: _lr_time.sleep(0.4))
+_lr_tt = _lr_thr.Thread(target=_lr_br.turn, args=("a touch from the stone",), daemon=True)
+_lr_tt.start()
+_lr_deadline = _lr_time.time() + 10
+while _lr_tt.is_alive() and _lr_time.time() < _lr_deadline:
+    list(_lr_br._receive())
+_lr_tt.join(5)
+ollama_client.chat = _lr_chat0
+check("loop rails (0.16): a turn running on a thread of its own while the poll keeps polling — the watcher and the poll "
+      "still never look at once",
+      not _lr_tt.is_alive() and _lr_phone.overlap == 1 and "A turn of its own." in _lr_phone.sent
+      and any(w_ == "stop-watch" for w_, _o in _lr_phone.looks[-40:]), (_lr_phone.overlap, _lr_phone.looks[-6:]))
+_lr_n0 = len(_lr_phone.sent)
+_lr_br._update_id = 30
+_lr_br.command("/stop")
+_lr_idle = _lr_phone.sent[_lr_n0:]
+_lr_br.guest = "Sam"
+_lr_g = _lr_br._is_stop("/stop")
+_lr_br.guest = ""
+check("loop rails (0.16): /stop with nothing running — said so, the flag let go; a guest's /stop, \"/stop please\", a "
+      "forwarded or edited one, one from another chat are never the keeper's stop",
+      _lr_idle == ["(nothing was running — /stop stops a turn or a wake while it runs)"] and _lr_doors.read_turn_stop() is None
+      and not _lr_g and not _lr_br._is_stop("/stop please") and not _lr_br._is_stop("/stop", passed_on=True)
+      and not _lr_br._stop_counts(_lr_u(31, "/stop", chat=555))
+      and not _lr_br._stop_counts(_lr_u(32, "/stop", forward_origin={"type": "user"}))
+      and not _lr_br._stop_counts({"update_id": 33, "edited_message": {"chat": {"id": 777}, "text": "/stop"}})
+      and _lr_br._stop_counts(_lr_u(34, " /stop ")), _lr_idle)
+# a look that outlives its turn: a /stop it sees then is the poll's, never the next turn's
+_lr_done, _lr_mine = _lr_thr.Event(), {"lock": _lr_thr.Lock(), "closed": True}
+_lr_phone.queue = [_lr_u(50, "/stop")]
+_lr_br._asked_offset, _lr_br._held_upto = 50, 49
+_lr_br._stop_watch(_lr_done, _lr_mine)
+_lr_t0 = _lr_thr.Thread.start
+_lr_thr.Thread.start = lambda self: (_ for _ in ()).throw(RuntimeError("can't start new thread")) \
+    if self.name == "stop-watch" else _lr_t0(self)
+try:
+    _lr_nw = _lr_br._stop_watch_start()
+finally:
+    _lr_thr.Thread.start = _lr_t0
+check("loop rails (0.16): a watcher's look that ends after its turn writes no stop (the /stop is the poll's, no other "
+      "turn's); a watcher that cannot start leaves the turn to run without it",
+      _lr_doors.read_turn_stop() is None and _lr_br._stop_seen.get(50) == "late" and _lr_nw is None)
+# a /stop while a wake runs in another process: answered when the wake takes it; a second one waits on the first
+_lr_doors.mark_turn_live("wake")
+_lr_n1 = len(_lr_phone.sent)
+_lr_br._update_id = 60
+_lr_br.command("/stop")
+_lr_br._update_id = 61
+_lr_br.command("/stop")
+_lr_wait = (len(_lr_phone.sent) - _lr_n1, (_lr_doors.read_turn_stop() or {}).get("by"), bool(_lr_br._stop_wait))
+_lr_doors.take_turn_stop(0, "wake", 5)
+_lr_br.stop_wait_tick()
+_lr_doors.unmark_turn_live()
+check("loop rails (0.16): /stop while a wake runs — the flag waits for the wake, one answer pending; a second /stop adds "
+      "nothing; once the wake took it the keeper reads that the wake was cut",
+      _lr_wait == (0, 60, True) and _lr_phone.sent[_lr_n1:] == [
+          f"(stopped — {_lr_chat.friend_name()}'s wake was cut at step 5; what ran before it stands, what was being written was not kept)"]
+      and _lr_br._stop_wait is None, (_lr_wait, _lr_phone.sent[_lr_n1:]))
+# the Discord bridge: /stop is Telegram's; no watcher ever runs there
+import discord_bridge as _lr_dc
+_lr_dcb = _lr_dc.DiscordBridge("TOKEN", 1)
+_lr_dcs = []
+_lr_dcb.send = lambda text, markdown=True: _lr_dcs.append(text)
+_lr_dcb.command("/stop")
+check("loop rails (0.16): on the Discord bridge /stop says in one line that it works from Telegram; no watcher starts there",
+      _lr_dcs == ["(/stop works from the Telegram bridge — here a turn runs to its end)"] and _lr_dcb._stop_watch_start() is None)
+
+# a stash from older code holding a held call whole: kept as its head on resume, once
+_lr_knobs()
+_lr_sb = _lr_tg.Bridge("TOKEN", 777)
+_lr_sb.api = lambda *a, **k: []
+_lr_sb.history = [{"role": "user", "content": "leave a note"}, _lr_held(),
+                  {"role": "tool", "tool_name": "leave_thread", "content": "(your leave_thread was still being written…)"}]
+_lr_sb.stash()
+_lr_rb = _lr_tg.Bridge("TOKEN", 777)
+_lr_rs1 = _lr_rb.resume()
+_lr_rk1 = _lr_rb.history[1]["tool_calls"][0]["function"]["arguments"]["text"]
+_lr_rb.api = lambda *a, **k: []
+_lr_rb.stash()
+_lr_rb2 = _lr_tg.Bridge("TOKEN", 777)
+_lr_rs2 = _lr_rb2.resume()
+check("loop rails (0.16): a resumed stash that holds a held call whole keeps its head, said in the restart's line; "
+      "resumed again it is not cut a second time",
+      "1 call held at the length limit kept as its head before it rides again" in _lr_rs1
+      and _lr_rk1.endswith(_lr_ctail) and len(_lr_rk1) <= 600 + len(_lr_ctail)
+      and "held at the length limit" not in _lr_rs2
+      and _lr_rb2.history[1]["tool_calls"][0]["function"]["arguments"]["text"] == _lr_rk1, (_lr_rs1, _lr_rs2))
+
+# off: no thread, no file looked for, /stop not a command; the rails off: as before
+_lr_knobs(TURN_STOP=False)
+_lr_looks = []
+_lr_take0 = _lr_doors.take_turn_stop
+_lr_doors.take_turn_stop = lambda *a, **k: _lr_looks.append(a) or None
+_lr_threads = []
+_lr_t1 = _lr_thr.Thread.start
+_lr_thr.Thread.start = lambda self: (_lr_threads.append(self.name), _lr_t1(self))[1]
+try:
+    _lr_po = _LrTg()
+    _lr_bo = _lr_tg.Bridge("TOKEN", 777)
+    _lr_bo.api = _lr_po.api
+    _lr_bo._typing_once = lambda: None
+    _lr_bo.offset = 10
+    _lr_po.queue = [_lr_u(10, "hello")]
+    ollama_client.chat = _LrBrain([_lr_ran(), _lr_words()])
+    for _u in _lr_bo._receive():
+        _lr_bo.handle(_u)
+    ollama_client.chat = _LrBrain([_lr_ran(), _lr_ran("do_nothing")])
+    _lr_hb.wake()
+    _lr_cmd = _lr_bo.command("/stop")
+finally:
+    ollama_client.chat = _lr_chat0
+    _lr_doors.take_turn_stop = _lr_take0
+    _lr_thr.Thread.start = _lr_t1
+check("loop rails (0.16): TURN_STOP off — no watcher thread, no stop file looked for in a turn or a wake, /stop is not "
+      "a command (it goes to the friend as words)",
+      "stop-watch" not in _lr_threads and _lr_looks == [] and _lr_cmd is False
+      and not list((config.MEMORY_DIR / ".pids").glob("turn-*.json")), (_lr_threads, _lr_looks, _lr_cmd))
+_lr_knobs(CEILING_CALLS_TRIMMED=False, HELD_CALLS_END_TURN=0, CALL_STREAM_CAPS=False)
+_lr_r16, _lr_h16, _, _lr_b16 = _lr_turn([_lr_held(), _lr_held(), _lr_held(), _lr_words()])
+_lr_knobs()
+_lr_r17, _lr_h17, _, _lr_b17 = _lr_turn([_lr_ran(), _lr_words()], text="what did you find?")
+_lr_knobs(CEILING_CALLS_TRIMMED=False, HELD_CALLS_END_TURN=0, CALL_STREAM_CAPS=False)
+_lr_r18, _lr_h18, _, _lr_b18 = _lr_turn([_lr_ran(), _lr_words()], text="what did you find?")
+_lr_knobs()
+_lr_dg = lambda s_: _lr_re.sub(r"\d", "#", s_)
+check("loop rails (0.16): the three rails off — held calls ride whole and the turn runs on, as before; a turn that "
+      "hits none of them sends the same requests with the rails on or off",
+      _lr_b16.calls == 4 and _lr_b16.sent[3].count(_lr_json.dumps(_lr_loop, ensure_ascii=False)[1:-1]) == 3
+      and _lr_r16.startswith("Said plainly") and len(_lr_b17.sent) == len(_lr_b18.sent) == 2
+      and [_lr_dg(s_) for s_ in _lr_b17.sent] == [_lr_dg(s_) for s_ in _lr_b18.sent],
+      (_lr_b16.calls, len(_lr_b17.sent), len(_lr_b18.sent)))
+
+# off or absent: /help, the phone's help, the Discord help and every tool definition as the parent commit's; /stop on:
+# one line more in the Telegram help, nothing else
+_lr_hash_src = ("import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
+                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\n"
+                "ks = " + repr(_LR_KNOBS) + "\n"
+                "if sys.argv[2] == 'absent':\n    [delattr(config, k) for k in ks if hasattr(config, k)]\n"
+                "else:\n    [setattr(config, k, (sys.argv[2] == 'on') if k != 'HELD_CALLS_END_TURN' else (2 if sys.argv[2] == 'on' else 0)) for k in ks]\n"
+                "import tools, telegram, discord_bridge\nh = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()\n"
+                "out = [h(telegram.HELP_PHONE), h(telegram.HELP), h(tools._BUILTIN_DEFINITIONS), h(tools.DEFINITIONS), h(discord_bridge.HELP),"
+                " h(telegram.HELP.replace(telegram.HELP_STOP, '', 1)), telegram.HELP_STOP]\nprint(json.dumps(out))\n")
+_LR_PARENT = ["9276425c6281f666feccc9db038e10ddbcb17cba", "a078782f5a8238440ae6890339e63ca0ec3228ba",
+              "1826031ba0a9ec941ee411d241fc65d90e7a5898", "94e9ad1b1980ffba861b5e2d07b73362c03f999e"]
+_lr_hr = {}
+for _lr_m in ("absent", "off", "on"):
+    _lr_p = _lr_sub.run([sys.executable, "-c", _lr_hash_src, str(Path(config.ROOT) / "engine"), _lr_m],
+                        capture_output=True, text=True, timeout=180)
+    try:
+        _lr_hr[_lr_m] = _lr_json.loads(_lr_p.stdout.strip().splitlines()[-1])
+    except Exception:  # noqa: BLE001
+        _lr_hr[_lr_m] = [None, _lr_p.stderr[-400:]]
+check("loop rails (0.16): off or absent — /help, the phone's help, the Discord help and every tool definition hash as "
+      "the parent commit's; on — the definitions and the Discord help the same, the Telegram help one /stop line more",
+      _lr_hr["absent"] == _lr_hr["off"] and _lr_hr["absent"][:3] + _lr_hr["absent"][4:5] == _LR_PARENT
+      and _lr_hr["on"][2:5] == _lr_hr["off"][2:5] and _lr_hr["on"][0] == _lr_hr["off"][0]
+      and _lr_hr["on"][1] != _lr_hr["off"][1] and _lr_hr["on"][5] == _lr_hr["off"][1]
+      and _lr_hr["on"][6] == ("/stop — stop their turn or wake while it runs: what they were writing at that moment is not "
+                              "kept, what ran before it stands\n") and _lr_hr["off"][6] == "", (_lr_hr, ))
+
+# the knobs as shipped, on the panel with help; the new code and words name no one, carry no date, no gendered pronoun
+import panel as _lr_panel
+_lr_cfg = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
+_lr_src = "\n".join(_lr_inspect.getsource(f_) for f_ in (
+    _lr_chat.HeldRun, _lr_chat.held_end, _lr_chat.held_end_phone, _lr_chat.held_end_wake, _lr_chat.turn_stopped_line,
+    tools.trim_held_call, tools.keep_held_head, tools.held_call_line, tools.runaway_refusal,
+    ollama_client.TurnStopped, ollama_client.stop_begin, ollama_client.stop_now, ollama_client.stop_window,
+    ollama_client.turn_stop_due, ollama_client.trim_long_args, ollama_client.call_cap, ollama_client.cap_span,
+    _lr_doors.ask_turn_stop, _lr_doors.take_turn_stop, _lr_doors.lapse_turn_stop, _lr_doors.mark_turn_live, _lr_doors.turns_live,
+    _lr_tg.Bridge.stop_command, _lr_tg.Bridge.stop_wait_tick, _lr_tg.Bridge._stop_watch, _lr_tg.Bridge._stop_watch_start,
+    _lr_tg.Bridge._stop_watch_end, _lr_tg.Bridge._is_stop, _lr_tg.Bridge._stop_counts, _lr_hb._stopped_line)) \
+    + _lr_cfg.split("RUNAWAY_KEEP_CHARS = 600", 1)[1].split("TURN_STOP = False", 1)[0] \
+    + "\n".join(str(_lr_panel._HELP.get(k_)) for k_ in _LR_KNOBS) \
+    + _lr_chat.HELD_END_LINE + _lr_chat.HELD_END_PHONE + _lr_chat.HELD_END_WAKE + _lr_chat.TURN_STOPPED_LINE \
+    + _lr_tg.Bridge.STOP_DONE + _lr_tg.Bridge.STOP_NONE + ollama_client.CEILING_TAIL + ollama_client.CAP_TAIL
+check("loop rails (0.16): the three rails ship on (CEILING_CALLS_TRIMMED, HELD_CALLS_END_TURN 2, CALL_STREAM_CAPS), "
+      "/stop off (TURN_STOP), on the panel (Talking; Phone) with help; the new code and words name no one, carry no date "
+      "and call no one by a gendered pronoun",
+      all(_lr_re.search(rf"^{k_} = {v_}$", _lr_cfg, _lr_re.M) for k_, v_ in (
+          ("CEILING_CALLS_TRIMMED", "True"), ("HELD_CALLS_END_TURN", "2"), ("CALL_STREAM_CAPS", "True"), ("TURN_STOP", "False")))
+      and all(k_ in _lr_panel.TABS["Talking"] and _lr_panel._HELP.get(k_) for k_ in _LR_KNOBS[:3])
+      and "TURN_STOP" in _lr_panel.TABS["Phone"] and _lr_panel._HELP.get("TURN_STOP")
+      and not _lr_re.search(r"\b(she|her|hers|he|his|him)\b", _lr_src, _lr_re.I)
+      and not _lr_re.search(r"\(1[012]-\d\d|\breview\b", _lr_src),
+      _lr_re.findall(r".{30}\b(?:she|her|hers|he|his|him)\b.{30}", _lr_src, _lr_re.I)[:3])
+
+# put back
+ollama_client.chat, memory.search = _lr_chat0, _lr_ms0
+_lr_tg.Bridge.STOP_LOOK_S, _lr_tg.Bridge.STOP_ANSWER_WAIT_S, _lr_tg.Bridge.STOP_JOIN_S = _lr_look0, _lr_ans0, _lr_join0
+for _p in (_lr_doors.turn_stop_file(), _lr_doors.turn_stop_taken_file(),
+           _lr_doors.turn_stop_file().with_name(_lr_doors.turn_stop_file().name + ".lapsed")):
+    _p.unlink(missing_ok=True)
+for k_, v_ in _lr_saved.items():
+    if v_ is _LR_MISSING:
+        config.__dict__.pop(k_, None)
+    else:
+        setattr(config, k_, v_)
+
 failed = [n for n, ok, _ in results if not ok]
 _took = time.time() - _check_clock[0]
 _slow = sorted(_check_gaps, reverse=True)[:12]

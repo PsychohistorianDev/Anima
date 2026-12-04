@@ -114,8 +114,13 @@ def condense_period(tier: str, key: str, force: bool = False, say=print) -> str:
     written = ""
     rested = False
     show = getattr(config, "HEARTBEAT_SHOW_THINKING", True)
+    import chat  # HELD_CALLS_END_TURN
+    held_run = chat.HeldRun()
     for _ in range(int(getattr(config, "CONDENSE_MAX_STEPS", 6))):
         msg = ollama_client.chat(msgs, tools=defs)
+        held = tools.keep_held_head(msg)  # CEILING_CALLS_TRIMMED: before it is kept in msgs and sent again
+        if held:
+            say(f"  {tools.held_call_line(msg)}")
         spent.add(msg)
         thinking = (msg.get("thinking") or "").strip()
         if thinking and show:
@@ -137,14 +142,23 @@ def condense_period(tier: str, key: str, force: bool = False, say=print) -> str:
                 msgs.append({"role": "tool", "tool_name": cname,
                              "content": "[only condense_period and do_nothing are here at the condensing hour]"})
                 continue
-            result = tools.dispatch(fn.get("name", ""), fn.get("arguments", {}))
+            refused = tools.runaway_refusal(msg, call) if held else ""  # a call held at the length limit: told, not run
+            result = refused or tools.dispatch(fn.get("name", ""), fn.get("arguments", {}))
+            if not refused:
+                held_run.ran()
             fn["name"] = cname
             say(f"  · {cname}: {tools.headline(result, 120)}")
             if not result.lstrip().startswith("("):
                 written = result
             msgs.append({"role": "tool", "tool_name": cname,
                          "content": f"[this is what YOUR {cname} tool returned]\n{result}"})
+            if refused:
+                held_run.held(cname, msgs[-1])
         if rested or written:
+            break
+        if chat.held_end(held_run):  # the same tool held steps running: the condensing ends, as when its steps run out
+            say(f"  ({held_run.tool} was held {held_run.times()} in a row — the condensing ends here; nothing was "
+                "written by those calls)")
             break
     say(f"  ({spent.line(peak=True)})")
     if written and ladder.page_path(tier, key).exists():
@@ -179,8 +193,13 @@ def condense(day: str, force: bool = False, say=print) -> str:
     written = ""
     rested = False
     show = getattr(config, "HEARTBEAT_SHOW_THINKING", True)
+    import chat  # HELD_CALLS_END_TURN
+    held_run = chat.HeldRun()
     for _ in range(int(getattr(config, "CONDENSE_MAX_STEPS", 6))):
         msg = ollama_client.chat(msgs, tools=defs)
+        held = tools.keep_held_head(msg)  # CEILING_CALLS_TRIMMED: before it is kept in msgs and sent again
+        if held:
+            say(f"  {tools.held_call_line(msg)}")
         spent.add(msg)
         thinking = (msg.get("thinking") or "").strip()
         if thinking and show:
@@ -202,14 +221,23 @@ def condense(day: str, force: bool = False, say=print) -> str:
                 msgs.append({"role": "tool", "tool_name": cname,
                              "content": "[only condense_day and do_nothing are here at the condensing hour]"})
                 continue
-            result = tools.dispatch(fn.get("name", ""), fn.get("arguments", {}))
+            refused = tools.runaway_refusal(msg, call) if held else ""  # a call held at the length limit: told, not run
+            result = refused or tools.dispatch(fn.get("name", ""), fn.get("arguments", {}))
+            if not refused:
+                held_run.ran()
             fn["name"] = cname
             say(f"  · {cname}: {tools.headline(result, 120)}")
             if not result.lstrip().startswith("("):
                 written = result
             msgs.append({"role": "tool", "tool_name": cname,
                          "content": f"[this is what YOUR {cname} tool returned]\n{result}"})
+            if refused:
+                held_run.held(cname, msgs[-1])
         if rested or written:
+            break
+        if chat.held_end(held_run):  # the same tool held steps running: the condensing ends, as when its steps run out
+            say(f"  ({held_run.tool} was held {held_run.times()} in a row — the condensing ends here; nothing was "
+                "written by those calls)")
             break
     say(f"  ({spent.line(peak=True)})")
     if written:

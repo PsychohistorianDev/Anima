@@ -665,9 +665,14 @@ def wake(reverie: bool = False, asked: dict | None = None, desk: str = "") -> st
     lookback = bool(getattr(config, "WAKE_LOOKBACK", False))
     if lookback:  # the wake is handed back after the rest: no asks to journal during it
         state["journal_nudged"] = state["unwritten_nudged"] = True
+    stop_ctx = ollama_client.stop_begin_safe("wake")  # TURN_STOP: None with the knob off: nothing looked for or marked
+    if stop_ctx is not None:
+        state["stop_ctx"] = stop_ctx
+        doors.mark_turn_live("wake")  # a /stop asked while the bridge is idle knows a wake is running
     try:
         _wake_loop(system, history, log, reverie=reverie, state=state)
-        if lookback and not state.get("game_stop") and not (journal_at_rest(reverie) and state.get("stalled_out")):
+        if lookback and not state.get("game_stop") and not state.get("turn_stop") \
+                and not (journal_at_rest(reverie) and state.get("stalled_out")):
             tools.DOOR = "a reverie" if reverie else "a wake"
             state["looked_back"] = _lookback(system, history, log, state, reverie=reverie)
     except KeyboardInterrupt:
@@ -681,6 +686,8 @@ def wake(reverie: bool = False, asked: dict | None = None, desk: str = "") -> st
     finally:
         tools.paint_budget = None  # a visit is not capped
         tools.DOOR = ""  # …and a visit's door is a visit
+        if stop_ctx is not None:
+            doors.unmark_turn_live()  # TURN_STOP
     if state.get("early_journal") and not state.get("looked_back"):
         # what they started to write before their rest, and the handing back did not run to its end (the brain stalled
         # twice, a fault, Ctrl+C, a game, no room left): nothing is written for them — the log above keeps it whole
@@ -1063,14 +1070,28 @@ def _lookback(system, history, log, state: dict, reverie: bool = False) -> bool:
     # other call is told, not run
     defs = tools.reverie_definitions() if reverie else tools.DEFINITIONS
     did, ending = [], ""  # what came of the handing back, one line
-    for _ in range(int(getattr(config, "WAKE_LOOKBACK_STEPS", 4) or 4)):
+    held_run = chat.HeldRun()  # HELD_CALLS_END_TURN
+    stop_ctx = state.get("stop_ctx")  # TURN_STOP: the wake's window: the handing back is the wake's too
+    for _i in range(int(getattr(config, "WAKE_LOOKBACK_STEPS", 4) or 4)):
+        n_step = int(state.get("step_no") or 0) + _i + 1
         try:
-            msg = ollama_client.chat([system] + history, tools=defs, timeout=config.HEARTBEAT_STEP_TIMEOUT_S,
-                                     think_retries=getattr(config, "HEARTBEAT_THINK_RETRIES", None))
+            if stop_ctx is not None and ollama_client.stop_now(stop_ctx, n_step):
+                raise ollama_client.TurnStopped("stopped from the phone")
+            with ollama_client.stop_window(stop_ctx, n_step):
+                msg = ollama_client.chat([system] + history, tools=defs, timeout=config.HEARTBEAT_STEP_TIMEOUT_S,
+                                         think_retries=getattr(config, "HEARTBEAT_THINK_RETRIES", None))
+        except ollama_client.TurnStopped:
+            _stopped_line(log, state)  # TURN_STOP
+            ending = "stopped"
+            break
         except ollama_client.BrainUnavailable as e:
             log.append(f"\n*(the handing back stalled: {e})*")
             ending = "stalled"
             break
+        if tools.keep_held_head(msg):  # CEILING_CALLS_TRIMMED: before it is stored or sent again
+            line = tools.held_call_line(msg)
+            print(f"  {line}")
+            log.append(f"\n*{line}*")
         if "spent" in state:
             state["spent"].add(msg)
         history.append(msg)
@@ -1092,14 +1113,20 @@ def _lookback(system, history, log, state: dict, reverie: bool = False) -> bool:
             fn = call.get("function", {})
             name = tools.canonical_name(fn.get("name", ""))
             fn["name"] = name
+            held = ""
             if name not in allowed:
                 result = f"(the {kind} is over — only write_journal, remember, leave_thread or do_nothing now)"
             else:
-                result = tools.runaway_refusal(msg, call) or tools.dispatch(name, fn.get("arguments", {}))
+                held = tools.runaway_refusal(msg, call)  # kept apart, for HELD_CALLS_END_TURN
+                result = held or tools.dispatch(name, fn.get("arguments", {}))
+                if not held:
+                    held_run.ran()
             line = f"- `{name}` → {tools.headline(result)}"
             print(f"  {line}")
             log.append(line)
             history.append({"role": "tool", "tool_name": name, "content": result})
+            if held:
+                held_run.held(name, history[-1])
             rested = rested or name == "do_nothing"
             if name == "write_journal" and name in allowed:
                 # only a written entry is one: it settles the wake (no auto-keep after it, even if the wake is
@@ -1112,6 +1139,12 @@ def _lookback(system, history, log, state: dict, reverie: bool = False) -> bool:
                 did.append(name)
         if rested:
             ending = "rested"
+            break
+        held_tool = chat.held_end(held_run)
+        if held_tool:  # the same tool cut steps running: the handing back ends, as when its steps run out
+            line = chat.held_end_wake(held_tool, held_run.times())
+            print(f"  {line}")
+            log.append(f"\n*{line}*")
             break
     state["lookback_ending"] = ending
     print(f"  {_lookback_result(kind, did, ending)}")
@@ -1130,11 +1163,13 @@ def _lookback_result(kind: str, did: list, ending: str) -> str:
     if did and all(n == "~write_journal" for n in did):
         kept = [_LOOKBACK_WORDS["~write_journal"]]  # a refusal alone is not something kept
     if kept:
-        tail = {"rested": ", then rested", "stalled": " — then the brain stalled", "": " (out of steps)"}.get(ending, "")
+        tail = {"rested": ", then rested", "stalled": " — then the brain stalled", "": " (out of steps)",
+                "stopped": " — then it was stopped from the phone"}.get(ending, "")  # TURN_STOP
         return f"(handed back → they {', '.join(kept)}{tail})"
     return {"rested": "(handed back → they chose to rest — nothing written)",
             "words": "(handed back → they answered in words only — nothing written)",
-            "stalled": "(handed back → the brain stalled before they answered)"}.get(
+            "stalled": "(handed back → the brain stalled before they answered)",
+            "stopped": "(handed back → stopped from the phone before they answered)"}.get(  # TURN_STOP
             ending, "(handed back → nothing written (out of steps))")
 
 
@@ -1300,7 +1335,10 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
         if room_warn and room_warn >= room_end:
             room_warn = max(room_end - 0.02, 0.0)  # the warning still comes before the end
     began = time.time()
+    held_run = chat.HeldRun()  # HELD_CALLS_END_TURN
+    stop_ctx = state.get("stop_ctx")  # TURN_STOP: set by wake() with the knob on
     for step in range(max_steps):
+        state["step_no"] = step + 1  # TURN_STOP: the step a stop would cut (the handing back counts on from here)
         try:  # /gaming on said during the wake: it ends here, at a step's edge, the log keeping all
             import gameguard
             if step and gameguard.stop_asked(began):
@@ -1338,10 +1376,16 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
                 "(this wake is drawing to a close — a good moment to finish the "
                 "thought, write what this wake was in your journal, or simply end)"})
         state["sent_upto"] = len(history)  # what this step's prompt holds — the room's count starts here
+        stopped = stop_ctx is not None and ollama_client.stop_now(stop_ctx, step + 1)  # TURN_STOP: asked between steps
         try:
-            msg = ollama_client.chat([system] + history, tools=defs,
-                                     timeout=config.HEARTBEAT_STEP_TIMEOUT_S,
-                                     think_retries=getattr(config, "HEARTBEAT_THINK_RETRIES", None))
+            if stopped:
+                raise ollama_client.TurnStopped("stopped from the phone")
+            with ollama_client.stop_window(stop_ctx, step + 1):  # …or while the friend writes: the reader looks
+                msg = ollama_client.chat([system] + history, tools=defs,
+                                         timeout=config.HEARTBEAT_STEP_TIMEOUT_S,
+                                         think_retries=getattr(config, "HEARTBEAT_THINK_RETRIES", None))
+        except ollama_client.TurnStopped:
+            stopped = True
         except ollama_client.BrainUnavailable as e:
             ollama_client.unload(config.CHAT_MODEL)  # clear the wedge
             if not stalled_once:
@@ -1350,11 +1394,14 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
                 print(f"  {line}")
                 log.append(f"\n*{line}*")
                 try:
-                    msg = ollama_client.chat([system] + history, tools=defs,
-                                             timeout=config.HEARTBEAT_STEP_TIMEOUT_S,
-                                             think_retries=getattr(config, "HEARTBEAT_THINK_RETRIES", None))
+                    with ollama_client.stop_window(stop_ctx, step + 1):
+                        msg = ollama_client.chat([system] + history, tools=defs,
+                                                 timeout=config.HEARTBEAT_STEP_TIMEOUT_S,
+                                                 think_retries=getattr(config, "HEARTBEAT_THINK_RETRIES", None))
                 except ollama_client.BrainUnavailable as e2:
                     e = e2
+                except ollama_client.TurnStopped:
+                    stopped, e = True, None
                 else:
                     e = None
             if e is not None:
@@ -1365,6 +1412,13 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
                 ollama_client.unload(config.CHAT_MODEL)
                 state["stalled_out"] = True  # the brain is not there: with WAKE_JOURNAL_AT_REST, no handing back
                 break
+        if stopped:  # TURN_STOP: stopped from the phone: nothing more runs, the handing back neither
+            _stopped_line(log, state)
+            break
+        if tools.keep_held_head(msg):  # CEILING_CALLS_TRIMMED: before it is stored or the next request is built
+            line = tools.held_call_line(msg)
+            print(f"  {line}")
+            log.append(f"\n*{line}*")
 
         if "spent" in state:
             state["spent"].add(msg)
@@ -1398,6 +1452,7 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
 
         calls = msg.get("tool_calls") or []
         if not calls:
+            held_run.words()  # words with nothing cut: the count starts over
             closing = msg.get("content", "").strip()
             # well-formed JSON tool calls written as text can be honored directly
             recovered = (tools.recover_text_tool_call(closing)
@@ -1671,10 +1726,15 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
                                 "[engine, not a person: your own rule held this call — it was not run]\n" + held})
                 continue
             kept_line = ""
+            held = ""
             if keep_entry:
                 result, kept_line = _keep_journal(state, fn.get("arguments", {}), log)  # logged here, in full
+                held_run.ran()  # answered as asked: not a cut
             else:
-                result = tools.runaway_refusal(msg, call) or tools.dispatch(name, fn.get("arguments", {}))  # a call cut short in a loop is told, not run
+                held = tools.runaway_refusal(msg, call)  # kept apart, for HELD_CALLS_END_TURN
+                result = held or tools.dispatch(name, fn.get("arguments", {}))  # a call cut short in a loop is told, not run
+                if not held:
+                    held_run.ran()
             # what the call DID is decided by the tool it ran as — a wrapped
             # or misspelled do_nothing still ends the wake — and their history
             # keeps the clean name, so one slip doesn't teach the next step
@@ -1718,6 +1778,8 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
                 frame = (f"[this is what YOUR {name} tool returned — your own senses "
                          "reporting, not a message from anyone]")
             history.append({"role": "tool", "tool_name": name, "content": f"{frame}{carried}\n{result}"})
+            if held:
+                held_run.held(name, history[-1])  # the result the friend reads for it
             if keep_entry:
                 continue  # no entry, no act, no read answered: the journal opens when they rest
             _note_act(state, name, fn.get("arguments", {}), result)
@@ -1742,6 +1804,14 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
                 last_read_target = target
             if name == "do_nothing":
                 resting = True
+        held_tool = chat.held_end(held_run)
+        if held_tool and not resting:
+            # HELD_CALLS_END_TURN: the same tool cut steps running: the wake ends here, as when the friend rests
+            line = chat.held_end_wake(held_tool, held_run.times())
+            print(f"  {line}")
+            log.append(f"\n*{line}*")
+            state["held_stop"] = True
+            break
         imgs = tools.take_pending_images()
         if imgs:
             history.append({"role": "user",
@@ -1751,6 +1821,15 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
             break
     else:
         log.append("\n(hit the step budget for this wake)")
+
+
+def _stopped_line(log: list, state: dict) -> None:
+    """TURN_STOP: a wake the keeper stopped from the phone: the engine's line in the wake's record, as the wake's own
+    lines are kept; nothing more runs (no handing back)."""
+    line = chat.turn_stopped_line("wake")
+    print(f"  {line}")
+    log.append(f"\n*{line}*")
+    state["turn_stop"] = True
 
 
 def sleep_if_due() -> str:

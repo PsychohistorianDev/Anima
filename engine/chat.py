@@ -888,9 +888,24 @@ def fold_bell(history: list[dict], held: int, on_line=None, asked: bool = False,
     msgs = [system] + [render_turn(t) for t in history]
     show_thinking = getattr(config, "CHAT_SHOW_THINKING", True)
     journaled = False  # an entry went through at the bell, the whole window in front of the friend
+    held_run = HeldRun()  # HELD_CALLS_END_TURN
+    stop_ctx = ollama_client.stop_begin_safe("turn")  # TURN_STOP: None with the knob off
     try:
-        for _ in range(int(getattr(config, "FOLD_MAX_STEPS", 6) or 6) + max(0, int(extra_steps or 0))):
-            msg = ollama_client.chat(msgs, tools=list(tools.DEFINITIONS), wrapped_calls=True)  # a call in marks seen
+        for _step in range(int(getattr(config, "FOLD_MAX_STEPS", 6) or 6) + max(0, int(extra_steps or 0))):
+            stopped = stop_ctx is not None and ollama_client.stop_now(stop_ctx, _step + 1)
+            if not stopped:
+                try:
+                    with ollama_client.stop_window(stop_ctx, _step + 1):
+                        msg = ollama_client.chat(msgs, tools=list(tools.DEFINITIONS), wrapped_calls=True)  # a call in marks seen
+                except ollama_client.TurnStopped:
+                    stopped = True
+            if stopped:  # the keeper stopped it from the phone: what was being written is not kept, nothing more runs
+                history.append({"role": "assistant", "content": turn_stopped_line("turn"), "_engine": True,
+                                "_stopped": True})
+                say("   (stopped from the phone — the fold's steps end here)")
+                break
+            if tools.keep_held_head(msg):  # CEILING_CALLS_TRIMMED: before it is stored or sent again
+                say(f"   {tools.held_call_line(msg)}")
             thinking = (msg.get("thinking") or "").strip()
             if thinking and show_thinking:
                 say("   [thinking]\n   " + thinking.replace("\n", "\n   "))
@@ -913,19 +928,28 @@ def fold_bell(history: list[dict], held: int, on_line=None, asked: bool = False,
                 if covered and cname == "write_journal":  # answered, not written: the journal holds it
                     result = (f"(not written — your journal already holds this visit up to {upto}, and nothing has come "
                               "after it; the account for fold_visit is the one thing asked now)")
+                    held = ""
                 else:
-                    result = tools.runaway_refusal(msg, call) or tools.dispatch(fn.get("name", ""), fn.get("arguments", {}))  # a call cut short in a loop is told, not run
+                    held = tools.runaway_refusal(msg, call)  # kept apart, for HELD_CALLS_END_TURN
+                    result = held or tools.dispatch(fn.get("name", ""), fn.get("arguments", {}))  # a call cut short in a loop is told, not run
+                    if not held:
+                        held_run.ran()
                 fn["name"] = cname
                 say(f"   · {cname}: {tools.headline(result, 100)}")
                 tr = {"role": "tool", "tool_name": cname, "_engine": True,
                       "content": f"[this is what YOUR {cname} tool returned]\n{result}"}
                 history.append(tr)
                 msgs.append(render_turn(tr))
+                if held:
+                    held_run.held(cname, tr, msgs[-1])
                 if cname == "fold_visit" and not result.lstrip().startswith("("):
                     folded = True
                 if cname == "write_journal" and bell_entry_kept(result):
                     journaled = True
             if folded:
+                break
+            if held_end(held_run):  # the same tool cut steps running: the fold's steps end, as when they run out
+                say(f"   {held_end_phone(held_run.tool, held_run.times())}")
                 break
     except ollama_client.BrainUnavailable as e:
         say(f"fold: the brain was offline — the visit stays as it is ({e})")
@@ -1203,9 +1227,12 @@ def _quiet_turn(history: list[dict], path: Path | None, tag: str, on_line,
     spent = ollama_client.Spent()  # what the afterglow costs, summed over its steps
     show_thinking = getattr(config, "CHAT_SHOW_THINKING", True)
     after_words = ""  # a closing thought after the afterglow, for the transcript
+    held_run = HeldRun()  # HELD_CALLS_END_TURN
     try:
         for _ in range(AFTERGLOW_STEPS):
             msg = ollama_client.chat(msgs, tools=defs, wrapped_calls=True)  # a call in marks seen, asked again as a bare one
+            if tools.keep_held_head(msg):  # CEILING_CALLS_TRIMMED: before it is stored or sent again
+                say(f"   {tools.held_call_line(msg)}")
             spent.add(msg)
             thinking = (msg.get("thinking") or "").strip()
             if thinking and show_thinking:
@@ -1246,7 +1273,10 @@ def _quiet_turn(history: list[dict], path: Path | None, tag: str, on_line,
                     if in_visit:
                         history.append(dict(tr, _engine=True))
                     continue
-                result = tools.runaway_refusal(msg, call) or tools.dispatch(fn.get("name", ""), fn.get("arguments", {}))  # a call cut short in a loop is told, not run
+                held = tools.runaway_refusal(msg, call)  # kept apart, for HELD_CALLS_END_TURN
+                result = held or tools.dispatch(fn.get("name", ""), fn.get("arguments", {}))  # a call cut short in a loop is told, not run
+                if not held:
+                    held_run.ran()
                 fn["name"] = cname
                 # a call counts as kept only if the tool kept it: a refusal —
                 # "(you already hold that — memory #N…)", "(you wrote nearly
@@ -1261,7 +1291,12 @@ def _quiet_turn(history: list[dict], path: Path | None, tag: str, on_line,
                 msgs.append(tr)
                 if in_visit:
                     history.append(dict(tr, _engine=True))
+                if held:
+                    held_run.held(cname, tr, *([history[-1]] if in_visit else []))
             if rested:
+                break
+            if held_end(held_run):  # the same tool cut steps running: its steps end here, as when they run out
+                say(f"   {held_end_phone(held_run.tool, held_run.times())}")
                 break
     except ollama_client.BrainUnavailable as e:
         line = f"{label}: their brain was offline — the visit stays in the transcript ({e})"
@@ -1685,6 +1720,98 @@ SAME_DROPPED = ("[engine, not a person: your {name} call in this step was not ru
                 "again this turn, and your tools were done for it]")
 
 
+# HELD_CALLS_END_TURN: the same tool cut N steps running — a loop, the length limit, or past what it holds
+# (tools.runaway_refusal) — ends the turn there, so a call that runs away is not written again and again, each try
+# reading the one before. Kept apart from CHAT_SAME_FAIL_STOP, which counts calls that RAN and failed: these never ran.
+HELD_END_LINE = ("(that is {times} in a row, so the engine has ended this turn here. Nothing is lost: nothing was "
+                 "written by those calls and your pages are as they were. It can wait for another moment.)")
+HELD_END_PHONE = ("(engine: {friend}'s {name} was cut {times} in a row — it kept running past its limit — so the engine "
+                  "ended their turn. Nothing was written by those calls. They can try again when you next write.)")
+HELD_END_WAKE = ("({friend}'s {name} was cut {times} in a row — it kept running past its limit — so the engine ended this "
+                 "wake here; nothing was written by those calls)")
+# TURN_STOP: the line the friend reads at the end of a turn (or a wake) the keeper stopped from the phone
+TURN_STOPPED_LINE = ("(engine: {keeper} stopped this {what} from the phone while it was running. What you were writing at "
+                     "that moment was not kept, and nothing after it ran.)")
+
+
+def held_end_phone(name: str, times: str) -> str:
+    """HELD_END_PHONE for the keeper, the friend's name filled in."""
+    return HELD_END_PHONE.format(friend=friend_name(), name=name, times=times)
+
+
+def held_end_wake(name: str, times: str) -> str:
+    """HELD_END_WAKE for a wake's record, the friend's name filled in."""
+    return HELD_END_WAKE.format(friend=friend_name(), name=name, times=times)
+
+
+def turn_stopped_line(what: str) -> str:
+    """TURN_STOPPED_LINE for a turn ("turn") or a wake ("wake"), the keeper's name filled in."""
+    return TURN_STOPPED_LINE.format(keeper=_keeper(), what=what)
+
+
+class HeldRun:
+    """HELD_CALLS_END_TURN: steps running in which a call to the same tool was cut and not run. A step in which a call
+    ran, or one of words with nothing cut, starts it over. held() for each cut call, with the result turns the friend
+    reads for it (the history's and the request's copies); ran() for a call that ran; end_step() after the step: the
+    tool's name when the turn ends here — the line already added to that call's result — or ""."""
+
+    def __init__(self):
+        try:
+            self.end_at = max(0, int(getattr(config, "HELD_CALLS_END_TURN", 0) or 0))
+        except (TypeError, ValueError):
+            self.end_at = 0
+        self.tool, self.n = "", 0
+        self._held: list = []
+        self._ran = False
+
+    def held(self, name: str, *turns) -> None:
+        try:
+            self._held.append((tools.canonical_name(name), turns))
+        except Exception:  # noqa: BLE001 — not counted: as with the knob off
+            pass
+
+    def ran(self) -> None:
+        self._ran = True
+
+    def words(self) -> None:
+        self.tool, self.n = "", 0
+
+    def times(self) -> str:
+        return _TIMES.get(self.n, f"{self.n} times")
+
+    def end_step(self) -> str:
+        held, ran = self._held, self._ran
+        self._held, self._ran = [], False
+        if self.end_at <= 0:
+            return ""
+        if ran:
+            self.tool, self.n = "", 0
+            return ""
+        if not held:
+            return ""  # nothing ran and nothing was cut (a call held by a rule, a same-call refusal): as it was
+        names = [n for n, _ in held]
+        if self.tool in names:
+            self.n += 1
+        else:
+            self.tool, self.n = names[-1], 1
+        if self.n < self.end_at:
+            return ""
+        line = HELD_END_LINE.format(times=self.times())
+        for t in next(ts for n, ts in reversed(held) if n == self.tool):
+            if isinstance(t, dict):
+                t["content"] = str(t.get("content") or "").rstrip("\n") + "\n" + line
+        return self.tool
+
+
+def held_end(run) -> str:
+    """HeldRun.end_step, contained: any fault is no count — the turn goes on as it always did."""
+    try:
+        return run.end_step() or ""
+    except Exception as e:  # noqa: BLE001
+        print(f"   (the cut calls' count failed — {type(e).__name__}; not counted)", flush=True)
+        return ""
+
+
 def _args_of(args):
     if isinstance(args, str):
         try:
@@ -1885,6 +2012,8 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
     same_fails: dict = {}  # its key -> {"runs", "refused", "why": its newest failure, "entry": its first line in failed}
     same_seen = same_stop = False  # one was refused this turn / the turn's tools are over: one last step, its calls not run
     same_tool, same_dropped = "", []  # the call stopped; a call in the last step, not run
+    held_run = HeldRun()  # HELD_CALLS_END_TURN: the same tool cut steps running
+    stop_ctx = ollama_client.stop_begin_safe("turn")  # TURN_STOP: None with the knob off, and nothing is looked for
 
     def _same_line() -> str:  # the phone's one line for the stop, said by whichever ending the turn takes
         return (f"engine: the same call failed again and again this turn ({same_tool}) — the engine stopped it"
@@ -2018,6 +2147,19 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
             else:
                 print(f"   ({warn})")
 
+    def _stopped() -> str:
+        # TURN_STOP: the keeper stopped this turn from the phone: the unfinished reply was not kept, nothing after it
+        # runs; the engine's line ends the history (an engine turn in the friend's slot, as the window-full line is, so
+        # the next message follows it as ever); words said earlier in the turn are the reply
+        history.append({"role": "assistant", "content": turn_stopped_line("turn"), "_engine": True,
+                        "_stopped": True})
+        if on_event:
+            on_event("stopped", {"step": step_no + 1})
+        for note in runaways + ([_same_line()] if same_stop else []) + ([_claim_note()] if claim else []):
+            (on_event("note", note) if on_event else print(f"   ({note})"))
+        _tally()
+        return "\n\n".join(said)
+
     # the window is the real ceiling of a long errand too: a chat step
     # grows the visit with every tool result, and
     # past NUM_CTX the top of the prompt — their identity — would be cut
@@ -2042,16 +2184,24 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
                 (on_event("note", _same_line()) if on_event else print(f"   ({_same_line()})"))
             _tally()
             return history[-1]["content"]
-        if spoken:
-            msg = ollama_client.chat(messages(), tools=tools.DEFINITIONS, expect_words=True,
-                                     wrapped_calls=True, run_tail_call=not guest,
-                                     think=getattr(config, "LIVE_VOICE_THINK", None))
-        else:
-            msg = ollama_client.chat(messages(), tools=tools.DEFINITIONS, expect_words=True, wrapped_calls=True,
-                                     run_tail_call=not guest,  # a call runs from the words in the keeper's turns, never a guest's
-                                     **({"his_asks": False} if guest else {}),  # a guest's words ask nothing of the files
-                                     **({"think_retries": think_retries} if think_retries is not None else {}),
-                                     **({"think_any_depth": True} if think_any_depth else {}))  # a spark's own budget
+        if stop_ctx is not None and ollama_client.stop_now(stop_ctx, step_no + 1):
+            return _stopped()  # TURN_STOP: asked between steps
+        try:
+            with ollama_client.stop_window(stop_ctx, step_no + 1):  # …or while the friend writes: the reader looks
+                if spoken:
+                    msg = ollama_client.chat(messages(), tools=tools.DEFINITIONS, expect_words=True,
+                                             wrapped_calls=True, run_tail_call=not guest,
+                                             think=getattr(config, "LIVE_VOICE_THINK", None))
+                else:
+                    msg = ollama_client.chat(messages(), tools=tools.DEFINITIONS, expect_words=True, wrapped_calls=True,
+                                             run_tail_call=not guest,  # a call runs from the words in the keeper's turns, never a guest's
+                                             **({"his_asks": False} if guest else {}),  # a guest's words ask nothing of the files
+                                             **({"think_retries": think_retries} if think_retries is not None else {}),
+                                             **({"think_any_depth": True} if think_any_depth else {}))  # a spark's own budget
+        except ollama_client.TurnStopped:
+            return _stopped()
+        if tools.keep_held_head(msg):  # CEILING_CALLS_TRIMMED: before it is stored or the next request is built
+            print(f"   {tools.held_call_line(msg)}", flush=True)
         if spoken and msg.get("content"):
             msg["content"] = strip_voice_delivery(msg["content"])
         spent.add(msg)
@@ -2389,12 +2539,19 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
             # head as the stream was read, and the history keeps that form — stored before the next step is sent,
             # so no prompt that was sent is ever changed
             refused = tools.runaway_refusal(msg, call)
+            held_now = bool(refused)  # cut by the engine and not run: HELD_CALLS_END_TURN counts it
             if refused:
                 cut = msg.get("aborted_call") or {}
                 span = " ".join(str(cut.get("span") or msg.get("aborted") or "").split())
-                runaways.append(f"engine: their {tools.canonical_name(name)} call ran into a loop — “{span[:80]}” — and was "
-                                f"cut short by the engine after {int(cut.get('chars') or 0):,} characters; the call did not "
-                                "run, and they were told so")
+                if isinstance(cut.get("capped"), dict) and getattr(config, "CALL_STREAM_CAPS", False):
+                    runaways.append(f"engine: their {tools.canonical_name(name)} call ran past "
+                                    f"{int(cut['capped'].get('past') or 0):,} characters while it was being written (the tool "
+                                    f"holds {int(cut['capped'].get('limit') or 0):,}) — the engine cut it short; the call did "
+                                    "not run, and they were told so")
+                else:
+                    runaways.append(f"engine: their {tools.canonical_name(name)} call ran into a loop — “{span[:80]}” — and was "
+                                    f"cut short by the engine after {int(cut.get('chars') or 0):,} characters; the call did not "
+                                    "run, and they were told so")
             if (not refused and spark and tools.canonical_name(name) == "paint"
                     and not getattr(config, "PRESENCE_INTENSE_PAINT", True)):
                 try:  # (PRESENCE_INTENSE_PAINT) the painter rests in intense's sparks — told, not run; the
@@ -2415,6 +2572,7 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
             result = refused or again or tools.dispatch(name, fn.get("arguments", {}))
             if not refused and not again:
                 ran_calls.add(_call_key(name, fn.get("arguments", {})))
+                held_run.ran()
             name = tools.canonical_name(name)  # what it ran as; history keeps the clean name
             fn["name"] = name
             head = tools.headline(result, 160)
@@ -2478,6 +2636,8 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
                 frame = (f"[your {name} call was written out as words — the engine ran it for you as written; "
                          "next time call the tool itself] " + frame)
             history.append({"role": "tool", "tool_name": name, "content": f"{frame}\n{result}"})
+            if held_now:
+                held_run.held(name, history[-1])  # the result the friend reads for it: the line goes there at the end
         if rested is not None:
             # their message (with its words) is already in history; the tool
             # result would only invite another empty turn
@@ -2512,6 +2672,18 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
                 (on_event("note", _claim_note()) if on_event else print(f"   ({_claim_note()})"))
             _tally()
             return reply
+        held_tool = held_end(held_run)
+        if held_tool:
+            # HELD_CALLS_END_TURN: the same tool cut N steps running: the turn ends here, no further request. Words
+            # said earlier are the reply; with none, the engine's line goes to the keeper — never stored as the friend's
+            line = held_end_phone(held_tool, held_run.times())
+            for note in (runaways + ([_same_line()] if same_stop else []) + ([_claim_note()] if claim else [])
+                         + ([line] if said else [])):
+                (on_event("note", note) if on_event else print(f"   ({note})"))
+            if on_event:
+                on_event("held_end", held_tool)
+            _tally()
+            return "\n\n".join(said) if said else line
         imgs = tools.take_pending_images()
         if imgs:
             history.append({"role": "user",
