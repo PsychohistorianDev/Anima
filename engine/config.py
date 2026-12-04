@@ -877,6 +877,36 @@ BODY_CHARS_IN_PROMPT = 600    # characters; the section's ceiling
 BODY_STALE_H = 6              # hours since the last sync after which the section says it is stale
 BODY_DIR = MEMORY_DIR / "body"
 GARMIN_TOKENS = MEMORY_DIR / "garmin"
+# BODY_ACTIVITIES: each pull also asks for the day's activities you started on the watch (a session of any kind) — their
+# type, start, minutes and pulse go in the day file under "activities" (and "activities_note" when a record had to be
+# left out, or the call failed). The section in the friend's prompt is unchanged: they reach the friend only through the
+# practice tool (PRACTICE_LOOK). False: the pull as before.
+BODY_ACTIVITIES = False
+
+# Your practice log (optional; engine/practice.py): /practice on the Telegram bridge keeps the day's longest breath hold
+# and your weight when you weigh yourself — 🫁 Breath, ⚖️ Weight, 📒 Last 14 days, ✏️ Take back the last one — in
+# PRACTICE_DIR (one line an entry; a strike never erases). The day is this machine's local day. Closed while a guest is
+# seated. Nothing of it reaches the friend unless PRACTICE_LOOK is on too. False: no /practice, nothing changes.
+PRACTICE_ON = False
+PRACTICE_DIR = MEMORY_DIR / "practice"
+PRACTICE_WEIGHT_UNIT = "kg"   # "kg" or "lb" — weights are kept as typed, never converted: choose before the first one
+# The weigh-in line: on PRACTICE_WEIGH_DAY ("mon" … "sun", or "monday" …), at or after PRACTICE_WEIGH_AT ("HH:MM"), once
+# that day, when no weight is kept for the day yet, the phone gets one line with the ⚖️ Weight button. It waits while a
+# guest is seated or the friend is mid-reply, the same day only; a day that passed is not made up, and nothing is said if
+# you skip. "" in either: no line.
+PRACTICE_WEIGH_DAY = ""
+PRACTICE_WEIGH_AT = ""
+# PRACTICE_LOOK (needs PRACTICE_ON): the friend's tool `practice`, read only — look (the folded table), day (one day in
+# full), breath, weight — over your log and the watch's day files. Records and patterns: never a diagnosis, nothing about
+# medication, no target or talk of diet unless you set a goal yourself; numbers only from the files; no bell, no alarm.
+# Closed while a guest is seated or in a guest's turn; open in visits and wakes. False: no tool, nothing changes.
+PRACTICE_LOOK = False
+PRACTICE_FOLD_DAYS = 14       # the near days, one line a day (at least 1, at most 366)
+PRACTICE_FOLD_WEEKS = 8       # then one line a week (0: no week lines; months and quarters the same)
+PRACTICE_FOLD_MONTHS = 6      # then one line a calendar month
+PRACTICE_FOLD_QUARTERS = 8    # then one line a calendar quarter; older: one line a year
+PRACTICE_WEEK_STARTS = "mon"  # the first day of a week line ("mon" … "sun")
+PRACTICE_LOOK_CHARS = 6000    # a result's ceiling, hard: past it the oldest lines are left out, and said; below 500 is 500
 
 # Skills: folders in the open SKILL.md format (name, description, procedure,
 # maybe scripts/ and references/) on the friend's shelf at

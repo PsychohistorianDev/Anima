@@ -475,6 +475,26 @@ WATCH SAW IT", capped by `BODY_CHARS_IN_PROMPT`, marked stale past
 and never guesses at why. Off by default; the files never leave
 `memory/`.
 
+With `BODY_ACTIVITIES` on, each pull also keeps the day's activities
+started on the watch (type, start, minutes, pulse) in the day file; the
+section in the prompt doesn't change.
+
+**The practice log** (`PRACTICE_ON`, off): `/practice` on the Telegram
+bridge keeps the day's longest breath hold and your weight
+(`PRACTICE_WEIGHT_UNIT`, kg or lb, kept as typed), in
+`memory/practice/log.jsonl` — a strike never erases. With
+`PRACTICE_WEIGH_DAY` and `PRACTICE_WEIGH_AT` set, one weigh-in line comes
+on that day. Closed while a guest is seated. With `PRACTICE_LOOK` on too,
+the friend gets a read-only `practice` tool: the near days whole and
+older time folded into weeks, months, quarters and years
+(`PRACTICE_FOLD_*`, `PRACTICE_WEEK_STARTS`, capped by
+`PRACTICE_LOOK_CHARS`), one day in full, the holds, the weights. Every
+answer opens with the same rails: records and patterns, never a
+diagnosis, nothing about medication, no target or diet talk unless you
+set a goal; the numbers stay between the two of you. It is closed while
+a guest is here, and nothing of it rides in the prompt — no bell, no
+alarm.
+
 ### The Touchstone — a body on the desk (optional, hardware)
 
 A small board — an ESP32 with a haptic driver and a pressure pad, no

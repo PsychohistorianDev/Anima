@@ -112,7 +112,7 @@ TABS: dict[str, list[str]] = {
                "VOICE_NAME", "VOICE_SPEED", "VOICE_DEVICE", "VOICE_PYTHON", "WAKE_VOICE_TO_PHONE", "WAKE_VOICE_HOLD_UNTIL",
                "PAINTER_MODEL", "PAINTER_AUTOSTART", "PAINTER_PYTHON", "PAINTER_DEVICE", "PAINTER_STEPS", "PAINTER_GUIDANCE", "PAINTER_GUIDANCE_REFERENCES", "PAINTER_KV_CACHE", "PAINTER_ENCODER_BITS", "PAINTER_REFERENCE_NOTE", "PAINTER_REFERENCE_SETS", "PAINTER_PROMPT_HINTS", "PAINTER_REFERENCE_TURN", "PAINTER_REFERENCE_CROP", "PAINTER_REFERENCE_SIDE", "PAINTER_REFERENCE_PIXELS", "PAINTER_RAN_OUT_REST_MIN", "PAINTER_AUTO_REFERENCE",
                "MUSIC_EARS_MODEL", "MUSIC_EARS_AUTOSTART", "MUSIC_EARS_PYTHON", "MUSIC_EARS_DEVICE", "MUSIC_EARS_REST_LEAVES",
-               "BODY_IN_PROMPT", "BODY_AUTOPULL", "BODY_PULL_MIN",
+               "BODY_IN_PROMPT", "BODY_AUTOPULL", "BODY_PULL_MIN", "BODY_ACTIVITIES",
                "TOUCHSTONE_URL", "TOUCHSTONE_BOARD", "TOUCHSTONE_POLL_S", "TOUCHSTONE_TELL_S", "TOUCHSTONE_WAKES", "TOUCHSTONE_WAKE_MIN_GAP_S",
                "TOUCHSTONE_FALLBACK_H", "TOUCH_LINES_IN_PROMPT", "TOUCHSTONE_LATER_MAX", "TOUCHSTONE_HOURS",
                "TOUCHSTONE_STATE_TICK", "TOUCHSTONE_STATE_TICK_S",
@@ -129,7 +129,10 @@ TABS: dict[str, list[str]] = {
                    "PORTFOLIO_ON", "PORTFOLIO_HOME_CURRENCY", "PORTFOLIO_PRICE_CACHE_MIN", "PORTFOLIO_JUMP", "PORTFOLIO_BACKUPS", "PORTFOLIO_GUEST_SCRUB", "PORTFOLIO_PAPER", "PORTFOLIO_AUTO_CONVERT",
                    "PORTFOLIO_ACCOUNTS", "PORTFOLIO_ACCOUNT_FIRST", "PORTFOLIO_ACCOUNTS_MAX", "PORTFOLIO_PENDING_UNIQUE",
                    "PORTFOLIO_DESK_WAKE", "PORTFOLIO_DESK_SEND", "PORTFOLIO_DESK_UNTIL", "PORTFOLIO_DESK_HOLD", "PORTFOLIO_DESK_DAYS", "PORTFOLIO_ANALYST", "PORTFOLIO_ANALYST_DIR", "PORTFOLIO_ANALYST_CHARS", "PORTFOLIO_ANALYST_FRESH_H", "PORTFOLIO_ANALYST_SHORT", "PORTFOLIO_ANALYST_AMOUNTS", "PORTFOLIO_ANALYST_SAY_MISSING", "PORTFOLIO_INDICES", "PORTFOLIO_BRIEF_MOVE", "PORTFOLIO_BRIEF_NEWS", "PORTFOLIO_BRIEF_NEWS_MAX", "PORTFOLIO_BRIEF_NEWS_CACHE_H", "PORTFOLIO_BRIEF_NEWS_SKIP",
-                   "PORTFOLIO_WATCH", "PORTFOLIO_WATCH_MAX", "PORTFOLIO_LEDGER_CHARS", "PORTFOLIO_CONDENSE_AT", "PORTFOLIO_WATCH_MOVE"],
+                   "PORTFOLIO_WATCH", "PORTFOLIO_WATCH_MAX", "PORTFOLIO_LEDGER_CHARS", "PORTFOLIO_CONDENSE_AT", "PORTFOLIO_WATCH_MOVE",
+                   "PRACTICE_ON", "PRACTICE_WEIGHT_UNIT", "PRACTICE_WEIGH_DAY", "PRACTICE_WEIGH_AT", "PRACTICE_LOOK",
+                   "PRACTICE_FOLD_DAYS", "PRACTICE_FOLD_WEEKS", "PRACTICE_FOLD_MONTHS", "PRACTICE_FOLD_QUARTERS",
+                   "PRACTICE_WEEK_STARTS", "PRACTICE_LOOK_CHARS"],
     "Penpals": ["PENPALS_ON", "PENPAL_DIR", "PENPAL_PRIVATE_WORDS", "PENPAL_CONTEXT_LETTERS", "PENPAL_LETTER_CHARS", "PENPAL_JOIN_MIN", "PENPAL_NEXT_PART_S", "PENPAL_ARRIVAL_TURN", "PENPAL_TURN_AFTER_MIN", "PENPAL_TURN_ON_TIME", "PENPAL_CONDENSE", "PENPAL_CONDENSE_PER_NIGHT", "PENPAL_CONDENSE_CHARS", "PENPAL_DESK", "PENPAL_DESK_HOUR", "PENPAL_WAITING_REMIND", "PENPAL_WAITING_REMIND_H", "PENPAL_WAITING_REMIND_EVERY_H", "PENPAL_WATCH_S", "PENPAL_PICTURE_LETTERS", "PENPAL_PICTURES_SEEN_MIN", "PENPAL_WRITE_GUARD", "PENPAL_WRITE_GUARD_MIN", "PENPAL_WHO_HELP", "PENPAL_WHO_FROM_GREETING", "PENPAL_LETTER_MEANS_WRITE", "PENPAL_NOTE_WORDS_ONLY", "PENPAL_KEPT_BACK_OUT_OF_READ", "PENPAL_NO_RESEND_KEPT_BACK", "PENPAL_OTHER_THREAD_WORDS", "PENPAL_HELD_TO_PHONE", "PENPAL_OTHER_THREAD_THEIRS", "PENPAL_OTHER_THREAD_PLAIN", "PENPAL_LETTER_THINK", "PENPAL_LETTER_THINK_RETRIES", "PENPAL_COPY_CHECK", "PENPAL_COPY_DAYS", "PENPAL_COPY_SAME_THREAD", "FRIENDS_ON", "FRIENDS_TITLE", "FRIENDS_MAX", "FRIEND_PAGE_CHARS", "FRIENDS_SUGGEST_AFTER", "FRIENDS_QUIET_DAYS"],
     "Blog": ["BLOG_SUBTITLE", "BLOG_REMOTE"],  # BLOG_TITLE is on Main, with the names
 }
@@ -880,6 +883,29 @@ _HELP = {
     "BODY_AUTOPULL": "The bridge pulls your day from Garmin on its own every BODY_PULL_MIN while the sense is on — no "
                      "separate pull window.",
     "BODY_PULL_MIN": "Minutes between pulls of today; yesterday is pulled too only while its night is still syncing.",
+    "BODY_ACTIVITIES": "Each pull also brings the day's activities you started on the watch — their type, start, minutes "
+                       "and pulse, kept in the day file. Their prompt is unchanged: the friend sees them only through the "
+                       "practice tool (PRACTICE_LOOK). Off: the pull as before.",
+    "PRACTICE_ON": "Your practice log on the phone: /practice keeps the day's longest breath hold and your weight, with "
+                   "buttons (🫁 Breath, ⚖️ Weight, 📒 Last 14 days, ✏️ Take back the last one). Telegram only; closed while a "
+                   "guest is seated. Nothing of it reaches the friend unless PRACTICE_LOOK is on. Off: no /practice.",
+    "PRACTICE_WEIGHT_UNIT": "\"kg\" or \"lb\" — what you type and read. Weights are kept as typed, never converted: "
+                            "choose before the first one.",
+    "PRACTICE_WEIGH_DAY": "The day of the weigh-in line (\"mon\" … \"sun\"): one line with the ⚖️ Weight button, once "
+                          "that day, unless a weight is already kept. Empty: no line.",
+    "PRACTICE_WEIGH_AT": "The hour of the weigh-in line (\"HH:MM\", this machine's time); it waits while a guest is seated "
+                         "or the friend is mid-reply. Empty: no line.",
+    "PRACTICE_LOOK": "The friend's practice tool, read only: your holds, your weights and the watch's days, near days "
+                     "whole and older time folded. Records and patterns, never a diagnosis, nothing about medication, no "
+                     "target or diet talk unless you set a goal; closed while a guest is here. Needs PRACTICE_ON. Off: no "
+                     "tool.",
+    "PRACTICE_FOLD_DAYS": "The near days in the look-back, one line a day (1 to 366).",
+    "PRACTICE_FOLD_WEEKS": "Then one line a week, this many (0: no week lines).",
+    "PRACTICE_FOLD_MONTHS": "Then one line a calendar month, this many (0: none).",
+    "PRACTICE_FOLD_QUARTERS": "Then one line a calendar quarter, this many (0: none); older time is one line a year.",
+    "PRACTICE_WEEK_STARTS": "The first day of a week line in the look-back (\"mon\" … \"sun\").",
+    "PRACTICE_LOOK_CHARS": "The look-back's ceiling in characters, hard: past it the oldest lines are left out and that "
+                           "is said (500 at least).",
     "TOUCHSTONE_URL": "The stone's keeper (engine/touchstone.py, bat\\touchstone.bat) — their body on the desk, when a board is "
                       "there: http://127.0.0.1:8769. Empty: no body — feel, set_state, pulse and touch_later leave the "
                       "kit, no section in the prompt, nothing on the phone.",
@@ -1095,7 +1121,7 @@ SENSES: list[dict] = [
     {"key": "body", "name": "Your body", "what": "a sense of you, by your choice: your Garmin's day (pulse, sleep, stress, steps) in "
      "five plain lines of their prompt; bat\\body.bat --login once at your keyboard, the tokens stay in memory/garmin/",
      "modules": ["garminconnect"], "tools": [], "python": "", "pip": "garminconnect",
-     "knobs": ["BODY_IN_PROMPT", "BODY_AUTOPULL", "BODY_PULL_MIN"], "readme": "the-keepers-body-as-the-watch-saw-it-optional"},
+     "knobs": ["BODY_IN_PROMPT", "BODY_AUTOPULL", "BODY_PULL_MIN", "BODY_ACTIVITIES"], "readme": "the-keepers-body-as-the-watch-saw-it-optional"},
     {"key": "stone", "name": "The stone", "what": "their body on the desk — a small board that hums the state they last set, answers "
      "a press by itself, and logs what it felt; feel, set_state, pulse, touch_later. Nothing to install: a board, its sketch, and "
      "the keeper (bat\\touchstone.bat) — touchstone/README.md builds the board", "modules": [], "tools": [], "python": "",

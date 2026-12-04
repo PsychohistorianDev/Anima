@@ -484,6 +484,45 @@ tagged on its own: the first tag after the rename is v0.13.)
   every 24 hours until answered; never in your quiet hours, at most three a look (every five minutes), kept in
   `memory/penpal_reminded.json`. A press on a reminder whose letter was already answered changes nothing and says so;
   any answer takes the reminders' buttons away. Nothing reaches the friend: no history, no transcript, no brain call.
+- **The keeper's practice log on the phone** (`PRACTICE_ON`, off; `PRACTICE_DIR` `memory/practice`;
+  `PRACTICE_WEIGHT_UNIT` "kg"; `PRACTICE_WEIGH_DAY` "", `PRACTICE_WEIGH_AT` ""): `/practice` on the Telegram
+  bridge keeps the day's longest breath hold and the keeper's weight — a menu with 🫁 Breath, ⚖️ Weight, 📒 Last 14
+  days and ✏️ Take back the last one; `/practice breath 1:30` or `/practice weight 70.5` keeps one at once. What is
+  typed is read only in its forms — a hold as `1:30`, `1m30s` or `90` seconds (0:05 to 15:00), a weight with one
+  decimal in the knob's unit (30–300 kg or 66–660 lb, kept as typed, never converted), a short note after it — and
+  anything else is refused in one line that names the forms; nothing is guessed. An answer is taken only as a reply to
+  one of the log's own messages (a reply to any of them, after a restart too, is the log's and never the friend's); a
+  question left 15 minutes lapses and is said. After a hold the phone says whether it is the day's longest, a best of
+  the last 7 days or a best ever; after a weight, the change from the one before. Kept in `memory/practice/log.jsonl`,
+  one line an entry under the folder's lock, written whole and renamed; a strike never erases; a log that doesn't parse
+  is set aside and said, never written over. With a weigh-in day set, one line with the ⚖️ Weight button on that day
+  at or after its hour, once (a restart included), only if no weight is kept that day; it waits while a guest is
+  seated or the friend is mid-reply, and a missed day is not made up. Closed while a guest is seated at any door
+  (with the log on, the doors keep the book's seat file even with the book off). The day is the machine's local day.
+  Nothing of it reaches the friend — no tool, no prompt line, no bell — unless `PRACTICE_LOOK` is on. Telegram only:
+  the Discord bridge answers `/practice` in one line, keeps nothing and passes nothing on. Off or absent: no
+  `/practice`, `/help` and every file as before.
+- **The friend's look-back over the keeper's practice and body** (`PRACTICE_LOOK`, off; needs `PRACTICE_ON`;
+  `PRACTICE_FOLD_DAYS` 14, `PRACTICE_FOLD_WEEKS` 8, `PRACTICE_FOLD_MONTHS` 6, `PRACTICE_FOLD_QUARTERS` 8,
+  `PRACTICE_WEEK_STARTS` "mon", `PRACTICE_LOOK_CHARS` 6000): a read-only tool, `practice(action, date)`. `look` is
+  one folded table, newest first: the near days a line each (last night's sleep and score, HRV, resting pulse,
+  stress, the day's longest hold, a weight kept that day, the watch's activities), then weeks, calendar months,
+  quarters and years — averages over the days that have a reading, the best hold and the average of the daily longest,
+  the weight and its change from the line before, and what the line stands on ("watch: 5 of 7 days"). The tiers never
+  overlap and leave no day out; a partial unit at a tier's edge says its real span. `day` opens one day in full;
+  `breath` and `weight` list every hold day and every weigh-in. Numbers only from the files (each day file read once
+  a call; one that can't be read is said for its day, never guessed); averages exact, rounded half up; the ceiling is
+  hard, the oldest lines left out and said. Every result opens with one engine line: records to notice patterns in —
+  not a diagnosis, nothing about medication, no target and no talk of diet unless the keeper sets a goal themself; the
+  numbers stay between the two of them. Closed in a guest's turn and while a guest is seated at any door (the keeper's
+  own turn too); open in visits and wakes; no bell, no alarm; nothing written anywhere. Off or absent: no tool, every
+  definition as before.
+- **The watch's activities with the day** (`BODY_ACTIVITIES`, off): each pull of the keeper's day also asks Garmin
+  Connect for the activities started on the watch and keeps them, normalised (type, start, whole minutes, average and
+  highest pulse, and stress or breathing when they came), under `"activities"` in the day file; a record of a shape the
+  house doesn't know is left out and counted under `"activities_note"` (never under `"errors"`, which the prompt reads),
+  and a failed call is a note of its own. The body section in the friend's prompt is unchanged: the activities reach
+  the friend only through the `practice` tool. Off or absent: the pull as before.
 
 ### Changed
 - **Upgrading from 0.15** — the keyboard chat now starts with the previous visit's last turns when `CARRY_HOURS`

@@ -28202,6 +28202,699 @@ for _kw_rel in ("harbour", "side-h3", "elsewhere-h3", "notes/empty-path.md", "no
     else:
         _kw_q.unlink(missing_ok=True)
 
+# ---- PRACTICE_ON / PRACTICE_LOOK / BODY_ACTIVITIES (0.16): the keeper's practice log, the friend's look-back ---------
+import inspect as _pr_inspect
+import json as _pr_json
+import re as _pr_re
+import subprocess as _pr_sub
+import tempfile as _pr_tmp
+import threading as _pr_thr
+import time as _pr_time
+import penpal as _pr_pp
+import portfolio as _pr_pf
+import practice as _pr
+import practice_look as _prl
+import body as _pr_body
+import discord_bridge as _pr_dc
+from datetime import datetime as _pr_dt, date as _pr_date, timedelta as _pr_td
+
+_pr_keys = ("PRACTICE_ON", "PRACTICE_DIR", "PRACTICE_WEIGHT_UNIT", "PRACTICE_WEIGH_DAY", "PRACTICE_WEIGH_AT",
+            "PRACTICE_LOOK", "PRACTICE_FOLD_DAYS", "PRACTICE_FOLD_WEEKS", "PRACTICE_FOLD_MONTHS",
+            "PRACTICE_FOLD_QUARTERS", "PRACTICE_WEEK_STARTS", "PRACTICE_LOOK_CHARS", "BODY_ACTIVITIES", "BODY_IN_PROMPT",
+            "BODY_DIR", "PORTFOLIO_ON", "USER_NAME")
+_pr_MISSING = object()
+_pr_saved = {k: getattr(config, k, _pr_MISSING) for k in _pr_keys}
+_pr_root = Path(_pr_tmp.mkdtemp(prefix="anima-practice-"))
+_pr_body_dir0 = _pr_body.BODY_DIR
+_pr_seatf = _pr_pf.folder() / "seated.json"
+_pr_seat0 = _pr_seatf.read_bytes() if _pr_seatf.exists() else None
+_pr_gh0 = _pr_pf.guest_here
+_pr_pp.turn_guest = _pr_pp.turn_who = ""
+
+
+def _pr_house(name):
+    """A fresh practice folder and body folder of their own."""
+    d = _pr_root / name
+    config.PRACTICE_DIR = d / "practice"
+    config.BODY_DIR = d / "body"
+    _pr_body.BODY_DIR = config.BODY_DIR
+    config.BODY_DIR.mkdir(parents=True, exist_ok=True)
+    _pr._SENT.clear()
+    return d
+
+
+class _PrClock(_pr_dt):
+    """datetime with now() set by the test."""
+    at = _pr_dt(2026, 3, 7, 9, 0)
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.at
+
+
+def _pr_lines():
+    f = config.PRACTICE_DIR / _pr.LOG
+    return [_pr_json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.strip()] if f.exists() else []
+
+
+config.PRACTICE_ON, config.PRACTICE_LOOK, config.BODY_ACTIVITIES = True, True, False
+config.PRACTICE_WEIGHT_UNIT, config.PRACTICE_WEIGH_DAY, config.PRACTICE_WEIGH_AT = "kg", "", ""
+config.PRACTICE_FOLD_DAYS, config.PRACTICE_FOLD_WEEKS, config.PRACTICE_FOLD_MONTHS = 14, 8, 6
+config.PRACTICE_FOLD_QUARTERS, config.PRACTICE_WEEK_STARTS, config.PRACTICE_LOOK_CHARS = 8, "mon", 6000
+config.PORTFOLIO_ON = False
+config.USER_NAME = "Robin"
+
+# 1. what the keeper types: never a guess
+_pr_house("parse")
+_pr_hold_ok = {t_: _pr.parse_hold(t_)[:2] for t_ in ("1:30", "01:30", "1m30s", "1m 30", "1 min 30 s", "90", "90s",
+                                                     "90 seconds", "0:05", "15:00", "5", "1:30 felt easy", "1:30, calm")}
+_pr_hold_no = {t_: _pr.parse_hold(t_) for t_ in ("0:04", "15:01", "4", "901", "1:30 45", "90 ms", "2 hours", "abc", "",
+                                                 "١٢٠", "1:75")}
+_pr_w_ok = {t_: _pr.parse_weight(t_)[:2] for t_ in ("70.5", "70,5", "70", "70.5kg", "70.5 kg", "30", "300",
+                                                    "70.5 after a run")}
+_pr_w_no = {t_: _pr.parse_weight(t_) for t_ in ("29.9", "300.1", "70 lbs", "70.55", "seventy", "70 71")}
+config.PRACTICE_WEIGHT_UNIT = "lb"
+_pr_lb = (_pr.parse_weight("155.5"), _pr.parse_weight("155 lbs"), _pr.parse_weight("65.9"), _pr.parse_weight("660"),
+          _pr.parse_weight("70 kg"), _pr.wt(155.5), _pr.weight_forms())
+config.PRACTICE_WEIGHT_UNIT = "kg"
+check("practice (0.16): a hold is read only in its forms (m:ss, 1m30s, seconds), from 0:05 to 15:00, a note after it; "
+      "anything else refused in one line naming the forms — never a guess",
+      _pr_hold_ok == {"1:30": (90, ""), "01:30": (90, ""), "1m30s": (90, ""), "1m 30": (90, ""), "1 min 30 s": (90, ""),
+                      "90": (90, ""), "90s": (90, ""), "90 seconds": (90, ""), "0:05": (5, ""), "15:00": (900, ""),
+                      "5": (5, ""), "1:30 felt easy": (90, "felt easy"), "1:30, calm": (90, "calm")}
+      and all(v_[0] is None and v_[2] for v_ in _pr_hold_no.values())
+      and _pr_hold_no["0:04"][2] == "“0:04” is outside what a hold can be here — type it as " + _pr.HOLD_FORMS
+      and _pr_hold_no["abc"][2] == "“abc” isn't a hold I can read — type it as 1:30, 1m30s or 90 (seconds), from 0:05 to 15:00",
+      (_pr_hold_ok, _pr_hold_no))
+check("practice (0.16): a weight in the knob's unit — kg by default, 30 to 300, one decimal, a comma read as a point; "
+      "lb (66 to 660) when PRACTICE_WEIGHT_UNIT says so; the other unit's word refused, never converted",
+      _pr_w_ok == {"70.5": (70.5, ""), "70,5": (70.5, ""), "70": (70.0, ""), "70.5kg": (70.5, ""), "70.5 kg": (70.5, ""),
+                   "30": (30.0, ""), "300": (300.0, ""), "70.5 after a run": (70.5, "after a run")}
+      and all(v_[0] is None for v_ in _pr_w_no.values())
+      and _pr_w_no["70 lbs"][2] == "“70 lbs” isn't a weight I can read — type it as 70.5, 70,5 or 70 (kilograms), from 30 to 300"
+      and _pr_lb[0][:2] == (155.5, "") and _pr_lb[1][:2] == (155.0, "") and _pr_lb[2][0] is None and _pr_lb[3][0] == 660.0
+      and _pr_lb[4][0] is None and _pr_lb[5] == "155.5 lb" and _pr_lb[6] == "155.5, 155,5 or 155 (pounds), from 66 to 660",
+      (_pr_w_ok, _pr_w_no, _pr_lb))
+
+# 2. the log: two holds a day → the longest; best of 7 days and best ever over days; a weight and the one before; strikes
+_pr_house("log")
+_pr_d0 = _pr_dt(2026, 3, 1, 7, 30)
+_pr.keep("breath", 60, now=_pr_d0)
+_pr.keep("breath", 80, "calm", now=_pr_d0 + _pr_td(hours=1))
+_pr.keep("breath", 100, now=_pr_d0 - _pr_td(days=20))
+_pr.keep("weight", 70.0, now=_pr_d0 - _pr_td(days=7))
+_pr.keep("weight", 70.5, now=_pr_d0)
+_pr_es = _pr.entries(_pr.load())
+_pr_raw = (config.PRACTICE_DIR / _pr.LOG).read_text(encoding="utf-8").splitlines()
+check("practice (0.16): one JSON line an entry — id, at, day, kind, value, note; the day's longest, the best of the last "
+      "7 days and the best ever; the newest weight and the one before it",
+      _pr_raw[1] == '{"id": 2, "at": "2026-03-01T08:30:00", "day": "2026-03-01", "kind": "breath", "value": 80, "note": "calm"}'
+      and _pr_raw[4] == '{"id": 5, "at": "2026-03-01T07:30:00", "day": "2026-03-01", "kind": "weight", "value": 70.5, "note": ""}'
+      and _pr.day_longest(_pr_es, "2026-03-01")["value"] == 80 and _pr.best_days(_pr_es, "2026-03-01")["value"] == 80
+      and _pr.best_ever(_pr_es)["value"] == 100 and [x_["value"] for x_ in _pr.weights(_pr_es)] == [70.5, 70.0]
+      and _pr.weight_before(_pr_es, _pr.weights(_pr_es)[0])["value"] == 70.0, _pr_raw)
+_pr_got, _pr_no = _pr.strike(2, now=_pr_d0)
+_pr_again = _pr.strike(2, now=_pr_d0)
+_pr_es2 = _pr.entries(_pr.load())
+check("practice (0.16): a strike never erases — the line stays, a strike line follows; a struck entry counts nowhere; "
+      "twice is said; ids are never reused",
+      _pr_got["id"] == 2 and _pr_no == "" and _pr_again == (None, "that one is already taken back")
+      and len(_pr_lines()) == 6 and _pr_lines()[-1] == {"strike": 2, "at": "2026-03-01T07:30:00"}
+      and _pr.day_longest(_pr_es2, "2026-03-01")["value"] == 60 and _pr.keep("breath", 70, now=_pr_d0)["id"] == 6,
+      _pr_lines())
+# a broken log set aside and said, never written over; a wrong field named, nothing moved
+(config.PRACTICE_DIR / _pr.LOG).write_text('{"id": 1, "kind": "breath"\n', encoding="utf-8")
+try:
+    _pr.keep("breath", 90)
+    _pr_broke = "kept"
+except _pr.LogUnreadable as e_:
+    _pr_broke = (str(e_), e_.fresh)
+_pr_aside = sorted(p_.name for p_ in config.PRACTICE_DIR.glob("log.broken-*.jsonl"))
+try:
+    _pr.keep("breath", 90)
+    _pr_broke2 = "kept"
+except _pr.LogUnreadable as e_:
+    _pr_broke2 = str(e_)
+for p_ in config.PRACTICE_DIR.glob("log.broken-*.jsonl"):
+    p_.unlink()
+(config.PRACTICE_DIR / _pr.LOG).write_text('{"id": 1, "at": "x", "day": "2026-03-01", "kind": "breath", "value": 4}\n',
+                                           encoding="utf-8")
+try:
+    _pr.load()
+    _pr_bad = "read"
+except _pr.LogUnreadable as e_:
+    _pr_bad = str(e_)
+check("practice (0.16): a log that doesn't parse is set aside (log.broken-<stamp>.jsonl), said, and nothing more is kept "
+      "until the keeper looks; a line with a wrong field is named and nothing is moved",
+      _pr_broke != "kept" and _pr_broke[1] is True and "set aside as log.broken-" in _pr_broke[0] and len(_pr_aside) == 1
+      and _pr_broke2 != "kept" and "nothing is kept until you look at it" in _pr_broke2
+      and _pr_bad.startswith("the practice log is unreadable: line 1 has value 4")
+      and (config.PRACTICE_DIR / _pr.LOG).exists(), (_pr_broke, _pr_aside, _pr_broke2, _pr_bad))
+# two writers at once: every entry kept, every id once
+_pr_house("writers")
+_pr_errs = []
+
+
+def _pr_writer(n_):
+    for i_ in range(15):
+        try:
+            _pr.keep("breath", 30 + n_ + i_)
+        except Exception as e_:  # noqa: BLE001
+            _pr_errs.append(repr(e_))
+
+
+_pr_ts = [_pr_thr.Thread(target=_pr_writer, args=(k_,)) for k_ in range(3)]
+for t_ in _pr_ts:
+    t_.start()
+for t_ in _pr_ts:
+    t_.join()
+_pr_ids = [x_["id"] for x_ in _pr_lines()]
+_pr_other = _pr_sub.run([sys.executable, "-B", "-c",
+                         "import sys; sys.path.insert(0, sys.argv[1]); import config; from pathlib import Path; "
+                         "config.PRACTICE_DIR = Path(sys.argv[2]); import practice; "
+                         "[practice.keep('weight', 70.0) for _ in range(10)]",
+                         str(Path(config.ROOT) / "engine"), str(config.PRACTICE_DIR)], capture_output=True, text=True,
+                        timeout=120)
+_pr_ids2 = [x_["id"] for x_ in _pr_lines()]
+check("practice (0.16): threads and a second process writing at once — every entry kept, every id once, no lock left",
+      not _pr_errs and sorted(_pr_ids) == list(range(1, 46)) and _pr_other.returncode == 0
+      and sorted(_pr_ids2) == list(range(1, 56)) and not (config.PRACTICE_DIR / ".lock").exists(),
+      (_pr_errs, _pr_ids2[-12:], _pr_other.stderr[-300:]))
+
+# 3. the phone: /practice, its buttons, its flows — the engine's, never the friend's
+
+
+class _PrPhone:
+    def __init__(self):
+        self.msgs = []
+
+    def __call__(self, method, patience=30, **p):
+        if method == "sendMessage":
+            mk = _pr_json.loads(p["reply_markup"]) if p.get("reply_markup") else None
+            self.msgs.append({"text": str(p.get("text") or ""), "markup": mk})
+            return {"message_id": 7000 + len(self.msgs)}
+        return {}
+
+    def texts(self, since=0):
+        return [m_["text"] for m_ in self.msgs[since:]]
+
+    def buttons(self, i=-1):
+        m_ = self.msgs[i].get("markup") or {}
+        return [[(b_["text"], b_.get("callback_data")) for b_ in r_] for r_ in m_.get("inline_keyboard") or []]
+
+
+_pr_turns = []
+
+
+def _pr_bridge(cls=None):
+    b_ = (cls or tg.Bridge)("TOKEN", 4848)
+    ph_ = _PrPhone()
+    b_.api = ph_
+    b_.turn = lambda *a, **k: _pr_turns.append(a)
+    b_._parlor_guest = staticmethod(lambda: "")
+    return b_, ph_
+
+
+def _pr_say(b_, words, reply_to=None, edited=False, **more):
+    m_ = {"message_id": 9000, "chat": {"id": 4848}, "date": int(_pr_time.time()), "text": words, **more}
+    if reply_to is not None:
+        m_["reply_to_message"] = {"message_id": reply_to}
+    b_.handle({"update_id": 1, ("edited_message" if edited else "message"): m_})
+
+
+def _pr_press(b_, data):
+    b_.handle({"update_id": 2, "callback_query": {"id": "c", "data": data, "message": {"chat": {"id": 4848}, "message_id": 1}}})
+
+
+_pr_house("phone")
+tg.datetime = _PrClock
+_pr.datetime = _PrClock
+_PrClock.at = _pr_dt(2026, 3, 4, 19, 0)
+_pr_b, _pr_ph = _pr_bridge()
+_pr_turns.clear()
+_pr_say(_pr_b, "/practice")
+_pr_menu = (_pr_ph.msgs[-1]["text"], _pr_ph.buttons())
+_pr_press(_pr_b, "pr:b")
+_pr_q = _pr_ph.msgs[-1]
+_pr_qid = 7000 + len(_pr_ph.msgs)
+_pr_say(_pr_b, "1:30 felt easy", reply_to=_pr_qid)
+_pr_k1 = _pr_ph.msgs[-1]["text"]
+_pr_say(_pr_b, "/practice breath 1:10")
+_pr_k2 = _pr_ph.msgs[-1]["text"]
+_pr_say(_pr_b, "/practice breath 1:45")
+_pr_k3 = _pr_ph.msgs[-1]["text"]
+_pr_say(_pr_b, "/practice weight 70.5")
+_pr_k4 = _pr_ph.msgs[-1]["text"]
+_PrClock.at = _pr_dt(2026, 3, 11, 19, 0)
+_pr_say(_pr_b, "/practice weight 70")
+_pr_k5 = _pr_ph.msgs[-1]["text"]
+check("practice (0.16): /practice opens a short menu with its four buttons; 🫁 asks for the hold as a reply; the reply "
+      "and /practice breath … typed whole are kept and said — the first, the day's longest so far, a new best",
+      _pr_menu == ("🫁 practice — your breath holds and your weight\nToday's longest hold: none kept yet\nYour best: none "
+                   "kept yet\nLast weight: none kept yet",
+                   [[("🫁 Breath", "pr:b"), ("⚖️ Weight", "pr:w")], [("📒 Last 14 days", "pr:l")],
+                    [("✏️ Take back the last one", "pr:t")]])
+      and _pr_q["text"] == ("🫁 Your longest hold — reply to this message with it: 1:30, 1m30s or 90 (seconds), from 0:05 "
+                            "to 15:00. A few words after it are kept as a note (1:30 felt easy).")
+      and _pr_q["markup"] == {"force_reply": True, "input_field_placeholder": "your answer"}
+      and _pr_k1 == "🫁 kept: 1:30 — your first hold in the log.\n“felt easy”"
+      and _pr_k2 == "🫁 kept: 1:10 — today's longest is still 1:30."
+      and _pr_k3 == "🫁 kept: 1:45 — today's longest so far, and a new best ever (it was 1:30, Wed Mar 4)."
+      and _pr_k4 == "⚖️ kept: 70.5 kg — your first weight in the log."
+      and _pr_k5 == "⚖️ kept: 70 kg — 0.5 kg less than on Wed Mar 4 (70.5 kg)." and not _pr_turns,
+      (_pr_menu, _pr_q, _pr_k1, _pr_k2, _pr_k3, _pr_k4, _pr_k5, _pr_turns))
+_pr_n0 = len(_pr_ph.msgs)
+_pr_say(_pr_b, "1:20", reply_to=4242)  # a reply to a message that isn't the log's: the friend's, as before
+_pr_t1 = list(_pr_turns)
+_pr_press(_pr_b, "pr:w")
+_pr_wq = 7000 + len(_pr_ph.msgs)
+_pr_say(_pr_b, "70 lbs", reply_to=_pr_wq)
+_pr_ref = _pr_ph.msgs[-1]["text"]
+_pr_say(_pr_b, "70.2", reply_to=_pr_wq, edited=True)
+_pr_ed = _pr_ph.msgs[-1]["text"]
+_pr_say(_pr_b, "", reply_to=_pr_wq, photo=[{"file_id": "x"}])
+_pr_pic = _pr_ph.msgs[-1]["text"]
+_pr_b._practice["t"] -= 16 * 60  # the flow waits past PRACTICE_FLOW_MIN
+_pr_b.practice_tick()
+_pr_stale = _pr_ph.msgs[-1]["text"]
+check("practice (0.16): a reply to another message goes to the friend as before; a refused answer asks again as a reply; "
+      "an edit, a picture — never taken and never the friend's; a flow left 15 minutes is let go and said",
+      len(_pr_t1) == 1 and _pr_t1[0][0] == "1:20"
+      and _pr_ref.startswith("(“70 lbs” isn't a weight I can read — type it as 70.5, 70,5 or 70 (kilograms), from 30 to "
+                             "300; nothing was kept — reply to this message again, or cancel)")
+      and _pr_ed == "(an edit isn't taken — ✏️ take back the last one and send it again; nothing was kept)"
+      and _pr_pic == "(the practice log takes a number typed as a reply — that wasn't kept, and it didn't go to them)"
+      and _pr_stale.startswith("(the weight you started at ") and _pr_stale.endswith(" waited 15 minutes — nothing was "
+                                                                                    "kept; /practice starts again)")
+      and len(_pr_turns) == 1 and len([x_ for x_ in _pr_lines() if "id" in x_]) == 5,
+      (_pr_t1, _pr_ref, _pr_ed, _pr_pic, _pr_stale, _pr_turns))
+# take back the last one; the last 14 days
+_pr_press(_pr_b, "pr:t")
+_pr_tb = (_pr_ph.msgs[-1]["text"], _pr_ph.buttons())
+_pr_press(_pr_b, _pr_tb[1][0][0][1])
+_pr_tb2 = _pr_ph.msgs[-1]["text"]
+_pr_press(_pr_b, "pr:l")
+_pr_l14 = _pr_ph.msgs[-1]["text"].splitlines()
+check("practice (0.16): ✏️ shows the newest entry and takes it back after one tap — it stays in the log, struck; 📒 the "
+      "last 14 days, a line a day, with the best and the best of the last 7 days",
+      _pr_tb[0] == "Take back the last one? ⚖️ 70 kg on Wed Mar 11 at 19:00\nIt stays in the log, struck."
+      and _pr_tb[1] == [[("✂️ Yes, take it back", "pr:ty:5")], [("✖ Cancel", "pr:x")]]
+      and _pr_tb2 == "✂️ taken back: ⚖️ 70 kg on Wed Mar 11 at 19:00 — it stays in the log, struck."
+      and _pr_lines()[-1] == {"strike": 5, "at": "2026-03-11T19:00:00"}
+      and _pr_l14[0] == "📒 the last 14 days" and _pr_l14[1] == "Wed Mar 11 — nothing kept" and len(_pr_l14) == 16
+      and "Wed Mar 4 — 🫁 1:45 (the longest of 3) · ⚖️ 70.5 kg" in _pr_l14
+      and _pr_l14[-1] == "Your best: 1:45 (Wed Mar 4) · the last 7 days: no hold kept", (_pr_tb, _pr_tb2, _pr_l14))
+# closed while a guest is seated — here, or at the desk page (the seat file, with the book off)
+_pr_b.guest = "Sam"
+_pr_b.keep_guest()
+_pr_n0 = len(_pr_ph.msgs)
+_pr_say(_pr_b, "/practice")
+_pr_press(_pr_b, "pr:b")
+_pr_g1 = _pr_ph.texts(_pr_n0)
+_pr_seat_here = _pr_pf.seats()
+_pr_b.guest = ""
+_pr_b.keep_guest()
+import parlor as _pr_parlor
+_pr_ps = _pr_parlor.Session()
+_pr_ps.seat("Kim")  # the desk page seats a guest: written to the seat file with the book off
+_pr_n0 = len(_pr_ph.msgs)
+_pr_say(_pr_b, "/practice weight 70")
+_pr_g2 = _pr_ph.texts(_pr_n0)
+_pr_ps.seat("")
+check("practice (0.16): closed while a guest is seated — at the phone or at the desk page (the seat file is kept with "
+      "the book off) — every command and button, one plain line, nothing kept, nothing to the friend",
+      _pr_g1 == ["(your practice log stays closed while a guest is here — Sam, on the phone; it opens when they are let "
+                 "go: /guest off here)"] * 2
+      and _pr_seat_here == {"telegram": "Sam"}
+      and _pr_g2 == ["(your practice log stays closed while a guest is here — Kim, at the desk page; it opens when they "
+                     "are let go: the page's seat)"]
+      and _pr_pf.seats() == {}
+      and len([x_ for x_ in _pr_lines() if "id" in x_]) == 5 and len(_pr_turns) == 1, (_pr_g1, _pr_seat_here, _pr_g2))
+
+# 4. the weigh-in line, on its day at its hour, once
+_pr_house("weigh")
+config.PRACTICE_WEIGH_DAY, config.PRACTICE_WEIGH_AT = "tue", "08:00"
+_pr_b, _pr_ph = _pr_bridge()
+_pr_wl = []
+for _pr_at in (_pr_dt(2026, 3, 10, 7, 59), _pr_dt(2026, 3, 9, 9, 0)):  # before the hour; another weekday
+    _PrClock.at = _pr_at
+    _pr_b.practice_tick()
+_pr_wl.append(len(_pr_ph.msgs))
+_PrClock.at = _pr_dt(2026, 3, 10, 8, 0)
+_pr_pf.seat("parlor", "Kim")  # a guest seated: it waits
+_pr_b.practice_tick()
+_pr_wl.append(len(_pr_ph.msgs))
+_pr_pf.seat("parlor", "")
+_PrClock.at = _pr_dt(2026, 3, 10, 10, 5)
+_pr_b.practice_tick()
+_pr_b.practice_tick()
+_pr_wl.append(_pr_ph.texts())
+_pr_b2, _pr_ph2 = _pr_bridge()  # the bridge restarted the same day: not again
+_pr_b2.practice_tick()
+_pr_wl.append(len(_pr_ph2.msgs))
+_pr_say(_pr_b2, "70.5", reply_to=7001)  # a reply to the weigh-in line (the first bridge's message) is a weight
+_pr_wl.append(_pr_ph2.texts())
+_PrClock.at = _pr_dt(2026, 3, 17, 8, 30)
+_pr.keep("weight", 70.0)  # already weighed that day: no line
+_pr_b2.practice_tick()
+_pr_wl.append(len(_pr_ph2.msgs))
+config.PRACTICE_WEIGH_DAY = ""
+_PrClock.at = _pr_dt(2026, 3, 24, 9, 0)
+_pr_b2.practice_tick()
+_pr_wl.append(len(_pr_ph2.msgs))
+config.PRACTICE_WEIGH_DAY = "tue"
+_pr_d, _pr_dph = _pr_bridge(_pr_dc.DiscordBridge)
+_pr_d.send = lambda text, markdown=True: _pr_dph.msgs.append({"text": text, "markup": None})
+_pr_d.practice_tick()
+_pr_turns.clear()
+_pr_d.handle({"channel_id": "4848", "content": "/practice weight 70"})
+check("practice (0.16): the weigh-in line — on PRACTICE_WEIGH_DAY at or after PRACTICE_WEIGH_AT, once (a restart "
+      "included), with the ⚖️ Weight button; it waits while a guest is seated; not on a day already weighed, not with the "
+      "day empty; a reply to it is a weight; the Discord bridge sends none and answers /practice in one line",
+      _pr_wl[0] == 0 and _pr_wl[1] == 0
+      and _pr_wl[2] == ["⚖️ Tuesday — your weekly weigh-in. Tap the button, or reply to this message with the number."]
+      and _pr_ph.buttons(0) == [[("⚖️ Weight", "pr:w")]] and _pr_wl[3] == 0
+      and _pr_wl[4] == ["⚖️ kept: 70.5 kg — your first weight in the log."] and _pr_wl[5] == 1 and _pr_wl[6] == 1
+      and _pr.weigh_sent_day() == "2026-03-10"
+      and _pr_dph.texts() == ["(the practice log is kept from the Telegram bridge — nothing was kept, and it didn't go "
+                              "to them)"] and not _pr_turns, (_pr_wl, _pr_dph.texts(), _pr_turns))
+tg.datetime = _pr_dt
+_pr.datetime = _pr_dt
+
+# 5. the look-back: the folds' spans — every day once, none left out, across a year's end, a quarter's, a leap day
+_pr_cov = []
+for _pr_t in (_pr_date(2027, 1, 3), _pr_date(2028, 3, 1), _pr_date(2026, 7, 2), _pr_date(2028, 2, 29), _pr_date(2026, 3, 9)):
+    for _pr_ws in (0, 6, 3):
+        for _pr_f in ((14, 8, 6, 8), (1, 0, 0, 0), (7, 3, 2, 1), (30, 0, 12, 0)):
+            _pr_first = _pr_t - _pr_td(days=1400)
+            _pr_sp = _prl.spans(_pr_t, _pr_first, *_pr_f, ws=_pr_ws)
+            _pr_days = []
+            for _, s_, e_, _w in _pr_sp:
+                _pr_days += [s_ + _pr_td(days=i_) for i_ in range((e_ - s_).days + 1)]
+            _pr_cov.append(sorted(_pr_days) == [_pr_first + _pr_td(days=i_) for i_ in range(1401)]
+                           and len(set(_pr_days)) == 1401)
+_pr_sp1 = _prl.spans(_pr_date(2027, 1, 3), _pr_date(2025, 1, 1), 14, 8, 6, 8, 0)
+check("practice look (0.16): the folds — days, then weeks, months, quarters, years — never overlap and leave no gap: "
+      "every day once, across a year's end, a quarter's change and a leap day, for any fold sizes and week start; the "
+      "partial unit at a tier's newer edge says its real span",
+      all(_pr_cov) and len(_pr_cov) == 60
+      and [x_[1:] for x_ in _prl.spans(_pr_date(2027, 1, 3), _pr_date(2021, 6, 1), 14, 8, 6, 8, 0) if x_[0] == "year"][-2:]
+      == [(_pr_date(2022, 1, 1), _pr_date(2022, 12, 31), True), (_pr_date(2021, 6, 1), _pr_date(2021, 12, 31), False)]
+      and _prl.line_label("year", _pr_date(2022, 1, 1), _pr_date(2022, 12, 31), True, _pr_date(2027, 1, 3)) == "2022"
+      and _prl.line_label("quarter", _pr_date(2026, 4, 1), _pr_date(2026, 6, 30), True, _pr_date(2027, 1, 3)) == "Q2 2026 (Apr–Jun)"
+      and [x_[0] for x_ in _pr_sp1[:15]] == ["day"] * 14 + ["week"]
+      and _pr_sp1[14] == ("week", _pr_date(2026, 12, 14), _pr_date(2026, 12, 20), True)
+      and [x_ for x_ in _pr_sp1 if x_[0] == "month"][0] == ("month", _pr_date(2026, 10, 1), _pr_date(2026, 10, 25), False),
+      _pr_sp1[12:26])
+
+# a synthetic house: hand-computed lines
+
+
+def _pr_day(d_, **k_):
+    x_ = {"day": d_.isoformat(), "pulled_at": f"{d_.isoformat()} 21:00", "resting_hr": 60, "hr": [["08:00", 61]],
+          "sleep": {"seconds": 27000, "score": 80, "start": "23:00", "end": "06:40"}, "stress": {"avg": 30}, "hrv": 50,
+          "steps": 5000}
+    x_.update(k_)
+    (config.BODY_DIR / f"{d_.isoformat()}.json").write_text(_pr_json.dumps(x_), encoding="utf-8")
+
+
+_pr_house("look")
+_pr_now = _pr_dt(2026, 6, 17, 12, 0)  # a Wednesday
+_pr_t = _pr_now.date()
+for i_ in range(0, 14):
+    _pr_day(_pr_t - _pr_td(days=i_))
+# the week Mon May 25 – Sun May 31: five watch days, two holds days, a weight on two days
+for i_, (sl_, hv_) in enumerate(((25200, 40), (28800, 51), (27000, 45), (27000, None), (30600, 50))):
+    _pr_day(_pr_date(2026, 5, 25) + _pr_td(days=i_), sleep={"seconds": sl_, "score": 70 + i_}, hrv=hv_,
+            activities=[{"type": "rowing", "seconds": 1200, "start": "07:00"}] if i_ in (1, 3) else [])
+_pr.keep("breath", 60, now=_pr_dt(2026, 5, 26, 7))
+_pr.keep("breath", 95, now=_pr_dt(2026, 5, 26, 8))
+_pr.keep("breath", 70, now=_pr_dt(2026, 5, 28, 8))
+_pr.keep("breath", 300, now=_pr_dt(2026, 5, 29, 8))
+_pr.strike(4)
+_pr.keep("weight", 70.5, now=_pr_dt(2026, 5, 25, 8))
+_pr.keep("weight", 71.0, now=_pr_dt(2026, 5, 30, 8))
+# March and February: weights for the months' averages and the change between them
+_pr.keep("weight", 72.0, now=_pr_dt(2026, 3, 2, 8))
+_pr.keep("weight", 72.5, now=_pr_dt(2026, 3, 20, 8))
+_pr.keep("weight", 73.0, now=_pr_dt(2026, 2, 10, 8))
+_pr_day(_pr_date(2025, 8, 15))  # a day far back: a quarter line and a year line
+(config.BODY_DIR / "2026-04-02.json").write_text("{not json", encoding="utf-8")
+_pr_files0 = {p_.name: p_.stat().st_mtime_ns for p_ in list(config.BODY_DIR.iterdir()) + list(config.PRACTICE_DIR.iterdir())}
+_pr_look = _prl.answer("look", now=_pr_now)
+_pr_ll = _pr_look.splitlines()
+_pr_wk = [l_ for l_ in _pr_ll if l_.startswith("May 25–31 — ")]
+check("practice look (0.16): look — the engine line first; the near days one a line (today's says the watch's last "
+      "sync); a week line with hand-computed averages over the days that have a reading, the best hold and the average "
+      "of the daily longest, the week's last weight, the activities counted, \"watch: 5 of 7 days\"; struck holds count "
+      "nowhere",
+      _pr_ll[0] == _prl.ENGINE_LINE and _pr_ll[1] == "Robin's numbers, newest first — what their watch recorded and what "
+                                                     "they logged (today is Wed Jun 17, 2026):"
+      and _pr_ll[2] == "the last 14 days, one line a day:"
+      and _pr_ll[3] == ("Wed Jun 17 (today; the watch hasn't synced today) — sleep 7:30, score 80 · HRV 50 · resting "
+                        "pulse 60 · stress 30 · hold —")
+      and _pr_ll[4] == "Tue Jun 16 — sleep 7:30, score 80 · HRV 50 · resting pulse 60 · stress 30 · hold —"
+      and _pr_wk == ["May 25–31 — sleep 7:42, score 72 · HRV 47 · resting pulse 60 · stress 30 · holds: best 1:35, the "
+                     "daily longest 1:23 on average, on 2 days · weight 71.0 kg · rowing 2× 40 min · watch: 5 of 7 days"]
+      and _pr_ll[17:19] == ["then week by week (Monday to Sunday):", "Jun 1–3 — no watch reading, nothing logged"],
+      _pr_ll[:8] + _pr_wk)
+_pr_mo = _pr_ll[_pr_ll.index("then month by month:"):]
+check("practice look (0.16): month lines — the average of the month's weigh-ins and the change from the month before, a "
+      "file that can't be read said for its stretch; quarter and year lines; a stretch with nothing is one short line; "
+      "the closing line names the best hold and that every day stays whole",
+      _pr_mo == ["then month by month:",
+                 "Apr 1–5 — no watch reading, nothing logged (1 day's file could not be read)",
+                 "March — sleep — · HRV — · resting pulse — · stress — · holds — · weight 72.3 kg (the average of 2), "
+                 "0.7 kg less than the month before · watch: 0 of 31 days",
+                 "February — sleep — · HRV — · resting pulse — · stress — · holds — · weight 73.0 kg · watch: 0 of 28 days",
+                 "January — no watch reading, nothing logged", "December 2025 — no watch reading, nothing logged",
+                 "November 2025 — no watch reading, nothing logged", "October 2025 — no watch reading, nothing logged",
+                 "then quarter by quarter:",
+                 "Aug 15–Sep 30, 2025 — sleep 7:30, score 80 · HRV 50 · resting pulse 60 · stress 30 · holds — · weight — · "
+                 "watch: 1 of 47 days",
+                 "their best hold ever: 1:35, on Tue May 26. The records begin on Fri Aug 15, 2025. Every single day stays "
+                 "whole — `day` opens any one by its date."], _pr_mo)
+_pr_files1 = {p_.name: p_.stat().st_mtime_ns for p_ in list(config.BODY_DIR.iterdir()) + list(config.PRACTICE_DIR.iterdir())}
+config.PRACTICE_LOOK_CHARS = 1500
+_pr_capd = _prl.answer("look", now=_pr_now)
+config.PRACTICE_LOOK_CHARS = 100
+_pr_cap2 = _prl.answer("look", now=_pr_now)
+config.PRACTICE_LOOK_CHARS = 6000
+check("practice look (0.16): read only — no file written, moved or touched; the ceiling is hard — past it the oldest "
+      "lines are left out and that is said; below 500 it is 500",
+      _pr_files0 == _pr_files1 and len(_pr_capd) <= 1500 and "older lines are left out to keep this short — `day`, "
+                                                              "`breath` and `weight` reach them)" in _pr_capd
+      and _pr_capd.splitlines()[3].startswith("Wed Jun 17") and len(_pr_cap2) <= 500 and len(_pr_cap2) > 300,
+      (len(_pr_capd), _pr_capd[-400:], len(_pr_cap2)))
+_pr_dv = _prl.answer("day", "2026-05-26", now=_pr_now)
+_pr_dvs = {k_: _prl.answer("day", v_, now=_pr_now) for k_, v_ in (
+    ("none", "2026-05-01"), ("bad", "2026-02-30"), ("word", "yesterday"), ("tomorrow", "2026-06-18"),
+    ("broken", "2026-04-02"), ("empty", ""))}
+check("practice look (0.16): day — one day in full (the night, HRV, pulse, stress, battery, the activities, every hold "
+      "with its time, the weight); a day with no file, a file that can't be read, a date that isn't one, tomorrow: said "
+      "plainly, nothing guessed",
+      _pr_dv.splitlines()[1] == "Tue May 26, 2026 — Robin's day in full:"
+      and "the night: 8:00 asleep, score 71" in _pr_dv and "HRV 51" in _pr_dv
+      and "activities: 07:00 rowing, 20 min" in _pr_dv and "holds (2, the longest 1:35): 07:00 1:00 · 08:00 1:35" in _pr_dv
+      and "weight: —" in _pr_dv
+      and "the watch has no file for this day — it was not pulled then, or the watch was not worn" in _pr_dvs["none"]
+      and _pr_dvs["bad"].endswith("(refused: “2026-02-30” isn't a date on the calendar — give it as YYYY-MM-DD; nothing was read)")
+      and _pr_dvs["word"].endswith("(refused: “yesterday” isn't a date — give it as YYYY-MM-DD; nothing was read)")
+      and _pr_dvs["tomorrow"].endswith("(refused: 2026-06-18 is after today (2026-06-17) — there are no numbers from a "
+                                       "day still to come; nothing was read)")
+      and "the watch's file for this day could not be read — nothing of it is shown" in _pr_dvs["broken"]
+      and _pr_dvs["empty"].endswith("(refused: day needs a date — give it as YYYY-MM-DD; nothing was read)"),
+      (_pr_dv, _pr_dvs))
+_pr_br = _prl.answer("breath", now=_pr_now).splitlines()
+_pr_wv = _prl.answer("weight", now=_pr_now).splitlines()
+check("practice look (0.16): breath — every day with a hold, newest first, its longest and how many, the best ever; "
+      "weight — every weigh-in, newest first, with the change from the one before",
+      _pr_br[1] == "Robin's breath holds, newest first — their best ever 1:35 (Tue May 26); none in the last 7 days:"
+      and _pr_br[2:4] == ["Thu May 28 — the longest 1:10", "Tue May 26 — the longest 1:35, of 2"]
+      and _pr_wv[1] == "Robin's weights, newest first, as they kept them:"
+      and _pr_wv[2] == "Sat May 30 at 08:00 — 71.0 kg, 0.5 kg more than on Mon May 25"
+      and _pr_wv[-2] == "Tue Feb 10 at 08:00 — 73.0 kg, the first in the log"
+      and _prl.answer("nap", now=_pr_now).endswith("(bad arguments: action is one of look, day, breath, weight — nothing "
+                                                   "was read)"), (_pr_br, _pr_wv))
+
+# 6. the rails: closed to guests, in a guest's turn, with a guest seated at any door; open in a wake; the words
+tools._BUILTIN_IMPL["practice"] = tools.practice  # the suite imported tools with the knobs off
+_pr_tool = {}
+_pr_tool["open"] = tools.dispatch("practice", {"action": "breath"})
+_pr_pp.turn_who = "Sam"
+_pr_tool["guest_turn"] = tools.dispatch("practice", {"action": "look"})
+_pr_pp.turn_who = ""
+_pr_pf.seat("parlor", "Kim")
+_pr_tool["seated"] = tools.dispatch("practice", {"action": "day", "date": "2026-05-26"})
+_pr_pf.seat("parlor", "")
+_pr_tool["after"] = tools.dispatch("practice", {"action": "breath"})
+_pr_def = next(d_ for d_ in tools._BUILTIN_DEFINITIONS if d_["function"]["name"] == "practice") \
+    if any(d_["function"]["name"] == "practice" for d_ in tools._BUILTIN_DEFINITIONS) else tools._practice_definition()
+check("practice look (0.16): the rails — closed in a guest's turn and while a guest is seated at any door (the keeper's "
+      "own turn too), one plain line, nothing read; open again when they go; the engine line says records not a "
+      "diagnosis, nothing about medication, no target or diet talk unless the keeper sets a goal, never in a letter, to a "
+      "guest or outside; the definition says numbers come from here, never from memory",
+      _pr_tool["open"].startswith(_prl.ENGINE_LINE) and _pr_tool["after"] == _pr_tool["open"]
+      and _pr_tool["guest_turn"] == ("(refused: a guest is here — Robin's practice and their body's numbers stay closed "
+                                     "while a guest is here, in every turn, your keeper's too; nothing of it was read)")
+      and _pr_tool["seated"] == _pr_tool["guest_turn"]
+      and all(w_ in _prl.ENGINE_LINE for w_ in ("not a diagnosis", "nothing about medication", "no target", "diet",
+                                                "unless they set a goal themself", "not in a letter", "not to a guest",
+                                                "not anywhere outside the house"))
+      and "never from memory" in _pr_def["function"]["description"]
+      and list(_pr_def["function"]["parameters"]["properties"]) == ["action", "date"], _pr_tool)
+
+# 7. the watch's activities: normalised, kept out and counted, never under "errors", never in the prompt
+
+
+class _PrWatch(_FakeGarmin):
+    acts = None
+    asked = 0
+
+    def get_activities_by_date(self, a, b):
+        type(self).asked += 1
+        if isinstance(self.acts, Exception):
+            raise self.acts
+        return self.acts
+
+
+_pr_house("acts")
+config.BODY_ACTIVITIES = False
+_PrWatch.acts = [{"activityId": 11, "activityName": "Morning row", "activityType": {"typeKey": "Rowing"},
+                  "startTimeLocal": "2026-09-28 07:10:00", "duration": 1199.6, "averageHR": 101.5, "maxHR": 130,
+                  "avgStressLevel": 20.4, "avgRespirationRate": 12.25}]
+_pr_off = _pr_body.pull_day(_PrWatch(), "2026-09-28")
+_pr_asked_off = _PrWatch.asked
+config.BODY_ACTIVITIES = True
+_pr_on = _pr_body.pull_day(_PrWatch(), "2026-09-28")
+_pr_strip = {k_: v_ for k_, v_ in _pr_on.items() if k_ not in ("activities", "activities_note", "pulled_at")}
+_PrWatch.acts = [None, "x", {"activityType": {}}, {"activityType": {"typeKey": "stretching"}, "startTimeLocal": "2026-09-27 23:00"},
+                 {"activityType": {"typeKey": "stretching"}, "startTimeLocal": "2026-09-28T06:00:00.0", "duration": "600",
+                  "averageHR": True, "maxHR": float("nan")}] + [
+    {"activityType": "walking", "startTimeLocal": f"2026-09-28 {h_ % 24:02d}:00:00", "duration": 60} for h_ in range(500)]
+_pr_host = _pr_body.pull_day(_PrWatch(), "2026-09-28")
+_PrWatch.acts = RuntimeError("the road dropped")
+_pr_fail = _pr_body.pull_day(_PrWatch(), "2026-09-28")
+_PrWatch.acts = None
+_pr_none = _pr_body.pull_day(_PrWatch(), "2026-09-28")
+check("practice (0.16): BODY_ACTIVITIES off — the pull never asks for activities and the day is as before; on — each "
+      "activity normalised (type, start, whole minutes, pulse, the extras that came), the rest of the day unchanged",
+      _pr_asked_off == 0 and "activities" not in _pr_off and "activities_note" not in _pr_off
+      and {k_: v_ for k_, v_ in _pr_off.items() if k_ != "pulled_at"} == _pr_strip
+      and _pr_on["activities"] == [{"id": 11, "type": "rowing", "name": "Morning row", "start": "07:10", "seconds": 1200,
+                                    "avg_hr": 102, "max_hr": 130, "avg_stress": 20, "respiration": 12.3}]
+      and "activities_note" not in _pr_on, (_pr_off.keys(), _pr_on.get("activities")))
+check("practice (0.16): hostile activity records — kept out and counted in plain words beside them (never under "
+      "\"errors\", which the prompt reads), a text or a bool where a number goes is no number, at most 100 a day; a "
+      "failed call is a note of its own; no activity is an empty list",
+      len(_pr_host["activities"]) == 100
+      and [(a_["start"], a_["seconds"], a_["avg_hr"], a_["max_hr"]) for a_ in _pr_host["activities"]
+           if a_["type"] == "stretching"] == [("06:00", None, None, None)]
+      and [a_["start"] for a_ in _pr_host["activities"]] == sorted(a_["start"] for a_ in _pr_host["activities"])
+      and _pr_host["activities_note"] == {"kept_out": 405, "why": {"no start on this day": 1, "no type": 1,
+                                                                  "not a record": 2, "past 100 in a day": 401}}
+      and _pr_host.get("errors", {}).keys() == _pr_off.get("errors", {}).keys()
+      and _pr_fail["activities_note"] == {"failed": True} and "activities" not in _pr_fail
+      and _pr_fail.get("errors", {}).keys() == _pr_off.get("errors", {}).keys()
+      and _pr_none["activities"] == [] and "activities_note" not in _pr_none,
+      (_pr_host.get("activities_note"), _pr_fail.get("activities_note")))
+_pr_bnow = _pr_dt(2026, 9, 28, 17, 42)
+check("practice (0.16): the activities never reach the friend's prompt — the body section reads the same with them "
+      "or without; only the practice tool shows them",
+      _pr_body.render(_pr_host, now=_pr_bnow) == _pr_body.render({k_: v_ for k_, v_ in _pr_host.items()
+                                                                  if k_ not in ("activities", "activities_note")}, now=_pr_bnow)
+      and _pr_body.render(_pr_fail, now=_pr_bnow) == _pr_body.render(_pr_off, now=_pr_bnow),
+      _pr_body.render(_pr_host, now=_pr_bnow))
+# the prompt with every knob on is the prompt with them off: nothing of the practice log or the activities in it
+_pr_house("prompt")
+_pr_t0 = _pr_dt.now()
+_pr_day(_pr_t0.date(), activities=[{"type": "rowing", "seconds": 1200, "start": "07:00"}])
+_pr.keep("breath", 95)
+config.BODY_IN_PROMPT = True
+_pr_sp = {}
+for _pr_m in ("on", "off"):
+    config.PRACTICE_ON = config.PRACTICE_LOOK = config.BODY_ACTIVITIES = _pr_m == "on"
+    _pr_sp[_pr_m] = (assemble.system_prompt("my keeper is here", mode="telegram", warm=True), assemble.body_section())
+config.PRACTICE_ON = config.PRACTICE_LOOK = True
+config.BODY_IN_PROMPT = False
+check("practice (0.16): with the log, the look-back and the activities on, the friend's standing prompt and body section "
+      "are byte for byte as with them off — no line, no bell",
+      _pr_sp["on"] == _pr_sp["off"] and "rowing" not in _pr_sp["on"][1] and "1:35" not in _pr_sp["on"][0],
+      _pr_sp["on"][1])
+
+# 8. off or absent: /help, the phone's help and every tool definition hash as the parent commit's; on: one tool and one
+# help line more, nothing else changed
+_pr_hash_src = ("import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
+                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\n"
+                "config.WORLD_TRIPS_ON = True\nks = ('PRACTICE_ON', 'PRACTICE_LOOK', 'BODY_ACTIVITIES')\n"
+                "if sys.argv[2] == 'absent':\n    [delattr(config, k) for k in ks if hasattr(config, k)]\n"
+                "else:\n    [setattr(config, k, sys.argv[2] == 'on') for k in ks]\n"
+                "import tools, telegram\nh = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()\n"
+                "print(json.dumps([h(telegram.HELP_PHONE), h(telegram.HELP), h(tools._BUILTIN_DEFINITIONS), h(tools.DEFINITIONS),"
+                " tools._BUILTIN_DEFINITIONS, telegram.HELP_PHONE]))\n")
+_pr_hr = {}
+for _pr_m in ("absent", "off", "on"):
+    _pr_p = _pr_sub.run([sys.executable, "-c", _pr_hash_src, str(Path(config.ROOT) / "engine"), _pr_m], capture_output=True,
+                        text=True, timeout=180)
+    try:
+        _pr_hr[_pr_m] = _pr_json.loads(_pr_p.stdout.strip().splitlines()[-1])
+    except Exception:  # noqa: BLE001
+        _pr_hr[_pr_m] = [None, None, None, None, [], "", _pr_p.stderr[-400:]]
+_pr_parent = ["a70907270550d7309942ee64acca277b1e49e760", "228062a5fcd4a324380d94fc32ebf390c676761b",
+              "1826031ba0a9ec941ee411d241fc65d90e7a5898"]
+_pr_line = ("/practice — your breath holds and your weight, with buttons: 🫁 Breath, ⚖️ Weight, 📒 Last 14 days, ✏️ Take "
+            "back the last one; /practice breath 1:30 or /practice weight 70.5 keeps one at once\n")
+check("practice (0.16): PRACTICE_ON, PRACTICE_LOOK and BODY_ACTIVITIES off or absent — /help, the phone's help and "
+      "every tool definition hash as the parent commit's; on — the phone's help gains its one /practice line and the "
+      "definitions one tool, `practice`, at the end; nothing else changes",
+      _pr_hr["absent"][:4] == _pr_hr["off"][:4] and _pr_hr["absent"][:3] == _pr_parent
+      and _pr_hr["on"][5].replace(_pr_line, "", 1) == _pr_hr["off"][5] and _pr_line in _pr_hr["on"][5]
+      and _pr_hr["on"][4][:-1] == _pr_hr["off"][4] and _pr_hr["on"][4][-1]["function"]["name"] == "practice",
+      [(m_, _pr_hr[m_][:4], _pr_hr[m_][6:]) for m_ in _pr_hr])
+
+# 9. the knobs ship off, on the panel with help; the new code and words name no one, carry no date, no gendered pronoun
+import panel as _pr_panel
+_pr_cfg = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
+_pr_src = (Path(config.ROOT) / "engine" / "practice.py").read_text(encoding="utf-8") \
+    + (Path(config.ROOT) / "engine" / "practice_look.py").read_text(encoding="utf-8") \
+    + "\n".join(_pr_inspect.getsource(f_) for f_ in (
+        _pr_body.activities, _pr_body._act_start, _pr_body.pull_day, tools.practice, tools._practice_definition,
+        tg.Bridge._pr_closed, tg.Bridge._practice_take, tg.Bridge._practice_press, tg.Bridge.practice_tick,
+        tg.Bridge._pr_kept_line, tg.Bridge.practice_menu, tg.Bridge._pf_seat)) \
+    + _pr_cfg.split('GARMIN_TOKENS = MEMORY_DIR / "garmin"', 1)[1].split("PRACTICE_LOOK_CHARS", 1)[0] \
+    + "\n".join(str(_pr_panel._HELP.get(k_)) for k_ in _pr_keys[:13])
+check("practice (0.16): the knobs ship off (PRACTICE_ON, PRACTICE_LOOK, BODY_ACTIVITIES; no weigh-in day; kg; weeks "
+      "from Monday), on the panel (Their days; the activities with the body, Senses) with help; the new code and words "
+      "name no one, carry no date and call no one by a gendered pronoun",
+      all(_pr_re.search(rf"^{k_} = {v_}", _pr_cfg, _pr_re.M) for k_, v_ in (
+          ("PRACTICE_ON", "False"), ("PRACTICE_LOOK", "False"), ("BODY_ACTIVITIES", "False"), ("PRACTICE_WEIGH_DAY", '""'),
+          ("PRACTICE_WEIGH_AT", '""'),
+          ("PRACTICE_WEIGHT_UNIT", '"kg"'), ("PRACTICE_WEEK_STARTS", '"mon"'), ("PRACTICE_LOOK_CHARS", "6000")))
+      and all(k_ in _pr_panel.TABS["Their days" if k_.startswith("PRACTICE") else "Senses"] and _pr_panel._HELP.get(k_)
+              for k_ in _pr_keys[:13] if k_ != "PRACTICE_DIR")
+      and not _pr_re.search(r"\b(she|her|hers|he|his|him)\b", _pr_src, _pr_re.I)
+      and not _pr_re.search(r"\(1[012]-\d\d|\breview\b", _pr_src),
+      _pr_re.findall(r".{30}\b(?:she|her|hers|he|his|him)\b.{30}", _pr_src, _pr_re.I)[:3])
+
+# put back
+tg.datetime = _pr_dt
+_pr.datetime = _pr_dt
+_pr_pf.guest_here = _pr_gh0
+_pr_pp.turn_guest = _pr_pp.turn_who = ""
+_pr_body.BODY_DIR = _pr_body_dir0
+if _pr_seat0 is None:
+    _pr_seatf.unlink(missing_ok=True)
+else:
+    _pr_seatf.write_bytes(_pr_seat0)
+for k_, v_ in _pr_saved.items():
+    if v_ is _pr_MISSING:
+        config.__dict__.pop(k_, None)
+    else:
+        setattr(config, k_, v_)
+tools._BUILTIN_IMPL.pop("practice", None)
+import shutil as _pr_sh
+_pr_sh.rmtree(_pr_root, ignore_errors=True)
+
 failed = [n for n, ok, _ in results if not ok]
 _took = time.time() - _check_clock[0]
 _slow = sorted(_check_gaps, reverse=True)[:12]

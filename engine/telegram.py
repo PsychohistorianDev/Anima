@@ -187,6 +187,15 @@ if getattr(config, "JOURNAL_FEED", False):
 # /books — where the friend is in their books (BOOKS_COMMAND); the line is there only with the knob
 if getattr(config, "BOOKS_COMMAND", False):
     HELP_PHONE += "/books — their books: where they are in each, the shelf not opened yet, what they finished\n"
+# /practice — the keeper's breath holds and weight (PRACTICE_ON, engine/practice.py); the line is there only with the knob
+if getattr(config, "PRACTICE_ON", False):
+    try:
+        import practice as _pr
+        _pr_eg = _pr.weight_example()
+    except Exception:  # noqa: BLE001
+        _pr_eg = "70.5"
+    HELP_PHONE += ("/practice — your breath holds and your weight, with buttons: 🫁 Breath, ⚖️ Weight, 📒 Last 14 days, "
+                   f"✏️ Take back the last one; /practice breath 1:30 or /practice weight {_pr_eg} keeps one at once\n")
 # /world — a trip to an outside world, carried by hand (WORLD_TRIPS_ON, engine/worldtrip.py); the line only with the knob
 if getattr(config, "WORLD_TRIPS_ON", False):
     HELP_PHONE += ("/world — a trip to " + str(getattr(config, "WORLD_TRIP_NAME", "The World") or "The World")
@@ -623,8 +632,9 @@ class Bridge:
             print(f"  (couldn't keep the guest's seat: {e})", flush=True)
 
     def _pf_seat(self) -> None:
-        """(PORTFOLIO_ON) The book's seat file: closed while a guest sits here."""
-        if getattr(config, "PORTFOLIO_ON", False):
+        """(PORTFOLIO_ON, PRACTICE_ON) The book's seat file: the book and the practice log closed while a guest sits
+        here."""
+        if getattr(config, "PORTFOLIO_ON", False) or getattr(config, "PRACTICE_ON", False):
             try:
                 import portfolio as pf
                 pf.seat("telegram", self.guest)
@@ -2204,6 +2214,9 @@ class Bridge:
             self.send("(restarting the bridge on the current engine code — the visit carries on; "
                       "give it a minute)", markdown=False)
             self.restart_requested = True
+        elif cmd == "/practice" and getattr(config, "PRACTICE_ON", False):  # here only on a road without its buttons
+            self.send("(the practice log is kept from the Telegram bridge — nothing was kept, and it didn't go to them)",
+                      markdown=False)
         elif cmd in ("/help", "/start"):
             for part in help_messages(f"This is the bridge to {chat.friend_name()}. Just talk.", self.HELP):
                 self.send(part, markdown=False)
@@ -2212,8 +2225,8 @@ class Bridge:
         return True
 
     def handle(self, update: dict) -> None:
-        if getattr(self, "_trip_part", None):  # a held part of a long paste: anything but its rest sends it first
-            self._trip_part_check(update)
+        if getattr(self, "_trip_part", None) and not (getattr(config, "PRACTICE_ON", False) and self._pr_ours(update)):
+            self._trip_part_check(update)  # a held part of a long paste: anything but its rest or the log's sends it
         if update.get("callback_query"):  # a button under the room's picture; a penpal's
             if str((update["callback_query"] or {}).get("data") or "").startswith("pp:"):
                 self.penpal_callback(update["callback_query"])
@@ -2224,6 +2237,9 @@ class Bridge:
             elif (str((update["callback_query"] or {}).get("data") or "").startswith("tr:")
                   and getattr(config, "PORTFOLIO_ON", False)):  # the book's buttons
                 self.trade_callback(update["callback_query"])
+            elif (str((update["callback_query"] or {}).get("data") or "").startswith("pr:")
+                  and getattr(config, "PRACTICE_ON", False)):  # the practice log's buttons
+                self.practice_callback(update["callback_query"])
             else:
                 self.room_callback(update["callback_query"])
             return
@@ -2251,6 +2267,11 @@ class Bridge:
                     return
             except Exception as e:  # noqa: BLE001 — never a lost message: it goes on as it would have
                 _say(f"trade: {type(e).__name__}: {e}")
+        if getattr(config, "PRACTICE_ON", False):
+            # /practice, and a reply to any message the practice log sent — edited, a picture or a file included: the
+            # engine's, never the friend's; practice_take never raises, and what it takes ends there
+            if self.practice_take(msg, text, edited):
+                return
         if getattr(config, "PENPAL_PICTURE_LETTERS", False) and getattr(config, "PENPALS_ON", False):
             try:  # a letter being collected (🖼): the keeper's pastes and pictures are the letter's, not sent until Done
                 if self.penpal_collect_take(msg, text, edited):
@@ -7182,6 +7203,384 @@ class Bridge:
         except Exception as e:  # noqa: BLE001
             _say(f"trade: {type(e).__name__}: {e}")
 
+    # ---- PRACTICE_ON: /practice — the keeper's breath holds and weight on the phone ------------------------------------
+    # The house's and the keeper's only: no turn of the friend's, nothing in their history, transcript or prompt, no
+    # brain call (engine/practice.py).
+    # Built as /trade is: one flow at a time (self._practice), the flow let go after PRACTICE_FLOW_MIN minutes; closed
+    # while a guest is seated, anywhere. A reply to ANY message the practice log sent is the log's, never the friend's:
+    # every one is noted by its id and kind (practice.remember, kept in the practice folder through a restart) —
+    # a reply to a 🫁 or ⚖️ question, old or new, is read as its answer; to the weigh-in line, as a weight; to anything
+    # else of the log's, one line. An error in here ends here: one line on the phone, the message never passed on.
+    PRACTICE_FLOW_MIN = 15
+    _PR_ROWS = [[("🫁 Breath", "pr:b"), ("⚖️ Weight", "pr:w")], [("📒 Last 14 days", "pr:l")],
+                [("✏️ Take back the last one", "pr:t")]]
+    _PR_CMD = re.compile(r"/practice(?:@\S*)?(?=\s|$)", re.I)  # /practice and any space, tab or newline after it
+    _PR_STUMBLED = "(the practice log stumbled — nothing was kept)"
+    _PR_TEXT_KINDS = ("photo", "voice", "audio", "video", "video_note", "animation", "document", "sticker", "_batch")
+
+    def _pr_ours(self, update: dict) -> bool:
+        """An update that is the practice log's (its button, /practice, a reply to a message of its): a held
+        part of a paste is not sent on its account — it waits its own time. Never raises."""
+        try:
+            if update.get("callback_query"):
+                return str((update["callback_query"] or {}).get("data") or "").startswith("pr:")
+            m = update.get("message") or update.get("edited_message") or {}
+            import practice
+            return bool(self._PR_CMD.match((m.get("text") or "").strip())
+                        or practice.sent_kind((m.get("reply_to_message") or {}).get("message_id")))
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _pr_send(self, text: str, rows=None, reply: bool = False, kind: str = "other") -> int:
+        """One message of the practice log's, noted by its id so a reply to it is never the friend's."""
+        mid = self._tr_send(text, rows, reply=reply)
+        if mid:
+            import practice
+            practice.remember(mid, kind)
+        return mid
+
+    def _pr_stumble(self, e: Exception) -> None:
+        _say(f"practice: {type(e).__name__}: {e}")
+        try:
+            self._pr_send(self._PR_STUMBLED)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _pr_closed(self) -> str:
+        """Closed while a guest is here: who, where, how to open it — as the book says it."""
+        try:
+            import portfolio as pf
+            if self.guest and "telegram" not in (pf.seats() or {"telegram": ""}):
+                pf.seat("telegram", self.guest)
+            d = pf.seats()
+            if d is None:
+                return (f"(your practice log is closed: the seat file could not be read — {pf.folder() / 'seated.json'}; "
+                        + ("/trade unseat clears it)" if getattr(config, "PORTFOLIO_ON", False)
+                           else "mend it or move it away, and the log opens)"))
+            if self.guest:
+                d.setdefault("telegram", self.guest_label() or self.guest)
+            who = "; ".join(f"{v}, {pf.DOORS.get(k, k)}" for k, v in d.items()) or "a guest"
+            how = " or ".join(pf.SEAT_OFF.get(k, k) for k in d) or "/guest off"
+            return f"(your practice log stays closed while a guest is here — {who}; it opens when they are let go: {how})"
+        except Exception:  # noqa: BLE001
+            return "(your practice log stays closed while a guest is here)"
+
+    def _pr_expire(self, silent: bool = False, user: bool = False) -> None:
+        """A flow left PRACTICE_FLOW_MIN minutes is let go and said — silently while a guest is seated; then
+        said when the keeper next uses the log, the guest gone."""
+        flow = getattr(self, "_practice", None)
+        if flow and time.time() - float(flow.get("t") or 0) > self.PRACTICE_FLOW_MIN * 60:
+            self._practice = None
+            what = "hold" if flow.get("kind") == "breath" else "weight"
+            line = (f"(the {what} you started at {datetime.fromtimestamp(flow['began']):%H:%M} waited "
+                    f"{self.PRACTICE_FLOW_MIN} minutes — nothing was kept; /practice starts again)")
+            if silent:
+                self._pr_stale_line = line
+            else:
+                self._pr_send(line)
+        if user and not silent and getattr(self, "_pr_stale_line", ""):  # only when the keeper uses the log again
+            line, self._pr_stale_line = self._pr_stale_line, ""
+            self._pr_send(line)
+
+    def _pr_ask(self, kind: str, text: str) -> None:
+        flow = getattr(self, "_practice", None)
+        if not flow or flow.get("kind") != kind:
+            flow = {"began": time.time(), "kind": kind}
+        flow["prompt"] = self._pr_send(text, reply=True, kind=kind)
+        flow["t"] = time.time()
+        self._practice = flow
+
+    def _pr_ask_first(self, kind: str) -> None:
+        import practice
+        try:  # a log set aside: its line, not a question that could only be refused
+            practice.load()
+        except practice.LogUnreadable as e:
+            self._pr_send(f"({e})")
+            return
+        if getattr(self, "_practice", None):
+            self._pr_send("(the hold you were typing is let go — this one begins)" if self._practice.get("kind") == "breath"
+                          else "(the weight you were typing is let go — this one begins)")
+            self._practice = None
+        if kind == "breath":
+            self._pr_ask(kind, "🫁 Your longest hold — reply to this message with it: "
+                               f"{practice.HOLD_FORMS}. A few words after it are kept as a note (1:30 felt easy).")
+        else:
+            self._pr_ask(kind, "⚖️ Your weight — reply to this message with it: "
+                               f"{practice.weight_forms()}. A few words after it are kept as a note.")
+
+    def _pr_lines(self) -> list:
+        """The log's entries not struck; the phone told and None when it can't be read."""
+        import practice
+        try:
+            return practice.entries(practice.load())
+        except practice.LogUnreadable as e:
+            self._pr_send(f"({e})")
+            return None
+
+    def practice_menu(self) -> None:
+        import practice
+        es = self._pr_lines()
+        if es is None:
+            return
+        today = datetime.now().date().isoformat()
+        top, best, w = practice.day_longest(es, today), practice.best_ever(es), practice.weights(es)[0]
+        n = sum(1 for x in es if x["kind"] == "breath" and x["day"] == today)
+        lines = ["🫁 practice — your breath holds and your weight",
+                 ("Today's longest hold: " + practice.mss(top["value"])
+                  + (f" (of {n} holds today)" if n > 1 else "")) if top else "Today's longest hold: none kept yet",
+                 (f"Your best: {practice.mss(best['value'])} ({practice.day_label(best['day'])})") if best
+                 else "Your best: none kept yet",
+                 (f"Last weight: {practice.wt(w['value'])} ({practice.day_label(w['day'])})") if w
+                 else "Last weight: none kept yet"]
+        self._pr_send("\n".join(lines), self._PR_ROWS)
+
+    def _pr_keep(self, kind: str, text: str, flow: bool = False) -> bool:
+        """The keeper's answer kept, or refused in one line (in a flow, the refusal is the next question). True when kept."""
+        import practice
+        if kind == "breath":
+            v, note, no = practice.parse_hold(text)
+        else:
+            v, note, no = practice.parse_weight(text)
+        if v is None:
+            if flow:
+                self._pr_ask(kind, f"({no}; nothing was kept — reply to this message again, or cancel)")
+            else:
+                self._pr_send(f"({no}; nothing was kept)")
+            return False
+        try:
+            lines = practice.load()
+            e = practice.keep(kind, v, note)
+        except (practice.LogUnreadable, practice.LogBusy, practice.LogUnwritable) as e_:
+            self._pr_send(f"({e_}{'' if 'nothing' in str(e_) else ' — nothing was kept'})")
+            return False
+        self._pr_send(self._pr_kept_line(e, lines))
+        return True
+
+    @staticmethod
+    def _pr_kept_line(e: dict, lines: list) -> str:
+        import practice
+        before = practice.entries(lines)
+        note = f"\n“{e['note']}”" if e.get("note") else ""
+        if e["kind"] == "weight":
+            prev = practice.weight_before(before, e)  # the newest on its day or earlier — never a later day's
+            if prev is None:
+                if not practice.ever_kept(lines, "weight"):
+                    return f"⚖️ kept: {practice.wt(e['value'])} — your first weight in the log.{note}"
+                return (f"⚖️ kept: {practice.wt(e['value'])} — the first weight kept up to "
+                        f"{practice.day_label(e['day'])}.{note}")
+            dv = round(e["value"] - prev["value"], 1)
+            when = "earlier today" if prev["day"] == e["day"] else f"on {practice.day_label(prev['day'])}"
+            if dv == 0:
+                how = f"the same as {when}"
+            else:
+                how = f"{practice.wt(abs(dv))} {'more' if dv > 0 else 'less'} than {when} ({practice.wt(prev['value'])})"
+            return f"⚖️ kept: {practice.wt(e['value'])} — {how}.{note}"
+        v, t = e["value"], practice.mss(e["value"])
+        if not practice.ever_kept(lines, "breath"):  # no hold in the log at all, struck ones included
+            return f"🫁 kept: {t} — your first hold in the log.{note}"
+        top = practice.day_longest(before, e["day"])
+        if top and v < top["value"]:
+            return f"🫁 kept: {t} — today's longest is still {practice.mss(top['value'])}.{note}"
+        if top and v == top["value"]:
+            return f"🫁 kept: {t} — level with today's longest so far.{note}"
+        line = f"🫁 kept: {t} — today's longest so far"
+        ever, week = practice.best_ever(before), practice.best_days(before, e["day"], 7)
+        if ever and v > ever["value"]:
+            line += f", and a new best ever (it was {practice.mss(ever['value'])}, {practice.day_label(ever['day'])})"
+        elif ever and v == ever["value"]:
+            line += ", level with your best ever"
+        elif week is None or v > week["value"]:
+            line += (f", and a new best of the last 7 days (it was {practice.mss(week['value'])})" if week
+                     else ", and your best of the last 7 days")
+        elif v == week["value"]:
+            line += ", level with your best of the last 7 days"
+        return line + "." + note
+
+    def practice_last(self) -> None:
+        import practice
+        es = self._pr_lines()
+        if es is None:
+            return
+        today = datetime.now().date().isoformat()
+        best, week = practice.best_ever(es), practice.best_days(es, today, 7)
+        tail = (f"\nYour best: {practice.mss(best['value'])} ({practice.day_label(best['day'])}) · the last 7 days: "
+                + (practice.mss(week["value"]) if week else "no hold kept")) if best else ""
+        self._pr_send("📒 the last 14 days\n" + "\n".join(practice.last_days(es, today, 14)) + tail,
+                      [[("🫁 practice", "pr:m")]])
+
+    def practice_take(self, msg: dict, text: str, edited: bool = False) -> bool:
+        """True when the message was the practice log's: /practice (any space after it), or a reply to any message the
+        log sent. Then it is never passed on to the friend — an error in here included. Never raises."""
+        try:
+            import practice
+            cmd = bool(self._PR_CMD.match(text or ""))
+            rt = (msg.get("reply_to_message") or {}).get("message_id")
+            kind = practice.sent_kind(rt) if rt else None
+        except Exception as e:  # noqa: BLE001
+            _say(f"practice: {type(e).__name__}: {e}")
+            return False
+        if not (cmd or kind):
+            return False
+        try:
+            self._practice_take(msg, text, edited, cmd, kind, rt)
+        except Exception as e:  # noqa: BLE001 — it ends here: never passed on to the friend
+            self._pr_stumble(e)
+        return True
+
+    def _practice_take(self, msg: dict, text: str, edited: bool, cmd: bool, kind: str | None, rt) -> None:
+        import practice
+        guest = self._tr_guest()
+        self._pr_expire(silent=guest, user=True)
+        if guest:  # closed while a guest is here, before anything else is said
+            self._tr_send(self._pr_closed())
+            return
+        if edited:  # an edit is never taken (it would keep a second entry) and never the friend's
+            self._pr_send("(an edit isn't taken — ✏️ take back the last one and send it again; nothing was kept)")
+            return
+        if not cmd and (not text or any(msg.get(k) for k in self._PR_TEXT_KINDS)):
+            self._pr_send("(the practice log takes a number typed as a reply — that wasn't kept, and it didn't go "
+                          "to them)")
+            return
+        if cmd:
+            words = text.split(None, 2)
+            arg = words[1].lower() if len(words) > 1 else ""
+            rest = words[2].strip() if len(words) > 2 else ""
+            if not arg:
+                self.practice_menu()
+            elif arg in ("cancel", "stop"):
+                self._practice = None
+                self._pr_send("(nothing is being typed for the practice log now)")
+            elif arg in ("breath", "weight"):
+                if rest:
+                    self._pr_keep(arg, rest)
+                else:
+                    self._pr_ask_first(arg)
+            else:
+                self._pr_send("(/practice — the menu; /practice breath 1:30 — a hold; /practice weight "
+                              f"{practice.weight_example()} — a weight; "
+                              "nothing was kept)")
+            return
+        flow = getattr(self, "_practice", None)
+        current = bool(flow and int(rt) == int(flow.get("prompt") or -1))
+        if kind == "other":
+            self._pr_send("(a reply to that message isn't taken — reply to a 🫁 or ⚖️ question with the number, or "
+                          "/practice for the menu; nothing was kept, and it didn't go to them)")
+            return
+        if text.strip().lower() in ("cancel", "/cancel", "stop"):
+            if current:
+                self._practice = None
+            self._pr_send("(cancelled — nothing was kept)")
+            return
+        k = "weight" if kind == "weigh" else kind
+        if current:
+            flow["t"] = time.time()
+        if self._pr_keep(k, text.strip(), flow=True) and current:
+            self._practice = None  # a reply to an older question is kept too; the open one stays open
+
+    def practice_callback(self, cq: dict) -> None:
+        try:
+            self.api("answerCallbackQuery", callback_query_id=cq.get("id"))
+        except Exception:  # noqa: BLE001
+            pass
+        msg = cq.get("message") or {}
+        if not self.chat_id or int((msg.get("chat") or {}).get("id") or 0) != self.chat_id:
+            return
+        try:
+            self._practice_press(str(cq.get("data") or "").split(":"))
+        except Exception as e:  # noqa: BLE001 — it ends here
+            self._pr_stumble(e)
+
+    def _practice_press(self, d: list) -> None:
+        import practice
+        guest = self._tr_guest()
+        self._pr_expire(silent=guest, user=True)
+        if guest:  # every button: closed while a guest is here
+            self._tr_send(self._pr_closed())
+            return
+        k = d[1] if len(d) > 1 else ""
+        if k == "m":
+            self.practice_menu()
+        elif k == "b":
+            self._pr_ask_first("breath")
+        elif k == "w":
+            self._pr_ask_first("weight")
+        elif k == "l":
+            self.practice_last()
+        elif k == "t":
+            es = self._pr_lines()
+            if es is None:
+                return
+            if not es:
+                self._pr_send("(nothing is kept in the practice log yet — nothing to take back)")
+                return
+            e = max(es, key=lambda x: x["id"])
+            self._pr_send(f"Take back the last one? {practice.entry_line(e)}\nIt stays in the log, struck.",
+                          [[("✂️ Yes, take it back", f"pr:ty:{e['id']}")], [("✖ Cancel", "pr:x")]])
+        elif k == "ty" and len(d) > 2 and d[2].isdigit():
+            try:
+                got, no = practice.strike(int(d[2]))
+            except practice.LogBusy:
+                self._pr_send("(the practice log is busy — nothing was taken back, try again)")
+                return
+            except (practice.LogUnreadable, practice.LogUnwritable) as e_:
+                self._pr_send(f"({e_}{'' if 'nothing' in str(e_) else ' — nothing was taken back'})")
+                return
+            self._pr_send(f"✂️ taken back: {practice.entry_line(got)} — it stays in the log, struck."
+                          if got else f"({no} — nothing changed)")
+        elif k == "x":
+            self._pr_send("(cancelled — nothing was taken back)")
+        else:
+            self._pr_send("(that button is an old one — /practice opens the menu)")
+
+    def practice_tick(self) -> None:
+        """At the poll: a flow that waited too long, let go; and the weigh-in line — on PRACTICE_WEIGH_DAY at or after
+        PRACTICE_WEIGH_AT, once that day (the mark in the practice folder survives a restart), when no weight is kept for
+        the day. It waits while a guest is seated or the friend is mid-reply, the same day only; while a guest is seated
+        nothing is said at all. Never raises."""
+        if not self.chat_id or not getattr(config, "PRACTICE_ON", False) or getattr(self, "TAG", "telegram") != "telegram":
+            return  # the weigh-in line has a button and wants a reply: Telegram's only
+        try:
+            import practice
+            guest = self._tr_guest()
+            self._pr_expire(silent=guest)
+            bad = practice.bad_knob()
+            if bad:
+                if getattr(self, "_pr_bad_said", "") != bad:
+                    self._pr_bad_said = bad
+                    _say(f"practice: {bad}")
+                return
+            wd, at = practice.weigh_day(), practice.weigh_at()
+            if wd is None or at is None:
+                return
+            now = datetime.now()
+            today = now.date().isoformat()
+            if now.weekday() != wd or (now.hour, now.minute) < at:
+                return
+            if getattr(self, "_pr_weigh_day", "") == today:  # this process sent it (or marked it) already
+                return
+            if guest or self.lock.locked():  # waits for the guest to go, for the friend's reply to land
+                return
+            if practice.weigh_sent_day() == today:
+                self._pr_weigh_day = today
+                return
+            try:
+                es = practice.entries(practice.load())
+            except practice.LogUnreadable as e:
+                if e.fresh:
+                    self._pr_send(f"({e})")
+                return
+            if any(x["kind"] == "weight" and x["day"] == today for x in es):
+                return
+            name = now.strftime("%A")
+            if self._pr_send(f"⚖️ {name} — your weekly weigh-in. Tap the button, or reply to this message with the "
+                             "number.", [[("⚖️ Weight", "pr:w")]], kind="weigh"):
+                self._pr_weigh_day = today
+                if not practice.mark_weigh_sent(today):
+                    _say("practice: the weigh-in line went, but its mark could not be written — this bridge won't send "
+                         "it again today")
+        except Exception as e:  # noqa: BLE001
+            _say(f"practice: {type(e).__name__}: {e}")
+
     def deliver_skill_notices(self) -> int:
         """One notice per skill they fetched, from the note fetch_skill left
         beside its SKILL.md — on the shelf: "📚 … fetched a skill — name:
@@ -8408,6 +8807,8 @@ class Bridge:
         self.trade_tick()  # the friend's records, for the keeper's Keep; lapses; a flow that waited too long
         if str(getattr(config, "PORTFOLIO_DESK_WAKE", "") or "").strip():
             self.desk_tick()  # the desk's morning message, and a reading filed after it
+        if getattr(config, "PRACTICE_ON", False):
+            self.practice_tick()  # a practice flow that waited too long; the weigh-in line on its day
         self.deliver_pictures()
         self.deliver_voice_out()  # a voice note spoken in a wake: to the phone, the night's at its hour
         self.deliver_songs()

@@ -60,7 +60,8 @@ class Session:
         self.playback = live_voice.Playback()
         self.generation = 0
         self.guest = ""  # a guest at the keeper's desk: their name, or "" — the page seats and unseats them
-        if getattr(config, "PORTFOLIO_ON", False):  # a fresh parlor has no one seated: its seat is let go
+        if getattr(config, "PORTFOLIO_ON", False) or getattr(config, "PRACTICE_ON", False):
+            # a fresh parlor has no one seated: its seat is let go
             try:
                 import portfolio as pf
                 pf.seat("parlor", "")
@@ -71,7 +72,8 @@ class Session:
         """Seat a guest (a name) or let them go (""). None asks without changing."""
         if name is not None:
             self.guest = " ".join(str(name).split())[:40]
-            if getattr(config, "PORTFOLIO_ON", False):  # the book stays closed while a guest is here
+            if getattr(config, "PORTFOLIO_ON", False) or getattr(config, "PRACTICE_ON", False):
+                # the book and the practice log stay closed while a guest is here
                 try:
                     import portfolio as pf
                     pf.seat("parlor", self.guest)

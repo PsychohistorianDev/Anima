@@ -9289,6 +9289,38 @@ if getattr(config, "WORLD_DOOR_ON", False) and getattr(config, "WORLD_TRIPS_ON",
     _BUILTIN_IMPL["world"] = world
     _BUILTIN_DEFINITIONS.append(_world_definition())
 
+def practice(action: str = "look", date: str = "") -> str:
+    """(PRACTICE_LOOK; engine/practice_look.py) The friend's look-back over the keeper's practice log and the watch's day
+    files: look (the folded table), day (one day in full), breath, weight. Read only — the log is the keeper's, kept from
+    their phone. Closed while a guest is seated or in a guest's turn, as the book is."""
+    if _guest_seated():
+        import keeper_week
+        return (f"(refused: a guest is here — {keeper_week.keeper_name()}'s practice and their body's numbers stay "
+                "closed while a guest is here, in every turn, your keeper's too; nothing of it was read)")
+    import practice_look
+    return practice_look.answer(action, date)
+
+
+def _practice_definition() -> dict:
+    import keeper_week as _kw
+    return _tool(
+        "practice",
+        f"{_kw.keeper_name()}'s practice and their body's numbers, to look back over: their breath holds and their "
+        "weight as they logged them, and what their watch recorded — near days whole, far time folded into weeks, "
+        "months, quarters and years. A number about their body comes from here, never from memory. You read it; they "
+        "keep it from their phone.",
+        {"action": {"type": "string", "description": "look (the whole folded table) · day (one day in full — give "
+                                                     "date) · breath (their holds over time) · weight (their weights "
+                                                     "over time)"},
+         "date": {"type": "string", "description": "for day: YYYY-MM-DD"}},
+        ["action"],
+    )
+
+
+if getattr(config, "PRACTICE_LOOK", False) and getattr(config, "PRACTICE_ON", False):  # the look-back, read only
+    _BUILTIN_IMPL["practice"] = practice
+    _BUILTIN_DEFINITIONS.append(_practice_definition())
+
 if _text_arg_on():  # PIECE_TEXT_ARG: the two pieces' words declared as `text` — the same place, the same words, only the name
     for _d in _BUILTIN_DEFINITIONS:
         if _d["function"]["name"] in _TEXT_TOOLS:

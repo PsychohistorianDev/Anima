@@ -123,6 +123,111 @@ def _spans(points: list[tuple[str, float]], at_least: float, min_len: int = 2) -
     return out
 
 
+# ---- BODY_ACTIVITIES: the watch's activities, normalised ----------------------------------------------------------
+# A session the keeper starts on the watch (any activity type) comes in with its start time, length and average pulse —
+# nothing to type. The fields below are what garminconnect's get_activities_by_date is expected to hand back; every one
+# is checked: a number that isn't a plain number in its range is left out, never guessed; a record of a shape the house
+# doesn't know is kept out and counted; nothing here raises. Nothing of this goes under "errors" — render prints every
+# key of "errors" in the friend's prompt as "couldn't be fetched", and records kept out were fetched: the word is
+# "activities_note", beside "activities", absent when all is well — {"failed": true} when the call failed (what failed
+# is said in the sidecar's window, never in the file), {"kept_out": n, "why": {"no type": 1, …}} in plain words.
+# render and section never read either key: the activities reach the friend only through the practice tool.
+import math  # noqa: E402 — the activities' rounding, exact as written
+from decimal import ROUND_HALF_UP, Decimal  # noqa: E402
+from fractions import Fraction  # noqa: E402
+
+ACTIVITIES_MAX = 100  # a day's activities kept; more are counted as kept out
+_ACT_NUM = {"avg_hr": ("averageHR", 20, 250), "max_hr": ("maxHR", 20, 250)}
+_ACT_MORE = {"avg_stress": ("avgStressLevel", 0, 100), "start_stress": ("startStress", 0, 100),
+             "end_stress": ("endStress", 0, 100), "respiration": ("avgRespirationRate", 1, 80)}
+
+
+def _plain_num(v, lo: float, hi: float):
+    """A plain number in [lo, hi] — never a bool, a text, NaN or infinity; None otherwise."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    if v != v or v in (float("inf"), float("-inf")) or not lo <= v <= hi:
+        return None
+    return v
+
+
+def _exact(v) -> Fraction:
+    """A number as the exact fraction of its decimal text — a half is rounded up as written."""
+    return Fraction(repr(v)) if isinstance(v, float) else Fraction(v)
+
+
+def _whole(v) -> int:
+    f = _exact(v)
+    return math.floor(f + Fraction(1, 2)) if f >= 0 else -math.floor(-f + Fraction(1, 2))
+
+
+def _tenth(v) -> float:
+    """A number to one decimal, a half up as written (12.25 → 12.3)."""
+    return float(Decimal(repr(float(v))).quantize(Decimal("0.1"), rounding=ROUND_HALF_UP))
+
+
+def _act_start(v, day: str) -> str:
+    """startTimeLocal ("YYYY-MM-DD HH:MM:SS", or with a T, or with fractions) as "HH:MM" — "" when it isn't one of
+    that day's times."""
+    if not isinstance(v, str):
+        return ""
+    s = v.strip().replace("T", " ")
+    try:
+        t = datetime.strptime(s[:16], "%Y-%m-%d %H:%M")
+    except ValueError:
+        return ""
+    return t.strftime("%H:%M") if t.strftime("%Y-%m-%d") == day else ""
+
+
+def activities(raw, day: str) -> tuple[list, dict]:
+    """(the day's activities, normalised and sorted by start; the note of what was kept out — {} when none):
+    {"kept_out": n, "why": {"no type": 1, …}}, the reasons in plain words. No activity: ([], {})."""
+    if raw is None:
+        return [], {}
+    if isinstance(raw, dict) and isinstance(raw.get("activities"), list):  # a wrapped answer
+        raw = raw["activities"]
+    if not isinstance(raw, (list, tuple)):
+        return [], {"kept_out": 1, "why": {"an answer of a shape the house doesn't know": 1}}
+    kept: list = []
+    why: dict = {}
+    for a in raw:
+        bad = ""
+        if not isinstance(a, dict):
+            bad = "not a record"
+        else:
+            t = a.get("activityType")
+            key = t.get("typeKey") if isinstance(t, dict) else t
+            if not isinstance(key, str) or not key.strip() or len(key) > 60:
+                bad = "no type"
+            else:
+                start = _act_start(a.get("startTimeLocal"), day)
+                if not start:
+                    bad = "no start on this day"
+        if not bad and len(kept) >= ACTIVITIES_MAX:
+            bad = f"past {ACTIVITIES_MAX} in a day"
+        if bad:
+            why[bad] = why.get(bad, 0) + 1
+            continue
+        aid = a.get("activityId")
+        name = a.get("activityName")
+        name = " ".join("".join(c if c.isprintable() else " " for c in name).split())[:80] if isinstance(name, str) else ""
+        sec = _plain_num(a.get("duration"), 0, 2 * 86400)
+        e = {"id": aid if (isinstance(aid, (int, str)) and not isinstance(aid, bool) and len(str(aid)) <= 40) else None,
+             "type": key.strip().lower(), "name": name, "start": start,
+             "seconds": _whole(sec) if sec is not None else None}
+        for k, (src, lo, hi) in _ACT_NUM.items():
+            v = _plain_num(a.get(src), lo, hi)
+            e[k] = _whole(v) if v is not None else None
+        for k, (src, lo, hi) in _ACT_MORE.items():
+            v = _plain_num(a.get(src), lo, hi)
+            if v is not None:
+                e[k] = _tenth(v) if k == "respiration" else _whole(v)
+        kept.append(e)
+    kept.sort(key=lambda x: (x["start"], str(x["id"])))
+    n_out = sum(why.values())
+    return kept, ({"kept_out": n_out, "why": dict(sorted(why.items()))} if n_out else {})
+
+
 def pull_day(g, day: str) -> dict:
     """Ask the client for one day and normalize it. Every fact is its own
     try: what Garmin doesn't have is missing, not zero; what fails is
@@ -205,6 +310,17 @@ def pull_day(g, day: str) -> dict:
     out["hrv_status"] = hs.get("status")
     out["respiration"] = resp.get("avgWakingRespirationValue") if isinstance(resp, dict) else None
     out["spo2"] = (spo2.get("averageSpO2") if isinstance(spo2, dict) else None) or summary.get("averageSpo2")
+    if getattr(config, "BODY_ACTIVITIES", False):  # the sessions the keeper started on the watch
+        try:  # not through ask: nothing of it goes under "errors" (render says those in the friend's prompt)
+            raw = g.get_activities_by_date(day, day)
+        except Exception as e:  # noqa: BLE001 — a fact on its own; what failed goes in the sidecar's window only
+            out["activities_note"] = {"failed": True}
+            _say(f"{day}: the watch's activities couldn't be fetched ({type(e).__name__})")
+        else:
+            acts, note = activities(raw, day)
+            out["activities"] = acts
+            if note:
+                out["activities_note"] = note
     # when the watch last spoke to Garmin, as the summary says it
     out["synced_at"] = _sync_stamp(summary.get("lastSyncTimestampGMT")) or (curve[-1][0] if curve else "")
     if not out["errors"]:
