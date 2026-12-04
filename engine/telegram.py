@@ -2588,9 +2588,9 @@ class Bridge:
             text = self._trip_part_hold(text, msg, pl, edited)
             if text is None:
                 return
-        self._his_turn(text, msg, pl)
+        self._keeper_turn(text, msg, pl)
 
-    def _his_turn(self, text: str, msg: dict, pl) -> None:
+    def _keeper_turn(self, text: str, msg: dict, pl) -> None:
         """The keeper's message, to the friend: the trip's or the game's marks, the book's notes, the turn, the fold —
         handle()'s tail, so a held part of a long paste can go the same way."""
         joined = int((msg.get("_joined") or 0))
@@ -5003,7 +5003,7 @@ class Bridge:
     def _trip_part_flush(self) -> None:
         held, self._trip_part = getattr(self, "_trip_part", None), None
         if held:
-            self._his_turn(held["text"], held.get("msg") or {}, None)
+            self._keeper_turn(held["text"], held.get("msg") or {}, None)
 
     def trip_part_due(self) -> None:
         """At each poll: a part held longer than the wait goes to the friend as it stands."""

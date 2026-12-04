@@ -153,7 +153,7 @@ def kind_words(t: str) -> str:
 
 
 # ---- the calendar -----------------------------------------------------------------------------------------------------
-def unit_start(kind: str, d: date, ws: int = 6) -> date:
+def unit_start(kind: str, d: date, ws: int = 0) -> date:
     if kind == "week":
         return d - timedelta(days=(d.weekday() - ws) % 7)
     if kind == "month":
@@ -163,7 +163,7 @@ def unit_start(kind: str, d: date, ws: int = 6) -> date:
     return date(d.year, 1, 1)
 
 
-def spans(t: date, first: date | None, fd: int = 14, fw: int = 8, fm: int = 6, fq: int = 8, ws: int = 6) -> list:
+def spans(t: date, first: date | None, fd: int = 14, fw: int = 8, fm: int = 6, fq: int = 8, ws: int = 0) -> list:
     """Every line of the table, newest first, as (tier, start, end, whole): the fd days, then the partial unit and the
     whole units of each folded tier. whole: the line is a whole calendar unit (else it says its span)."""
     out = [("day", t - timedelta(days=i), t - timedelta(days=i), True) for i in range(fd)]

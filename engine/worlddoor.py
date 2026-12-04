@@ -2515,7 +2515,7 @@ def _first_verb(line: str) -> str:
 
 def _trailing(reply) -> set[str]:
     """The `>` lines of the trailing block of the reply — the last run of consecutive > lines with nothing but blank
-    lines after it (think blocks out, as her_lines takes them out) — as her_lines writes them."""
+    lines after it (think blocks out, as worldtrip.action_lines takes them out) — as action_lines writes them."""
     text = worldtrip._THINK_RE.sub("", str(reply or ""))
     m = worldtrip._THINK_OPEN_RE.search(text)
     if m:

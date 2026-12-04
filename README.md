@@ -2448,7 +2448,7 @@ dollar buy from euros); off, only the home currency (or the dollar) pays by
 itself, and the offer names the home currency or the largest pile.
 
 With `PORTFOLIO_ACCOUNTS` (off by default) the book holds several broker
-accounts — two now, another added from the phone when you open one. Every
+accounts, each added from the phone when you open one. Every
 record belongs to one account; the records you kept before belong to the
 first (`PORTFOLIO_ACCOUNT_FIRST` names it until you rename it) and are never
 rewritten. Each account has its own shares and its own cash: a sell is

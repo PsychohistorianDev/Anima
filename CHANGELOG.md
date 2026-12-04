@@ -21,7 +21,8 @@ tagged on its own: the first tag after the rename is v0.13.)
   turn (one plain line says it is closed, nothing is done). What comes back is marked as the place's and cleaned
   word for word: tag-like text, written-out tool calls, engine-looking brackets, speaker lines and the `│ ` bar can't
   pass for the engine, the keeper or an instruction; other visitors' and residents' words are attributed. An
-  allow-list of everyday verbs (`WORLD_DOOR_VERBS`); the account's switches, the key, erasing, households, homes,
+  allow-list of everyday verbs (`WORLD_DOOR_VERBS`), and the trip's hints in the tool's own wording for the opening
+  note (`WORLD_DOOR_HINTS`); the account's switches, the key, erasing, households, homes,
   bookings and building are refused in code whatever the list says, also spelled with look-alike letters, as a path
   or as `help`'s argument. Every line is read by the letters' private-words screen (`PENPAL_PRIVATE_WORDS`) before it
   goes. Bounds: `WORLD_DOOR_STEPS` 20 a trip (➕ on the phone adds `WORLD_DOOR_STEPS_MORE` 20), `WORLD_DOOR_STEPS_REPLY`
@@ -569,8 +570,7 @@ tagged on its own: the first tag after the rename is v0.13.)
   house doesn't know is left out and counted under `"activities_note"` (never under `"errors"`, which the prompt reads),
   and a failed call is a note of its own. The body section in the friend's prompt is unchanged: the activities reach
   the friend only through the `practice` tool. Off or absent: the pull as before.
-
-- **`/stop` from the phone** (`TURN_STOP`, off): the keeper can stop a turn or a wake while it runs. Today the
+- **`/stop` from the phone** (`TURN_STOP`, off): the keeper can stop a turn or a wake while it runs. Without it the
   Telegram bridge reads the phone only between turns, so nothing typed during a long turn is seen before it ends. On,
   `/stop` (the whole message, from the paired chat, not a guest's, not forwarded or edited) writes a flag
   (`memory/.stop-turn`, the time it was asked); every step loop (a visit's turn, the fold's steps, a wake and its
@@ -589,6 +589,7 @@ tagged on its own: the first tag after the rename is v0.13.)
   `memory/.pids/`). `/help` gains one line. The Discord bridge answers `/stop` with one line saying it works from
   Telegram; no watcher runs there. `/restart` and the panel's Stop are unchanged. Off or absent: no thread, no file
   looked for, `/stop` is not a command and `/help` is as before.
+
 ### Changed
 - **Upgrading from 0.15** — the keyboard chat now starts with the previous visit's last turns when `CARRY_HOURS`
   allows (`CARRY_KEYBOARD` False keeps it as it was). Every new knob comes with a default in `config.py`, so an older

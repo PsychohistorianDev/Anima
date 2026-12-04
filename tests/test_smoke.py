@@ -27623,7 +27623,7 @@ check("copies (0.16): nothing changed — nothing rewritten (every file's time s
 config.PORTFOLIO_ANALYST = False
 _hx_clock[0] = _bk_T(5, 31)
 _hx_hb._desk_turn()
-_hx_clock[0] = _bk_T(5, 40)
+_hx_clock[0] = _bk_T(5, 45)
 _hx_filed = tools.portfolio("brief", text="An invented reading: steady; nothing to do.")
 _hx_after_file = (_hx_out / "desk" / f"{_hx_day}.txt").read_text(encoding="utf-8") if (_hx_out / "desk" / f"{_hx_day}.txt").exists() else ""
 _hx_b, _hx_ph = _bk_bridge()
@@ -27634,8 +27634,8 @@ check("copies (0.16): desk/<day>.txt — written when the reading is filed (not 
       _hx_filed.startswith("filed — it goes to your keeper's phone with the numbers")
       and "; not gone to the keeper's phone yet" in _hx_after_file
       and _hx_dtext.startswith(f"The desk — {_hx_bd.day_label(_hx_day)}: the morning as it went to the keeper's phone\n")
-      and "\nthe numbers — made 05:31, went to the keeper's phone at 05:40\n" in _hx_dtext
-      and "\nthe friend's reading — filed 05:40, went to the keeper's phone at 05:40, with the numbers\nAn invented reading: "
+      and "\nthe numbers — made 05:31, went to the keeper's phone at 05:45\n" in _hx_dtext
+      and "\nthe friend's reading — filed 05:45, went to the keeper's phone at 05:45, with the numbers\nAn invented reading: "
           "steady; nothing to do." in _hx_dtext and len(_hx_ph.msgs) == 1, (_hx_after_file, _hx_dtext, _hx_ph.msgs[:1]))
 _hx_tm = _hx_bd.prepare(_bk_T(7, 0), test=True)
 _hx_ex.desk_day()
@@ -27947,7 +27947,7 @@ check("pages (0.16): the pool page is the morning's day's only (yesterday's not)
 _hx_fg = {}
 for _hx_m, _hx_kn in (("on", _HX_ON), ("off", {})):
     _hx_pages_morning(_hx_kn)
-    _hx_clock[0] = _bk_T(5, 40)
+    _hx_clock[0] = _bk_T(5, 45)
     _hx_fg[_hx_m] = tools.portfolio("brief", text="The plant ran at 82%; orders 1,234 units; QRST margin 17.5%; UVWX "
                                                   "4,321 trucks; and 9,876 from nowhere.")
 check("pages (0.16): the figures check — numbers from the kept research and pool pages count as known; a number from "
@@ -27960,7 +27960,7 @@ check("pages (0.16): the figures check — numbers from the kept research and po
 def _hx_phone_and_copy(knobs):
     _hx_reset_export()
     _hx_pages_morning(dict(knobs, PORTFOLIO_EXPORT=True, PORTFOLIO_EXPORT_DIR=str(_hx_out)))
-    _hx_clock[0] = _bk_T(5, 40)
+    _hx_clock[0] = _bk_T(5, 45)
     tools.portfolio("brief", text="An invented reading in three parts.")
     b_, ph_ = _bk_bridge()
     b_.desk_tick()
