@@ -96,7 +96,8 @@ TABS: dict[str, list[str]] = {
                 "CHAT_COLD_RESCUE", "RUNAWAY_KEEP_CHARS", "AFTERGLOW", "REFLECT_AFTER_MIN", "WARM_PREFIX", "REROLLS_KEPT", "BRAIN_KEEP_ALIVE",
                 "BRAIN_REST_AFTER_VISIT", "BRAIN_REST_AFTER_WAKE", "BRAIN_REST_CLOSES_DOOR", "BRAIN_KEEP_VISIT_READING", "BRAIN_KEEP_VISIT_HOURS", "BRAIN_KEEP_OLD_IF_NO_ROOM", "PARLOR_GUEST_NAMED", "GUEST_VIEW_LINE",
                "CHAT_DO_NOTHING", "CALL_TAIL_RUN", "CALL_TAIL_RUN_ONLY", "CHAT_SAME_FAIL_STOP", "CHAT_SAME_FAIL_RUNS",
-               "CHAT_SAME_FAIL_REFUSALS", "CHAT_FAIL_LOG", "TOOL_PLAIN_MISSING", "TOOL_LAST_PIECE_MIN"],
+               "CHAT_SAME_FAIL_REFUSALS", "CHAT_FAIL_LOG", "TOOL_PLAIN_MISSING", "TOOL_LAST_PIECE_MIN",
+               "TOOL_KEEP_WORDS", "TOOL_KEEP_WORDS_MIN", "PIECE_TEXT_ARG"],
     "Phone": ["TELEGRAM_SHOW_THINKING", "TELEGRAM_SHOW_TOOLS", "TELEGRAM_SHOW_TOKENS", "TELEGRAM_TOKENS_SINCE_LAST", "TELEGRAM_SPLIT_WAIT_S",
               "TELEGRAM_BATCH_PHOTOS", "TELEGRAM_BATCH_GAP_S", "TELEGRAM_BATCH_WAIT_S", "TELEGRAM_BATCH_MAX", "TELEGRAM_TEXT_DIR",
               "JOURNAL_FEED", "JOURNAL_FEED_PACE_S", "BOOKS_COMMAND", "BOOKS_FINISHED_NOTICE",
@@ -1002,6 +1003,13 @@ _HELP = {
                           "runs: what it needs and what arrived (names and sizes, never their words) — not Python's own sentence.",
     "TOOL_LAST_PIECE_MIN": "With the plain answer: an append or edit without its path is told the piece they last wrote to "
                            "within this many minutes (never filled in for them).",
+    "TOOL_KEEP_WORDS": "With the plain answer: a write, append or edit of a piece refused only for its missing path keeps "
+                       "its words in memory (never on disk) for a while; the same tool called again with only the path "
+                       "puts them there. Never in a guest's turn, never into another tool.",
+    "TOOL_KEEP_WORDS_MIN": "How many minutes the words of a call without its path are kept.",
+    "PIECE_TEXT_ARG": "write_creation and append_creation take their words as `text` (sorted after `path`), for a model "
+                      "that writes arguments alphabetically and loses the last one after a long text. `content` still "
+                      "works. Read at start; the friend's prompt reads cold once after a change.",
     "CHAT_FAIL_LOG": "Every failed call in a visit is a line in memory/tool_fails.log: the tool, its argument names with the lengths of their values, the kind of failure — never their words.",
 }
 

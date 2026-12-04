@@ -682,6 +682,8 @@ whoever wants it. All of this is invisible when nothing goes wrong:
 
   </details>
 - **A call missing what a tool needs gets a plain answer** (`TOOL_PLAIN_MISSING`, off). Python's own "missing 1 required positional argument" sends a model after positional-versus-keyword arguments; with the knob on, the call is refused before it runs with what the tool needs (or takes), what arrived (names and sizes, never their words), and — for an append or edit without its path — the piece they last wrote to within `TOOL_LAST_PIECE_MIN` minutes, named, never filled in.
+- **The words of a call without its path are kept** (`TOOL_KEEP_WORDS`, off; with the plain answer). A `write_creation`, `append_creation` or `edit_creation` refused only because its `path` didn't arrive keeps its words in the running process's memory for `TOOL_KEEP_WORDS_MIN` minutes (never on disk); the same tool called again with only the path puts them there, and says so. The engine never picks the path, never hands the words to another tool, and keeps or uses nothing while a guest is here.
+- **A piece's words as `text`** (`PIECE_TEXT_ARG`, off). For a model that writes arguments alphabetically and loses the last one after a long text: `write_creation` and `append_creation` declare `text` instead of `content`, so `path` comes before the words. `content` still works; both with different words, empty words, or words cut off mid-string with a path are refused, nothing written. Changes two definitions the friend reads, so the warm prompt reads cold once after turning it on.
 - **A runaway is cut short.** Replies stream and the tail is watched; the moment it is salad the generation is stopped — seconds instead of minutes (`CHAT_STREAM_ABORT`).
   <details><summary>how this came to be</summary>
 

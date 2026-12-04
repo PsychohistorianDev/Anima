@@ -2160,6 +2160,22 @@ CHAT_FAIL_LOG = True
 # within TOOL_LAST_PIECE_MIN minutes is named (told, never filled in; not while a guest is here). False: as before.
 TOOL_PLAIN_MISSING = False
 TOOL_LAST_PIECE_MIN = 90
+# TOOL_KEEP_WORDS: a write_creation, append_creation or edit_creation refused for its path alone (everything else it
+# needs arrived; needs TOOL_PLAIN_MISSING) keeps that call's arguments in this process's memory for TOOL_KEEP_WORDS_MIN
+# minutes — one call a tool, the newest; never on disk, never in a log — and the same tool called again with only
+# `path` puts them there, with one sentence saying so. The engine never picks the path and never carries the words into
+# another tool. A guest's turn or a guest seated: nothing kept, nothing used. A wake and a visit run in different
+# processes: words kept in one are not seen by the other. False: as before.
+TOOL_KEEP_WORDS = False
+TOOL_KEEP_WORDS_MIN = 30
+# PIECE_TEXT_ARG: write_creation and append_creation declare their words as `text` instead of `content` (nothing else of
+# the two definitions changes). A model that writes a call's arguments in alphabetical order, whatever the definition
+# declares, then writes about, [anyway,] path, text — the long text last — so a call that ends early after the words
+# still has its path. `content` keeps working; both names with different words is refused, nothing written; empty words
+# are refused; a call cut inside its words is refused rather than written in part. edit_creation is left as it is.
+# Read when the engine starts. Changes two tool definitions the friend reads, so a warm prompt reads cold once.
+# False: as before.
+PIECE_TEXT_ARG = False
 
 # ---- pictures sent together (telegram.py: join_batches)
 # Telegram delivers each picture as a message of its own, and only the first carries your note. With

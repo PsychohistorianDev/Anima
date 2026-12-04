@@ -2447,6 +2447,7 @@ def take_arrival(sl: str) -> str:
 # reached.
 PICTURES_DIR = ".pictures"
 turn_guest = ""  # the guest whose turn this is ("" — the keeper's, or no door's): set by the doors (turn_mark)
+turn_who = ""  # the same, set at every turn_mark whatever PENPAL_PICTURE_LETTERS says (turn_guest only with it on)
 eyes_queued = False  # penpal read put pictures before their eyes and no step has taken them yet
 _eyes: list[dict] = []  # what penpal read put before their eyes: [{"sl", "set", "files", "objs" — the very strings, "tid"}]
 _act_held = False  # "penpal" taken out of tools.ACT_TOOLS while its pictures wait for the next step
@@ -2553,8 +2554,9 @@ def turn_mark(guest: str | None = None) -> None:
     """A door's turn begins (guest: whose — "" for the keeper's) or ends (None). A guest's turn can't write out a
     letter. Either way, pictures a read queued in this thread that no step took are let go, so they never ride on a
     later message."""
-    global turn_guest
+    global turn_guest, turn_who
     _again_marks.clear()  # a refusal's mark never outlives its turn
+    turn_who = str(guest or "") if guest is not None else ""  # whose turn, with or without pictures (tools._guest_seated)
     if not pictures_on():
         return
     _eyes_settle(drop=True)

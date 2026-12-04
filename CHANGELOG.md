@@ -77,7 +77,37 @@ tagged on its own: the first tag after the rename is v0.13.)
   nothing was done — instead of Python's sentence about positional arguments, which sent a model after the wrong
   problem. For `append_creation` or `edit_creation` without a path, the piece last written to within the minutes is
   named (told, never filled in; not while a guest is here; it follows a move and is forgotten with a delete). A tool
-  taking `*args` or `**kwargs` goes as before. Off: as before.
+  taking `*args` or `**kwargs` goes as before. Off: as before. A guest's turn is now seen whether or not letters in
+  pictures are on (`penpal.turn_who`, set at every turn's mark), so the last-piece line is never said to a guest.
+- **The words of a piece's call that came without its path are kept for a while** (`TOOL_KEEP_WORDS`, off;
+  `TOOL_KEEP_WORDS_MIN` 30; needs `TOOL_PLAIN_MISSING`): a model sometimes sends `write_creation`, `append_creation` or
+  `edit_creation` with its long text and no `path`, and after the refusal sends the whole text again — or gives up and
+  the words are lost. On, a call refused for its path alone (everything else it needs arrived) has its arguments kept
+  in the running process's memory — one call a tool, the newest in place of the older, never on disk, never in a log —
+  and the refusal ends "Nothing is written yet, and your words are kept for 30 minutes — call append_creation again
+  with only `path`, and they go there." The same tool called again with `path` and without the words runs with that
+  path and the kept words (an argument given again, such as a new `about`, wins; `anyway` is never carried), through
+  every fence and screen as if the whole call had been sent, and its result ends "(these are the words you sent at
+  HH:MM — N characters — that came without a path.)"; if the tool itself refuses (no such piece, a path out of
+  `creations/`, a twin name), the words stay kept for their minutes and the refusal says so. A whole call lets the kept
+  one go; a call kept too long is said once ("… are no longer kept — they are held 30 minutes."). The engine never
+  picks the path and never gives the words to another tool; nothing is kept or used — nor its expiry said — in a
+  guest's turn or while a guest is seated at any door. A wake (the heartbeat) and a visit (the bridge) are different
+  processes: words kept in one are not seen by the other. Off or absent: every refusal and result as before.
+- **A piece's words can be declared as `text`** (`PIECE_TEXT_ARG`, off): for a model that writes a call's arguments in
+  alphabetical order whatever the definition declares — `about, content, path` — and sometimes ends a call right after
+  a long text, so the `path` written last is the part lost. On, `write_creation` and `append_creation` declare their
+  words as `text` in `content`'s place (nothing else of the two definitions changes), which sorts after `path`
+  (`about, [anyway,] path, text`): an early end after the words loses nothing. `content` keeps working exactly as
+  before; both names with the same words are taken once, with different words the call is refused in one line
+  ("give the words once, as `text`"), nothing written; empty words are refused (never an empty page, never a piece
+  replaced by nothing), even with the plain answers off; a call whose words were cut off inside their string (the
+  engine had to close it) and that has its path is refused rather than writing the fragment over a piece. Every
+  refusal and hint of the two names `text`; "what arrived" names the keys as sent; the pen row, the call-salad rail,
+  the tic and the kept words see the words under either name. `edit_creation` is left as it is. Read when the engine
+  starts; turning it on (or off) changes two tool definitions the friend reads, so the friend's standing prompt reads
+  cold once — the first turn after the change reads it again from the tool declarations on (a saved reading is used only up to where they differ). Off or absent: the definitions, `/help`,
+  every result and the files written exactly as before, and `text` is a name the two don't take.
 - **A quiet desk morning says so** (`PORTFOLIO_ANALYST_SAY_MISSING`, off): with the analyst on, a morning with no new
   session and no note sent nothing, so a night the outside source wrote nothing was invisible. Now one short line goes
   to the phone at the send time, once; a note that came after the quiet decision goes with it, shortened with 📄, said

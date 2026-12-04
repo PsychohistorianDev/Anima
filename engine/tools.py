@@ -14,6 +14,7 @@ import hashlib
 import re
 import subprocess
 import sys
+import threading as _threading
 import urllib.error
 import urllib.request
 from datetime import date, datetime, timedelta
@@ -7734,12 +7735,13 @@ def tic_tell(text: str) -> str:
             "\u2014 what you keep of it is yours.)")
 
 
-def mend_argument_names(fn, arguments: dict, name: str = "") -> tuple[dict, str]:
+def mend_argument_names(fn, arguments: dict, name: str = "", also: tuple = ()) -> tuple[dict, str]:
     """A slipped argument name mended the way a slipped tool name is (write_journal called with the
     argument `text, all-too-human of the all-too-human` — the signature written into the name itself —
     would otherwise get only "bad arguments: unexpected keyword" back, the entry lost). A name the tool doesn't take
     that begins with one it does, the rest not a letter, is taken as that one — never one the call already gives, and
-    never a name that is merely similar (a guess is not a mend). Returns (arguments, note), the note "" when nothing was mended."""
+    never a name that is merely similar (a guess is not a mend). Returns (arguments, note), the note "" when nothing was mended.
+    `also`: names the call may carry that the function itself doesn't (`text` for a piece, PIECE_TEXT_ARG)."""
     import inspect
     try:
         params = inspect.signature(fn).parameters
@@ -7748,6 +7750,7 @@ def mend_argument_names(fn, arguments: dict, name: str = "") -> tuple[dict, str]
     if any(p.kind == p.VAR_KEYWORD for p in params.values()):
         return arguments, ""
     names = [k for k, p in params.items() if p.kind in (p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)]
+    names += [n for n in also if n not in names]
     out: dict = {}
     notes = []
     for key, value in arguments.items():
@@ -7786,6 +7789,7 @@ def mend_argument_names(fn, arguments: dict, name: str = "") -> tuple[dict, str]
 # and — for a page being added to without its path — the piece last written to, told, never filled in.
 _PIECE_TOOLS = ("write_creation", "append_creation", "edit_creation")
 _LAST_PIECE: list = ["", 0.0]  # this process's last creation written to (creations/…), and when
+_PIECE_TL = _threading.local()  # .n: how many times one of the three wrote a file on this thread — counted, nothing else
 
 
 def _rel_piece(p) -> str:
@@ -7796,6 +7800,7 @@ def _piece_mark(p) -> None:
     """At the moment write_creation, append_creation or edit_creation wrote the file: that file, now (never read from
     the result's text — a corrected path records the true one, a refusal records nothing)."""
     import time
+    _PIECE_TL.n = getattr(_PIECE_TL, "n", 0) + 1  # a write on this thread: the kept words' "it went there"
     try:
         _LAST_PIECE[:] = [_rel_piece(p), time.time()]
     except Exception:  # noqa: BLE001
@@ -7812,12 +7817,13 @@ def _piece_moved(src, dst) -> None:
 
 
 def _guest_seated() -> bool:
-    """A guest here — the same two tests the portfolio tool makes: a guest's turn (penpal.turn_guest, set by the doors)
-    or a guest seated at any door (portfolio.guest_here; an unreadable seat file counts as someone). Then the
-    last-piece line is not said."""
+    """A guest here — the same two tests the portfolio tool makes: a guest's turn (penpal.turn_guest, set by the doors;
+    penpal.turn_who, the same mark kept whether or not letters in pictures are on) or a guest seated at any door
+    (portfolio.guest_here; an unreadable seat file counts as someone). Then the last-piece line is not said, and no
+    words are kept or used (TOOL_KEEP_WORDS)."""
     try:
         import penpal as _pp
-        if getattr(_pp, "turn_guest", ""):
+        if getattr(_pp, "turn_guest", "") or getattr(_pp, "turn_who", ""):
             return True
         import portfolio
         return bool(portfolio.guest_here())
@@ -7851,9 +7857,11 @@ def _ticks(names: list) -> str:
     return q[0] if len(q) == 1 else ", ".join(q[:-1]) + " and " + q[-1]
 
 
-def _args_plain(fn, name: str, arguments: dict) -> str:
+def _args_plain(fn, name: str, arguments: dict, said_as: dict | None = None, arrived: dict | None = None) -> str:
     """The refusal when the call lacks a required argument or carries a name the tool doesn't take; "" when it is fine,
-    or when the tool's signature can't be read or takes *args/**kwargs (then the call goes as before)."""
+    or when the tool's signature can't be read or takes *args/**kwargs (then the call goes as before). said_as: a name
+    of the function's as the friend knows it ({"content": "text"}); arrived: the call as it was sent, when its
+    arguments were carried into the function's names (PIECE_TEXT_ARG) — None for both: as before."""
     import inspect
     import time
     try:
@@ -7869,30 +7877,280 @@ def _args_plain(fn, name: str, arguments: dict) -> str:
     empty = []
     if name in _PIECE_TOOLS and "path" in args and (args["path"] is None or (isinstance(args["path"], str) and not args["path"].strip())):
         empty = ["path"]  # only these three tools' path: an empty path is no path
+    if said_as and name in _TEXT_TOOLS and "content" in args and _no_text(args["content"]):
+        empty.append("content")  # empty words are no words: never an empty page, never a piece replaced by nothing
     unknown = [k for k in args if str(k) not in params]
     if not missing and not unknown and not empty:
         return ""
+    shown = (lambda ns: [said_as.get(n, n) for n in ns]) if said_as else (lambda ns: ns)
     parts = []
     if missing:
-        parts.append(f"it needs {_ticks(missing)}, and the call came without " + ("it" if len(missing) == 1 else "them"))
-    if empty:
+        parts.append(f"it needs {_ticks(shown(missing))}, and the call came without " + ("it" if len(missing) == 1 else "them"))
+    if empty == ["path"]:
         parts.append("it needs `path`, and the call came with it empty")
+    elif empty:
+        parts.append(f"it needs {_ticks(shown(empty))}, and the call came with " + ("it" if len(empty) == 1 else "them") + " empty")
     if unknown:
         parts.append(f"it doesn't take {_ticks(unknown).replace(' and ', ' or ')}")
     text = f"(bad arguments for {name}: " + "; ".join(parts) + "."
     if unknown:
         optional = [n for n in takes if n not in required]
-        text += (f" It takes: {', '.join(takes)}" + (f" ({_ticks(optional).replace('`', '')} can be left out)" if optional else "") + "."
+        text += (f" It takes: {', '.join(shown(takes))}" + (f" ({_ticks(shown(optional)).replace('`', '')} can be left out)" if optional else "") + "."
                  if takes else " It takes no arguments.")
-    text += (" What arrived: " + ", ".join(f"{_arg_name(k)} ({_arg_size(v)})" for k, v in args.items()) + "."
-             if args else " The call came with no arguments.")
+    text += _arrived(args if arrived is None else arrived)
     need = missing + empty
-    text += " Nothing was done" + (f" — call it again with {_ticks(need)} in it." if need else ".")
+    text += " Nothing was done" + (f" — call it again with {_ticks(shown(need))} in it." if need else ".")
     if "path" in need and name in ("append_creation", "edit_creation") and _LAST_PIECE[0] and not _guest_seated():
         mins = float(getattr(config, "TOOL_LAST_PIECE_MIN", 90) or 0)
         if 0 <= time.time() - _LAST_PIECE[1] <= mins * 60 and (config.CREATIONS_DIR / _LAST_PIECE[0][len("creations/"):]).is_file():
             text += f" The piece you last wrote to, at {datetime.fromtimestamp(_LAST_PIECE[1]):%H:%M}: {_LAST_PIECE[0]}"
     return text + ")"
+
+
+# ---- TOOL_KEEP_WORDS: the words of a piece's call that came without its path, kept for a while ----------------------
+# A write_creation / append_creation / edit_creation refused for its path alone (everything else it needs arrived) has
+# its arguments kept HERE, in this process's memory only — one call a tool, the newest in place of the older, for
+# TOOL_KEEP_WORDS_MIN minutes; never on disk, never in a log, never shown back (the refusal names sizes, as before). The
+# same tool called again with `path` and without the words runs with that path and the kept words, as if the whole
+# call had been sent: its fences, screens and the last-piece memory exactly as ever. The engine never picks the path —
+# only one the friend passed — and never carries words into another tool. A guest's turn, or a guest seated: nothing
+# kept, nothing used. One process each: a wake runs in the heartbeat's process and a visit in the bridge's — words kept
+# in one are not seen by the other, and nothing crosses (no file is the point). Needs TOOL_PLAIN_MISSING (its refusal
+# is the one that keeps).
+_KEEP_TEXT = {"write_creation": ("content",), "append_creation": ("content",), "edit_creation": ("old_text", "new_text")}
+_KEPT: dict = {}  # tool → {"args": the refused call's arguments, "at": when}; this process only
+_KEPT_LOCK = _threading.Lock()  # the bridge runs turns on more than one thread: each look-and-take under it
+_SAY_PATH_AGAIN = " Nothing was done — call it again with `path` in it."
+_NOT_CARRIED = ("anyway",)  # a choice made for one call is not carried into another: only if it is said again
+
+
+def _keep_on() -> bool:
+    return (bool(getattr(config, "TOOL_KEEP_WORDS", False)) and bool(getattr(config, "TOOL_PLAIN_MISSING", False))
+            and _keep_min() > 0)
+
+
+def _keep_min() -> float:
+    try:
+        return float(getattr(config, "TOOL_KEEP_WORDS_MIN", 30) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def _minutes(m: float) -> str:
+    n = int(m) if float(m).is_integer() else round(float(m), 1)
+    return f"{n} minute" + ("" if n == 1 else "s")
+
+
+def _chars(n: int) -> str:
+    return f"{n:,} character" + ("" if n == 1 else "s")
+
+
+def _no_text(v) -> bool:
+    return v is None or (isinstance(v, str) and not v.strip())
+
+
+def _piece_writes() -> int:
+    """How many times one of the three wrote a file on THIS thread (another thread's write is another turn's)."""
+    return getattr(_PIECE_TL, "n", 0)
+
+
+def _kept_age(k: dict) -> float:
+    """How long ago a call was kept. A clock that went back (the PC's time set, a sync) makes it now: kept as new,
+    never run out by it, and never said with a time still to come."""
+    import time
+    now = time.time()
+    if now < k["at"]:
+        k["at"] = now
+    return now - k["at"]
+
+
+def _kept_alive(name: str):
+    """The kept call of this tool while its minutes last; None otherwise (one that ran out stays, to be said once).
+    Under _KEPT_LOCK."""
+    k = _KEPT.get(name)
+    if k is not None and _kept_age(k) <= _keep_min() * 60:
+        return k
+    return None
+
+
+def _keep_refused(fn, name: str, arguments, said: str) -> str:
+    """A plain refusal of one of the three for its path alone: the call kept, the refusal's last sentence saying so.
+    Anything else — another argument missing, a name the tool doesn't take, the words themselves missing or empty,
+    a guest — the refusal as it was, nothing kept."""
+    import inspect
+    import time
+    if name not in _KEEP_TEXT or not isinstance(arguments, dict) or said.count(_SAY_PATH_AGAIN) != 1:
+        return said
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return said
+    args = arguments
+    if not _no_text(args.get("path")) or any(str(k) not in params for k in args):
+        return said
+    if any(n not in args for n, p in params.items() if p.default is p.empty and n != "path"):
+        return said
+    if name == "edit_creation":
+        if _no_text(args.get("old_text")) or not isinstance(args.get("new_text"), str):
+            return said
+    elif _no_text(args.get("content")) or not isinstance(args.get("content"), str):
+        return said
+    if _guest_seated():
+        return said
+    with _KEPT_LOCK:
+        older = _KEPT.get(name)
+        _KEPT[name] = {"args": {k: v for k, v in args.items() if k != "path" and k not in _NOT_CARRIED},
+                       "at": time.time()}
+    before = (f" (the words kept before these, from {datetime.fromtimestamp(older['at']):%H:%M}, are let go)"
+              if older is not None else "")
+    return said.replace(_SAY_PATH_AGAIN, f" Nothing is written yet, and your words are kept for {_minutes(_keep_min())}"
+                                         f"{before} — call {name} again with only `path`, and they go there.")
+
+
+def _keep_take(fn, name: str, arguments):
+    """Before a call of one of the three runs: (arguments to run with, the kept call they came from or None, a clause
+    for a refusal). With `path` and everything the tool needs: the call as it came, and the kept one let go. With
+    `path` and none of the words, a kept call alive: the path and the new arguments over the kept ones. With `path`
+    and only some of what it needs: the call as it came (refused for the rest), the kept one stays. A guest's turn or
+    a guest seated: the call as it came, the kept one neither used nor said. One that ran out: let go, and the refusal
+    that follows says the words are no longer held."""
+    import inspect
+    if name not in _KEEP_TEXT or not isinstance(arguments, dict):
+        return arguments, None, ""
+    path = arguments.get("path")
+    if not isinstance(path, str) or not path.strip():
+        return arguments, None, ""
+    texts = _KEEP_TEXT[name]
+    try:
+        required = [n for n, p in inspect.signature(fn).parameters.items() if p.default is p.empty]
+    except (TypeError, ValueError):
+        required = ["path", *texts]
+    with _KEPT_LOCK:
+        if name not in _KEPT:
+            return arguments, None, ""
+        if all(n in arguments and not _no_text(arguments.get(n)) for n in required):
+            _KEPT.pop(name, None)  # only a call whole for the tool lets the older words go
+            return arguments, None, ""
+        if not all(_no_text(arguments.get(t)) for t in texts):
+            return arguments, None, ""  # some of the words, not all: refused for the rest, the kept ones stay
+        if _guest_seated():
+            return arguments, None, ""
+        k = _kept_alive(name)
+        if k is None:
+            gone = _KEPT.pop(name, None)
+            if gone is None:
+                return arguments, None, ""
+            return arguments, None, (f" The words you sent at {datetime.fromtimestamp(gone['at']):%H:%M} without a path "
+                                     f"are no longer kept — they are held {_minutes(_keep_min())}.")
+        _KEPT.pop(name, None)  # taken out while this call runs — a second call at once finds nothing to use
+    merged = dict(k["args"])
+    for a, v in arguments.items():
+        if a in texts and _no_text(v):
+            continue
+        merged[a] = v
+    return merged, k, ""
+
+
+def _keep_told(result, kept, name: str, writes: int):
+    """After a call that ran with kept words: went there (a file written by this very call, on this thread) — one
+    sentence at the result's end, the kept call let go; refused — the kept call stays for its minutes, and the
+    refusal says so."""
+    import math
+    if kept is None or not isinstance(result, str):
+        return result
+    with _KEPT_LOCK:
+        age = _kept_age(kept)
+        at = f"{datetime.fromtimestamp(kept['at']):%H:%M}"
+        if _piece_writes() != writes:
+            n = sum(len(str(kept["args"].get(t) or "")) for t in _KEEP_TEXT[name])
+            return result + f" (these are the words you sent at {at} — {_chars(n)} — that came without a path.)"
+        if _KEPT.setdefault(name, kept) is not kept:  # refused: back for its minutes, unless newer words were kept meanwhile
+            return result
+    left = max(1, math.ceil((_keep_min() * 60 - age) / 60))
+    return result + f" (the words you sent at {at} are still kept, for {_minutes(left)} more)"
+
+
+# ---- PIECE_TEXT_ARG: a piece's words under the name `text` ---------------------------------------------------------
+# A model that writes a call's arguments in alphabetical order, whatever order the definition declares, writes
+# `about, content, path`: the path is the last thing written, after the long text, and a call that ends early loses it.
+# With the knob on, write_creation and append_creation declare their words as `text`, which sorts after `path`
+# (about, [anyway,] path, text), so an early end after the words loses nothing. The functions still take `content`: a
+# call's `text` is carried into it HERE, once, in the dispatch, before anything looks at the call by name — the pen row,
+# the plain refusal, the kept words, the tic, the tool — so each of them sees the words whichever name carried them.
+# What the friend reads names `text`; "what arrived" names the keys as they were sent. `content` alone runs exactly as
+# before, nothing said. Both, the same words: taken once. Both, different words: refused, nothing written — which was
+# meant is the friend's to say (a guess is not a mend). The rails before the dispatch (the loop watch, runaway_call,
+# unseam_arguments, the attempt's sizes) read every string of a call, never a name; the one that reads a name, the
+# call-salad rail, is told in ollama_client.call_salad. edit_creation is left as it is.
+_TEXT_TOOLS = ("write_creation", "append_creation")
+_TEXT_SAID_AS = {"content": "text"}
+
+
+def _text_arg_on() -> bool:
+    return bool(getattr(config, "PIECE_TEXT_ARG", False))
+
+
+def _text_in(name: str, arguments) -> tuple:
+    """(the arguments under the function's names, which of the call's names carried the words — "text", "content", or
+    "" for a call without `text`, which comes back as it came — and a refusal or ""). Both names: one of them empty
+    (or only spaces, or nothing) carries no words, and the other is taken — not a guess; both empty: the words are
+    missing, and the refusal says so; both with different words: refused."""
+    if not isinstance(arguments, dict) or "text" not in arguments:
+        return arguments, "", ""
+    if "content" in arguments:
+        t, c = arguments["text"], arguments["content"]
+        if _no_text(t) and not _no_text(c):  # `text` carries nothing: the words are `content`'s, in their own place
+            return {k: v for k, v in arguments.items() if k != "text"}, "content", ""
+        if t != c and not _no_text(t) and not _no_text(c):
+            return arguments, "text", (f"(bad arguments for {name}: the call came with both `text` and `content`, and "
+                                       f"their words differ — give the words once, as `text`.{_arrived(arguments)} "
+                                       "Nothing was written.)")
+    return {("content" if k == "text" else k): v for k, v in arguments.items() if k != "content"}, "text", ""
+
+
+def _text_shown(sent: dict, arguments: dict, took: str = "text") -> dict:
+    """The call as it was sent — its names, in its order — with the values the tool is given (a sign-off row trimmed);
+    the name whose words were not taken, as it was sent."""
+    return {k: (arguments.get("content") if k == took else v if k in ("text", "content") else arguments.get(k, v))
+            for k, v in sent.items()}
+
+
+def _words_cut(name: str, fixed: dict) -> str:
+    """A piece call whose LAST string the engine had to close (repair_raw: the call ended before its string did), when
+    that string is the words: with `text` written last, such a call has its path, and the tool would write — or replace
+    a whole piece with — the part that arrived. Refused instead, nothing written, nothing kept. Another string closed
+    (a path cut in a call written in the old order), or a call with no usable path (nothing can be written: the
+    missing-path refusal and the kept words, as before): "" — as before. Only with PIECE_TEXT_ARG on, and only for
+    write_creation and append_creation."""
+    if not _text_arg_on() or not isinstance(fixed, dict) or not fixed:
+        return ""
+    tool = canonical_name(name)
+    if tool not in _TEXT_TOOLS:
+        return ""
+    last = list(fixed)[-1]
+    word = next((w for w in ("text", "content") if re.match(rf"{w}(?![A-Za-z0-9_])", str(last))), None)
+    if word is None or not isinstance(fixed[last], str):
+        return ""
+    path = fixed.get("path")
+    if not isinstance(path, str) or not path.strip():
+        return ""  # no usable path: nothing can be written — the closing note, the refusal, the kept words as before
+    n = len(fixed[last])
+    where = ""
+    try:
+        p = _safe_creation_path(path)
+        if p.is_file():
+            where = f"; creations/{p.relative_to(config.CREATIONS_DIR.resolve()).as_posix()} is as it was"
+    except Exception:  # noqa: BLE001
+        where = ""
+    # the engine knows the string never closed, not whether the words were whole: said so, no more
+    got = f"{_chars(n)} arrived, and the engine can't tell whether that was all of it" if n else "none of it arrived"
+    return (f"(bad arguments for {tool}: the call ended before its `{word}` was closed — {got}. Nothing was written{where}. "
+            "Send the call again, whole.)")
+
+
+def _arrived(args: dict) -> str:
+    return (" What arrived: " + ", ".join(f"{_arg_name(k)} ({_arg_size(v)})" for k, v in args.items()) + "."
+            if args else " The call came with no arguments.")
 
 
 def dispatch(name: str, arguments: dict | str) -> str:
@@ -7966,6 +8224,9 @@ def _dispatch(name: str, arguments: dict | str) -> str:
         if fixed is None:
             return (f"(couldn't parse arguments for {name}: the call's text was not a finished JSON object — "
                     "say it again and call it once more)")
+        cut = _words_cut(name, fixed)  # PIECE_TEXT_ARG: the words themselves cut short — refused, never written in part
+        if cut:
+            return cut
         return _dispatch(name, fixed) + "\n" + note  # the result first: the headline, the failure test and the afterglow read the front
     if isinstance(arguments, dict):
         arguments, seam = unseam_arguments(arguments)
@@ -8004,25 +8265,48 @@ def _dispatch(name: str, arguments: dict | str) -> str:
         else:
             return (f"(unknown tool: {name} — NOTHING happened. Your real tools: "
                     f"{', '.join(known)}. Call one of those; do not report this as done.)")
-    arguments, renamed = mend_argument_names(fn, arguments or {}, name)
+    texted = name in _TEXT_TOOLS and _text_arg_on()  # PIECE_TEXT_ARG: a piece's words under the name `text`
+    arguments, renamed = mend_argument_names(fn, arguments or {}, name, *((("text",),) if texted else ()))
+    sent_as, took = arguments, ""
+    if texted:  # carried into the function's own name once, here, before anything reads the call by name
+        arguments, took, twice = _text_in(name, arguments)
+        if twice:
+            return twice + ("\n" + renamed if renamed else "")
+    by_text = bool(took)
     arguments, trimmed = trim_pen_row(name, arguments)  # the sign-off row at the pen, cut as the reply's is
-    if getattr(config, "TOOL_PLAIN_MISSING", False):  # a missing or unknown argument said plainly, before the call
-        said = _args_plain(fn, name, arguments)
+    kept, gone, writes, sent = None, "", _piece_writes(), (_text_shown(sent_as, arguments, took) if by_text else arguments)
+    if name in _KEEP_TEXT and _keep_on():  # TOOL_KEEP_WORDS: the words of a call that came without its path
+        arguments, kept, gone = _keep_take(fn, name, arguments)
+    if getattr(config, "TOOL_PLAIN_MISSING", False) or (
+            texted and isinstance(arguments, dict) and "content" in arguments and _no_text(arguments["content"])):
+        # a missing or unknown argument said plainly, before the call; with PIECE_TEXT_ARG a piece's empty words are
+        # refused so even with the plain answers off
+        said = (_args_plain(fn, name, arguments, _TEXT_SAID_AS, sent if by_text and kept is None else None) if texted
+                else _args_plain(fn, name, arguments))
         if said:
+            if kept is not None:  # what arrived is what this call sent, never the kept words
+                if isinstance(sent, dict) and said.count(_arrived(arguments)) == 1:
+                    said = said.replace(_arrived(arguments), _arrived(sent))
+                return _keep_told(said, kept, name, writes)
+            if name in _KEEP_TEXT and _keep_on():
+                said = _keep_refused(fn, name, arguments, said)
+                if gone and said.endswith(")"):
+                    said = said[:-1] + gone + ")"
             return said
     try:
         result = fn(**arguments)
     except TypeError as e:
-        return f"(bad arguments for {name}: {e})"
+        return _keep_told(f"(bad arguments for {name}: {e})", kept, name, writes)
     except ValueError as e:
-        return f"(refused: {e})"
+        return _keep_told(f"(refused: {e})", kept, name, writes)
     except Exception as e:  # a tool error should never kill the friend
-        return f"(tool error in {name}: {e})"
+        return _keep_told(f"(tool error in {name}: {e})", kept, name, writes)
     if name in _TIC_TOOLS and isinstance(result, str) and not result.startswith("("):
         # a write that went through, with words of their own in it
         what = arguments or {}
         passage = str(what.get("text") or what.get("content") or what.get("new_content") or "")
         result += tic_tell(passage)
+    result = _keep_told(result, kept, name, writes)  # after the tool's own words, before the engine's notes
     after = "\n".join(n for n in (renamed, trimmed, heard_as.rstrip("\n")) if n)  # the result first, the engine's notes after
     return (result + "\n" + after) if after else result
 
@@ -9004,6 +9288,13 @@ def _world_definition() -> dict:
 if getattr(config, "WORLD_DOOR_ON", False) and getattr(config, "WORLD_TRIPS_ON", False):  # the door (worlddoor.py)
     _BUILTIN_IMPL["world"] = world
     _BUILTIN_DEFINITIONS.append(_world_definition())
+
+if _text_arg_on():  # PIECE_TEXT_ARG: the two pieces' words declared as `text` — the same place, the same words, only the name
+    for _d in _BUILTIN_DEFINITIONS:
+        if _d["function"]["name"] in _TEXT_TOOLS:
+            _p = _d["function"]["parameters"]
+            _p["properties"] = {("text" if k == "content" else k): v for k, v in _p["properties"].items()}
+            _p["required"] = [("text" if r == "content" else r) for r in _p["required"]]
 
 # live tool list = built-ins + whatever they have forged
 DEFINITIONS: list[dict] = in_kit(_BUILTIN_DEFINITIONS)

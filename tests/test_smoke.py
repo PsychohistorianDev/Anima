@@ -27725,6 +27725,483 @@ _wd_srv.shutdown()
 import shutil as _wd_sh
 _wd_sh.rmtree(_wd_keydir, ignore_errors=True)
 
+# ---- TOOL_KEEP_WORDS (0.16): the words of a piece's call that came without its path, kept for a while; PIECE_TEXT_ARG
+import inspect as _kw_inspect
+import json as _kw_json
+import re as _kw_re
+import subprocess as _kw_sub
+import threading as _kw_thr
+import penpal as _kw_pp
+import portfolio as _kw_pf
+import chat as _kw_chat
+from datetime import datetime as _kw_dt
+
+_kw_keys = ("TOOL_PLAIN_MISSING", "TOOL_LAST_PIECE_MIN", "TOOL_KEEP_WORDS", "TOOL_KEEP_WORDS_MIN", "PIECE_TEXT_ARG",
+            "CHAT_FAIL_LOG")
+_kw_MISSING = object()
+_kw_saved = {k: getattr(config, k, _kw_MISSING) for k in _kw_keys}
+_kw_C = config.CREATIONS_DIR
+_kw_MARK = "QZX-umbrella-heron-7741"  # in every kept text, never in a file or a refusal
+_kw_seen: list = []  # every argument set the three tools were really run with
+_kw_real = {}
+for _kw_n in ("write_creation", "append_creation", "edit_creation"):
+    _kw_real[_kw_n] = tools._BUILTIN_IMPL[_kw_n]
+
+    def _kw_spy(*a, _real=_kw_real[_kw_n], _nm=_kw_n, **k):
+        _kw_seen.append((_nm, dict(k)))
+        return _real(*a, **k)
+    _kw_spy.__signature__ = _kw_inspect.signature(_kw_real[_kw_n])
+    tools._BUILTIN_IMPL[_kw_n] = _kw_spy
+_kw_hm = lambda t: _kw_dt.fromtimestamp(t).strftime("%H:%M")  # noqa: E731
+
+
+def _kw_back(name, minutes):
+    """The kept call of a tool made older by this many minutes (none kept: nothing to age)."""
+    if name in tools._KEPT:
+        tools._KEPT[name]["at"] -= minutes * 60
+
+
+def _kw_page(rel):
+    p = _kw_C / rel
+    return p.read_text(encoding="utf-8") if p.is_file() else None
+
+
+def _kw_in_files(word):
+    """Files of the house holding these bytes (memory, creations, the transcripts)."""
+    hits = []
+    for root in (config.MEMORY_DIR, _kw_C):
+        for p in Path(root).rglob("*"):
+            try:
+                if p.is_file() and p.stat().st_size < 20_000_000 and word.encode("utf-8") in p.read_bytes():
+                    hits.append(str(p))
+            except OSError:
+                pass
+    return hits
+
+
+config.TOOL_PLAIN_MISSING, config.TOOL_LAST_PIECE_MIN, config.CHAT_FAIL_LOG = True, 90, True
+config.TOOL_KEEP_WORDS, config.TOOL_KEEP_WORDS_MIN, config.PIECE_TEXT_ARG = True, 30, False
+tools._KEPT.clear()
+_kw_pp.turn_guest = _kw_pp.turn_who = ""
+_kw_gh = _kw_pf.guest_here
+_kw_pf.guest_here = lambda: ""
+tools.dispatch("write_creation", {"path": "harbour/tide-log.md", "content": "# Tide log\n\nlow water at the slip"})
+_kw_t0 = tools._LAST_PIECE[1]
+_kw_words = ("The gulls came in under the rain and the ropes went slack along the quay. " * 20) + _kw_MARK
+_kw_about = "the evening's entry in the tide log"
+
+# 1. append without path: kept; the refusal as plain as before, its end saying so
+_kw_r1 = tools.dispatch("append_creation", {"about": _kw_about, "content": _kw_words})
+_kw_want1 = ("(bad arguments for append_creation: it needs `path`, and the call came without it. What arrived: "
+             f"about ({len(_kw_about)} characters), content ({len(_kw_words):,} characters). Nothing is written yet, and your "
+             "words are kept for 30 minutes — call append_creation again with only `path`, and they go there. "
+             f"The piece you last wrote to, at {_kw_hm(_kw_t0)}: creations/harbour/tide-log.md)")
+_kw_chat._log_fail("telegram", "append_creation", {"about": _kw_about, "content": _kw_words}, _kw_r1)
+_kw_flog = config.MEMORY_DIR / "tool_fails.log"
+_kw_log = _kw_flog.read_text(encoding="utf-8") if _kw_flog.is_file() else ""
+_kw_files1 = _kw_in_files(_kw_MARK)
+check("kept words (0.16): an append refused for its path alone — the plain refusal, its end saying the words are kept "
+      "(sizes only, never the words); nothing written; one call kept in this process; the fail log and every file of "
+      "the house without the words",
+      _kw_r1 == _kw_want1 and _kw_MARK not in _kw_r1 and "gulls" not in _kw_r1
+      and _kw_MARK not in _kw_page("harbour/tide-log.md") and list(tools._KEPT) == ["append_creation"]
+      and "append_creation" in _kw_log and _kw_MARK not in _kw_log and not _kw_files1,
+      (_kw_r1, _kw_want1, _kw_files1))
+
+# 2. the same tool, only `path`: the words go there, one sentence at the end; then path-only again: the plain refusal
+_kw_t1 = tools._KEPT.get("append_creation", {}).get("at", 0)
+_kw_r2 = tools.dispatch("append_creation", {"path": "harbour/tide-log.md"})
+_kw_seen2 = _kw_seen[-1]
+_kw_r2b = tools.dispatch("append_creation", {"path": "harbour/tide-log.md"})
+check("kept words (0.16): then the same tool with only `path` — appended there, the tool run with that path and the "
+      "kept about and words, one sentence at the result's end; the kept call let go; path-only again — the plain "
+      "refusal for the missing content",
+      _kw_r2.startswith("appended to creations/harbour/tide-log.md") and _kw_MARK in _kw_page("harbour/tide-log.md")
+      and _kw_r2.endswith(f" (these are the words you sent at {_kw_hm(_kw_t1)} — {len(_kw_words):,} characters — that "
+                          "came without a path.)")
+      and _kw_seen2 == ("append_creation", {"about": _kw_about, "content": _kw_words, "path": "harbour/tide-log.md"})
+      and "append_creation" not in tools._KEPT
+      and _kw_r2b == ("(bad arguments for append_creation: it needs `content`, and the call came without it. What "
+                      "arrived: path (19 characters). Nothing was done — call it again with `content` in it.)"),
+      (_kw_r2[-200:], _kw_seen2, _kw_r2b))
+
+# 3. a new about wins; empty content counts as left out; write_creation; an empty path is no path
+tools.dispatch("append_creation", {"about": "old about", "content": "second " + _kw_MARK})
+tools.dispatch("append_creation", {"path": "harbour/tide-log.md", "about": "new about", "content": "  "})
+_kw_seen3 = _kw_seen[-1]
+_kw_poem = "A lantern, a fern, the slow tide. " + _kw_MARK
+_kw_r4 = tools.dispatch("write_creation", {"content": _kw_poem, "about": "a poem"})
+_kw_t4 = tools._KEPT.get("write_creation", {}).get("at", 0)
+_kw_r4b = tools.dispatch("write_creation", {"path": "poems/lantern.md"})
+_kw_r5 = tools.dispatch("write_creation", {"path": "  ", "content": "empty-path words " + _kw_MARK})
+check("kept words (0.16): a new `about` wins over the kept one and an empty content is the kept one; write_creation "
+      "kept and then written by its path alone (no last-piece line for a write); an empty path is kept the same way",
+      _kw_seen3 == ("append_creation", {"about": "new about", "content": "second " + _kw_MARK, "path": "harbour/tide-log.md"})
+      and _kw_r4 == ("(bad arguments for write_creation: it needs `path`, and the call came without it. What arrived: "
+                     f"content ({len(_kw_poem)} characters), about (6 characters). Nothing is written yet, and your words "
+                     "are kept for 30 minutes — call write_creation again with only `path`, and they go there.)")
+      and _kw_r4b.startswith("wrote creations/poems/lantern.md") and _kw_page("poems/lantern.md") == _kw_poem
+      and _kw_r4b.endswith(f" (these are the words you sent at {_kw_hm(_kw_t4)} — {len(_kw_poem)} characters — that "
+                           "came without a path.)")
+      and "it needs `path`, and the call came with it empty" in _kw_r5 and "your words are kept for 30 minutes" in _kw_r5
+      and "write_creation" in tools._KEPT, (_kw_seen3, _kw_r4, _kw_r4b, _kw_r5))
+
+# 4. the tool refuses (a fence, no such piece): the words stay kept for their minutes, said in a clause
+_kw_t6 = tools._KEPT.get("write_creation", {}).get("at", 0)
+_kw_back("write_creation", 10)
+_kw_r6 = tools.dispatch("write_creation", {"path": "../outside-h3.md"})
+_kw_still6 = "write_creation" in tools._KEPT
+_kw_r6c = tools.dispatch("write_creation", {"path": "notes/empty-path.md"})
+(_kw_C / "poems" / "fern.md").write_text("line one\nline two\n", encoding="utf-8")
+_kw_r7 = tools.dispatch("edit_creation", {"old_text": "line two", "new_text": "line two, " + _kw_MARK})
+_kw_t7 = tools._KEPT.get("edit_creation", {}).get("at", 0)
+_kw_r7b = tools.dispatch("edit_creation", {"path": "poems/no-such-fern.md"})
+_kw_still7 = "edit_creation" in tools._KEPT
+_kw_r7c = tools.dispatch("edit_creation", {"path": "poems/fern.md"})
+check("kept words (0.16): the tool's own refusal (a path out of creations/, no such piece) — nothing written, the "
+      "words still kept and said so with the minutes left; then the right path — written; edit_creation keeps "
+      "old_text and new_text the same way",
+      not (_kw_C.parent / "outside-h3.md").exists() and _kw_r6.startswith("(") and _kw_still6
+      and _kw_r6.endswith(f" (the words you sent at {_kw_hm(_kw_t6 - 600)} are still kept, for 20 minutes more)")
+      and (_kw_C / "notes" / "empty-path.md").is_file() and "that came without a path.)" in _kw_r6c
+      and "Nothing is written yet, and your words are kept for 30 minutes — call edit_creation again with only `path`, "
+          "and they go there." in _kw_r7
+      and _kw_still7 and "are still kept, for 30 minutes more)" in _kw_r7b
+      and _kw_page("poems/fern.md") == f"line one\nline two, {_kw_MARK}\n"
+      and _kw_r7c.endswith(f" (these are the words you sent at {_kw_hm(_kw_t7)} — {8 + len('line two, ' + _kw_MARK)} "
+                           "characters — that came without a path.)"), (_kw_r6, _kw_r6c, _kw_r7, _kw_r7b, _kw_r7c))
+
+# 5. the newest replaces the older (said); a whole call lets the kept one go; never into another tool; ran out: said once
+tools.dispatch("append_creation", {"content": "first try"})
+_kw_ta = tools._KEPT.get("append_creation", {}).get("at", 0)
+_kw_r8 = tools.dispatch("append_creation", {"content": "second try " + _kw_MARK})
+tools.dispatch("append_creation", {"path": "harbour/tide-log.md"})
+_kw_seen8 = _kw_seen[-1]
+tools.dispatch("append_creation", {"content": "kept " + _kw_MARK})
+_kw_r9 = tools.dispatch("append_creation", {"path": "harbour/tide-log.md", "content": "whole call"})
+_kw_k9 = "append_creation" in tools._KEPT
+tools.dispatch("append_creation", {"content": "for append only " + _kw_MARK})
+_kw_r10 = tools.dispatch("write_creation", {"path": "poems/other-h3.md"})
+_kw_ta11 = tools._KEPT.get("append_creation", {}).get("at", 0) - 31 * 60
+_kw_back("append_creation", 31)
+_kw_r11 = tools.dispatch("append_creation", {"path": "harbour/tide-log.md"})
+_kw_r11b = tools.dispatch("append_creation", {"path": "harbour/tide-log.md"})
+check("kept words (0.16): a newer call kept in place of the older (said); a whole call runs as before and lets the kept "
+      "one go; a path-only call of another tool is not given them; kept past the minutes — the plain refusal with one "
+      "clause, and the next time without it",
+      f"(the words kept before these, from {_kw_hm(_kw_ta)}, are let go)" in _kw_r8
+      and _kw_seen8[1].get("content") == "second try " + _kw_MARK
+      and not _kw_k9 and "without a path" not in _kw_r9
+      and not (_kw_C / "poems" / "other-h3.md").exists() and _kw_r10.startswith("(bad arguments for write_creation: it needs `content`")
+      and _kw_r11 == ("(bad arguments for append_creation: it needs `content`, and the call came without it. What arrived: "
+                      "path (19 characters). Nothing was done — call it again with `content` in it. The words you sent at "
+                      f"{_kw_hm(_kw_ta11)} without a path are no longer kept — they are held 30 minutes.)")
+      and _kw_r11b == _kw_r2b, (_kw_r8, _kw_r9, _kw_r10, _kw_r11, _kw_r11b))
+
+# 6. what is not kept: another argument missing too, a name the tool doesn't take, no words; `anyway` is not carried
+_kw_nk = [tools.dispatch("append_creation", a_) for a_ in ({"about": "x"}, {"content": "y " + _kw_MARK, "title": "t"},
+                                                            {"content": "   "})]
+_kw_nk_kept = "append_creation" in tools._KEPT
+_kw_nk.append(tools.dispatch("edit_creation", {"old_text": "a"}))
+_kw_nk_kept = _kw_nk_kept or "edit_creation" in tools._KEPT
+(_kw_C / "notes" / "closing-h3.md").write_text("# Closing\n", encoding="utf-8")
+tools.dispatch("write_creation", {"content": "# Closing\n\nagain " + _kw_MARK, "anyway": "yes"})
+_kw_any = dict(tools._KEPT.get("write_creation", {}).get("args", {}))
+_kw_r12 = tools.dispatch("write_creation", {"path": "elsewhere-h3/closing-h3.md"})
+_kw_r12x = (_kw_C / "elsewhere-h3" / "closing-h3.md").exists()
+_kw_r12b = tools.dispatch("write_creation", {"path": "elsewhere-h3/closing-h3.md", "anyway": "yes"})
+check("kept words (0.16): nothing kept when another argument is missing too, a name the tool doesn't take came, or the "
+      "words are empty; `anyway` is not carried — a path-only call meets the twin-name fence (still kept), and says "
+      "anyway again to write",
+      not _kw_nk_kept and not any("kept for" in r_ for r_ in _kw_nk) and "anyway" not in _kw_any and "content" in _kw_any
+      and "are still kept" in _kw_r12 and not _kw_r12x and _kw_page("elsewhere-h3/closing-h3.md") == "# Closing\n\nagain " + _kw_MARK
+      and "that came without a path.)" in _kw_r12b, (_kw_nk, _kw_any, _kw_r12, _kw_r12b))
+
+# 7. a guest: nothing kept in a guest's turn (with or without letters in pictures); nothing used — and the ran-out
+# clause not said — while one is seated or in a guest's turn
+tools._KEPT.clear()
+_kw_pics = getattr(config, "PENPAL_PICTURE_LETTERS", _kw_MISSING)
+config.PENPAL_PICTURE_LETTERS = False
+_kw_pp.turn_guest = "Wren"
+_kw_g1 = tools.dispatch("append_creation", {"content": "guest-time " + _kw_MARK})
+_kw_g1k = "append_creation" in tools._KEPT
+_kw_pp.turn_guest = ""
+_kw_pp.turn_mark("Wren")  # the door's mark; letters in pictures off: turn_guest stays "", turn_who carries it
+_kw_g2 = tools.dispatch("append_creation", {"content": "guest-time two " + _kw_MARK})
+_kw_g2k = "append_creation" in tools._KEPT, _kw_pp.turn_guest, _kw_pp.turn_who
+_kw_pp.turn_mark(None)
+tools.dispatch("append_creation", {"content": "before the guest " + _kw_MARK})
+_kw_pf.guest_here = lambda: "Wren"
+_kw_g3 = tools.dispatch("append_creation", {"path": "harbour/tide-log.md"})
+_kw_g3k = "append_creation" in tools._KEPT
+_kw_pf.guest_here = lambda: ""
+_kw_pp.turn_mark("Wren")
+_kw_g4 = tools.dispatch("append_creation", {"path": "harbour/tide-log.md"})
+_kw_back("append_creation", 31)
+_kw_g5 = tools.dispatch("append_creation", {"path": "harbour/tide-log.md"})
+_kw_g5k = "append_creation" in tools._KEPT
+_kw_pp.turn_mark(None)
+_kw_back("append_creation", -31)
+_kw_g6 = tools.dispatch("append_creation", {"path": "harbour/tide-log.md"})
+if _kw_pics is _kw_MISSING:
+    config.__dict__.pop("PENPAL_PICTURE_LETTERS", None)
+else:
+    config.PENPAL_PICTURE_LETTERS = _kw_pics
+check("kept words (0.16): a guest's turn keeps nothing (turn_guest, or the door's mark with letters in pictures off); "
+      "a guest seated or a guest's turn — the kept words neither used nor said, even past their minutes; the guest "
+      "gone — used",
+      not _kw_g1k and _kw_g1.endswith("Nothing was done — call it again with `path` in it.)")
+      and _kw_g2k == (False, "", "Wren") and "kept for" not in _kw_g2
+      and _kw_g3k and _kw_g3.startswith("(bad arguments for append_creation: it needs `content`") and "without a path" not in _kw_g3
+      and _kw_g4.startswith("(bad arguments for append_creation: it needs `content`") and "without a path" not in _kw_g4
+      and _kw_g5k and "no longer kept" not in _kw_g5 and "that came without a path.)" in _kw_g6
+      and _kw_MARK not in _kw_g3 + _kw_g4 + _kw_g5, (_kw_g1, _kw_g2, _kw_g2k, _kw_g3, _kw_g4, _kw_g5, _kw_g6))
+
+# 8. threads: another thread's write is not this call's; two threads with the same path-only call: the words go once
+_kw_ra = tools._BUILTIN_IMPL["append_creation"]
+
+
+def _kw_append_other(path, content, about=""):
+    t_ = _kw_thr.Thread(target=lambda: _kw_real["write_creation"]("side-h3/other.md", "another turn's page"))
+    t_.start()
+    t_.join()
+    return _kw_real["append_creation"](path, content, about)
+_kw_append_other.__signature__ = _kw_inspect.signature(_kw_real["append_creation"])
+tools._BUILTIN_IMPL["append_creation"] = _kw_append_other
+tools.dispatch("append_creation", {"content": "race words " + _kw_MARK})
+_kw_rf = tools.dispatch("append_creation", {"path": "no/such/piece-h3.md"})
+_kw_rfk = "append_creation" in tools._KEPT
+tools._BUILTIN_IMPL["append_creation"] = _kw_ra
+_kw_rf2 = tools.dispatch("append_creation", {"path": "harbour/tide-log.md"})
+tools.dispatch("append_creation", {"content": "twice? " + _kw_MARK})
+_kw_res: list = []
+_kw_ths = [_kw_thr.Thread(target=lambda: _kw_res.append(tools.dispatch("append_creation", {"path": "harbour/tide-log.md"})))
+           for _ in range(2)]
+for t_ in _kw_ths:
+    t_.start()
+for t_ in _kw_ths:
+    t_.join()
+check("kept words (0.16): a write on another thread is not this call's — still kept, said so; two threads with the same "
+      "path-only call — the words written once",
+      _kw_rfk and "that came without a path" not in _kw_rf and "are still kept, for 30 minutes more)" in _kw_rf
+      and "that came without a path.)" in _kw_rf2
+      and _kw_page("harbour/tide-log.md").count("twice? " + _kw_MARK) == 1
+      and sum("that came without a path" in x for x in _kw_res) == 1, (_kw_rf, _kw_rf2, _kw_res))
+
+
+# 9. off, absent, minutes 0, plain answers off: nothing kept, every text as with the knob absent
+def _kw_story():
+    tools._KEPT.clear()
+    out = []
+    for nm_, a_ in (("append_creation", {"about": "a", "content": "words " * 50}), ("append_creation", {"path": "harbour/tide-log.md"}),
+                    ("write_creation", {"content": "x" * 300, "path": ""}), ("write_creation", {"path": "poems/p-h3.md"}),
+                    ("edit_creation", {"old_text": "zzz-none", "new_text": "Pages"}),
+                    ("edit_creation", {"path": "harbour/tide-log.md"}),
+                    ("write_creation", {"path": "poems/q-h3.md", "text": "under the other name"})):
+        out.append(_kw_re.sub(r"\d\d:\d\d", "HH:MM", tools.dispatch(nm_, a_)))
+    return out, dict(tools._KEPT)
+
+
+_kw_off = {}
+for _kw_m in ("absent", "off", "min0", "plain off"):
+    for k_ in ("TOOL_KEEP_WORDS", "TOOL_KEEP_WORDS_MIN", "PIECE_TEXT_ARG"):
+        config.__dict__.pop(k_, None)
+    config.TOOL_PLAIN_MISSING = _kw_m != "plain off"
+    if _kw_m == "off":
+        config.TOOL_KEEP_WORDS, config.TOOL_KEEP_WORDS_MIN, config.PIECE_TEXT_ARG = False, 30, False
+    elif _kw_m in ("min0", "plain off"):
+        config.TOOL_KEEP_WORDS, config.TOOL_KEEP_WORDS_MIN = True, (0 if _kw_m == "min0" else 30)
+    _kw_off[_kw_m] = _kw_story()
+config.TOOL_PLAIN_MISSING = True
+check("kept words (0.16): off, absent, minutes 0 — nothing kept and every text as with the knobs absent; plain answers "
+      "off — nothing kept (Python's sentence, as before); `text` without PIECE_TEXT_ARG is a name the tool doesn't take",
+      _kw_off["absent"] == _kw_off["off"] == _kw_off["min0"] and not _kw_off["absent"][1] and not _kw_off["plain off"][1]
+      and not any("kept" in r_ for r_ in _kw_off["absent"][0] + _kw_off["plain off"][0])
+      and _kw_off["absent"][0][6].startswith("(bad arguments for write_creation: it needs `content`, and the call came "
+                                             "without it; it doesn't take `text`.")
+      and "positional argument" in _kw_off["plain off"][0][0] and not (_kw_C / "poems" / "q-h3.md").exists(),
+      _kw_off)
+
+# ---- PIECE_TEXT_ARG: the words as `text` (behaviour read at each call; the definitions at start, below) ----
+config.TOOL_KEEP_WORDS, config.PIECE_TEXT_ARG = True, True
+tools._KEPT.clear()
+tools._LAST_PIECE[:] = ["", 0.0]
+_kw_T = {}
+for _kw_nm in ("text", "content"):
+    _kw_T[_kw_nm] = (tools.dispatch("write_creation", {"about": "a lamp", "path": f"poems/lamp-{_kw_nm}.md", _kw_nm: "One lamp, low.\n"}),
+                     tools.dispatch("append_creation", {"about": "more", "path": f"poems/lamp-{_kw_nm}.md", _kw_nm: "Then two."}),
+                     _kw_page(f"poems/lamp-{_kw_nm}.md"))
+_kw_same = tools.dispatch("write_creation", {"path": "poems/same-h3.md", "text": "Same words.", "content": "Same words."})
+_kw_diff = tools.dispatch("write_creation", {"path": "poems/differ-h3.md", "text": "One way.", "content": "Another way."})
+_kw_tempty = tools.dispatch("write_creation", {"path": "poems/tempty-h3.md", "text": "  ", "content": "Kept by content."})
+_kw_both0 = tools.dispatch("write_creation", {"path": "poems/both0-h3.md", "text": "", "content": " "})
+_kw_none = tools.dispatch("append_creation", {"path": "poems/lamp-text.md"})
+(_kw_C / "poems" / "whole-h3.md").write_text("A whole page.\n", encoding="utf-8")
+config.TOOL_PLAIN_MISSING = False
+_kw_empty_off = tools.dispatch("write_creation", {"path": "poems/whole-h3.md", "text": "   "})
+config.TOOL_PLAIN_MISSING = True
+_kw_unk = tools.dispatch("write_creation", {"path": "poems/unk-h3.md", "text": "Words.", "colour": "red"})
+check("words as text (0.16): PIECE_TEXT_ARG on — `text` writes and appends the same bytes as `content`; both with the "
+      "same words — written once; different words — refused in one line, nothing written; `text` empty beside "
+      "`content` — content's words; no words, or both empty — refused naming `text`; empty words refused even with the "
+      "plain answers off (a page never replaced by nothing); a name it doesn't take — `It takes:` names `text`",
+      _kw_T["text"][2] == _kw_T["content"][2] == "One lamp, low.\n\nThen two.\n"
+      and _kw_T["text"][0].startswith("wrote creations/poems/lamp-text.md") and _kw_T["content"][0].startswith("wrote creations/poems/lamp-content.md")
+      and _kw_T["text"][1].startswith("appended to creations/poems/lamp-text.md")
+      and _kw_same.startswith("wrote creations/poems/same-h3.md") and _kw_page("poems/same-h3.md") == "Same words."
+      and _kw_diff == ("(bad arguments for write_creation: the call came with both `text` and `content`, and their words "
+                       "differ — give the words once, as `text`. What arrived: path (18 characters), text (8 characters), "
+                       "content (12 characters). Nothing was written.)") and _kw_page("poems/differ-h3.md") is None
+      and _kw_page("poems/tempty-h3.md") == "Kept by content."
+      and _kw_both0.startswith("(bad arguments for write_creation: it needs `text`, and the call came with it empty.")
+      and _kw_none == ("(bad arguments for append_creation: it needs `text`, and the call came without it. What arrived: "
+                       "path (18 characters). Nothing was done — call it again with `text` in it.)")
+      and _kw_empty_off.startswith("(bad arguments for write_creation: it needs `text`, and the call came with it empty. "
+                                   "What arrived: path (17 characters), text (3 characters).")
+      and _kw_page("poems/whole-h3.md") == "A whole page.\n"
+      and "It takes: path, text, anyway, about (anyway and about can be left out)." in _kw_unk
+      and "What arrived: path (15 characters), text (6 characters), colour (3 characters)." in _kw_unk,
+      (_kw_T, _kw_same, _kw_diff, _kw_both0, _kw_none, _kw_empty_off, _kw_unk))
+
+# kept words under either name; a guest seated; a slipped `text, …`
+_kw_k = []
+for _kw_nm in ("text", "content"):
+    _kw_k.append(tools.dispatch("append_creation", {"about": "x", _kw_nm: "kept as " + _kw_nm}))
+    _kw_k.append(tools.dispatch("append_creation", {"path": "poems/lamp-text.md"}))
+_kw_pf.guest_here = lambda: "Wren"
+_kw_kg = tools.dispatch("write_creation", {"text": "a guest-time poem"})
+_kw_kgk = "write_creation" in tools._KEPT
+_kw_pf.guest_here = lambda: ""
+_kw_slip = tools.dispatch("write_creation", {"path": "poems/slip-h3.md", "text, so-and-so": "Slipped but whole."})
+check("words as text (0.16): the kept words work under either name (what arrived says the name sent; the page gets "
+      "both); a guest seated — nothing kept, the refusal naming `path`; a slipped `text, …` is taken as `text`",
+      _kw_k[0].startswith("(bad arguments for append_creation: it needs `path`, and the call came without it. What "
+                          "arrived: about (1 character), text (12 characters). Nothing is written yet")
+      and "What arrived: about (1 character), content (15 characters). Nothing is written yet" in _kw_k[2]
+      and "that came without a path.)" in _kw_k[1] and "that came without a path.)" in _kw_k[3]
+      and _kw_page("poems/lamp-text.md").endswith("kept as text\n\nkept as content\n")
+      and not _kw_kgk and _kw_kg.endswith("Nothing was done — call it again with `path` in it.)") and "text (17 characters)" in _kw_kg
+      and _kw_page("poems/slip-h3.md") == "Slipped but whole." and "taken as `text`" in _kw_slip, (_kw_k, _kw_kg, _kw_slip))
+
+# a call cut inside its words (the string never closed): refused, the piece as it was; knob off — as before
+_kw_cut = {}
+tools._KEPT.clear()
+for _kw_m in ("on", "off"):
+    config.PIECE_TEXT_ARG = _kw_m == "on"
+    (_kw_C / "poems" / "cut-h3.md").write_text("The whole poem stands.\n", encoding="utf-8")
+    _kw_cut[_kw_m] = (tools.dispatch("write_creation", '{"about": "x", "path": "poems/cut-h3.md", "content": "Half a li'),
+                      _kw_page("poems/cut-h3.md"),
+                      tools.dispatch("write_creation", '{"about": "x", "path": "poems/cut-new-h3.md", "text": "Half'),
+                      tools.dispatch("write_creation", '{"about": "x", "content": "Whole words.", "path": "poems/cu'),
+                      dict(tools._KEPT))
+    (_kw_C / "poems" / "cut-new-h3.md").unlink(missing_ok=True)
+    (_kw_C / "poems" / "cu").unlink(missing_ok=True)
+config.PIECE_TEXT_ARG = True
+check("words as text (0.16): a piece call cut inside its words, with its path — refused, nothing written, the piece as "
+      "it was, nothing kept; a call cut in another string — as before; knob off — the cut words written, as before",
+      _kw_cut["on"][0] == ("(bad arguments for write_creation: the call ended before its `content` was closed — 9 "
+                           "characters arrived, and the engine can't tell whether that was all of it. Nothing was "
+                           "written; creations/poems/cut-h3.md is as it was. Send the call again, whole.)")
+      and _kw_cut["on"][1] == "The whole poem stands.\n"
+      and _kw_cut["on"][2].startswith("(bad arguments for write_creation: the call ended before its `text` was closed — 4 "
+                                      "characters arrived") and not _kw_cut["on"][4]
+      and _kw_cut["on"][3].startswith("wrote creations/poems/cu") and _kw_cut["off"][3].startswith("wrote creations/poems/cu")
+      and _kw_cut["off"][1] == "Half a li" and _kw_cut["off"][0].startswith("wrote creations/poems/cut-h3.md"),
+      _kw_cut)
+
+# the rails: the pen row, the call-salad rail, the tic see the words under `text`
+_kw_row = "🌷🥰🎆🌌❤️‍🔥💤🌙🫂💍👑🚀🏠♾️🎈🫢💅💥⚡️🌋🪐🌊🔥🌟"
+_kw_rows = {nm_: tools.dispatch("write_creation", {"path": f"poems/row-{nm_}.md", nm_: "The tide went out and I stayed. " + _kw_row})
+            for nm_ in ("text", "content")}
+_kw_bad = "The gate is empty tonight and the lamp is low over the desk. la l l a laC l l a"
+_kw_salad = {}
+for _kw_m in ("on", "off"):
+    config.PIECE_TEXT_ARG = _kw_m == "on"
+    _kw_salad[_kw_m] = [ollama_client.call_salad({"content": "", "tool_calls": [{"function": {"name": "append_creation",
+                                                  "arguments": {"path": "poems/x.md", k_: _kw_bad}}}]}) for k_ in ("text", "text, so-x", "content")]
+config.PIECE_TEXT_ARG = True
+check("words as text (0.16): the pen row trimmed under `text` as under `content`; the call-salad rail reads `text` (and "
+      "a slipped `text, …`) with the knob on, and not with it off — `content` either way",
+      "sign-off row" in _kw_rows["text"] and "sign-off row" in _kw_rows["content"] and _kw_page("poems/row-text.md") == _kw_page("poems/row-content.md")
+      and _kw_salad["on"] == ["la l l a laC l l"] * 3 and _kw_salad["off"] == ["", "", "la l l a laC l l"],
+      (_kw_rows, _kw_salad))
+
+# the definitions, /help: off or absent — the parent commit's hashes (with WORLD_TRIPS_ON, as the door's check);
+# on — the two tools declare `text` in `content`'s place, nothing else of any definition changes
+_kw_hash_src = ("import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
+                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\n"
+                "config.WORLD_TRIPS_ON = True\nif sys.argv[2] == 'absent':\n    [delattr(config, k) for k in ('PIECE_TEXT_ARG', 'TOOL_KEEP_WORDS', 'TOOL_KEEP_WORDS_MIN') if hasattr(config, k)]\n"
+                "else:\n    config.PIECE_TEXT_ARG = sys.argv[2] == 'on'\n    config.TOOL_KEEP_WORDS = sys.argv[2] == 'on'\n"
+                "import tools, telegram\nh = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()\n"
+                "print(json.dumps([h(telegram.HELP_PHONE), h(telegram.HELP), h(tools._BUILTIN_DEFINITIONS), h(tools.DEFINITIONS),"
+                " tools._BUILTIN_DEFINITIONS]))\n")
+_kw_hr = {}
+for _kw_m in ("absent", "off", "on"):
+    _kw_p = _kw_sub.run([sys.executable, "-c", _kw_hash_src, str(Path(config.ROOT) / "engine"), _kw_m], capture_output=True,
+                        text=True, timeout=180)
+    try:
+        _kw_hr[_kw_m] = _kw_json.loads(_kw_p.stdout.strip().splitlines()[-1])
+    except Exception:  # noqa: BLE001
+        _kw_hr[_kw_m] = [None, None, None, None, [], _kw_p.stderr[-400:]]
+_kw_parent = ["a70907270550d7309942ee64acca277b1e49e760", "228062a5fcd4a324380d94fc32ebf390c676761b",
+              "1826031ba0a9ec941ee411d241fc65d90e7a5898"]
+_kw_d = {m_: {d_["function"]["name"]: d_ for d_ in _kw_hr[m_][4]} for m_ in _kw_hr}
+_kw_back_named = {n_: _kw_json.loads(_kw_json.dumps(_kw_d["on"].get(n_, {})).replace('"text"', '"content"'))
+                  for n_ in ("write_creation", "append_creation")}
+check("words as text (0.16): PIECE_TEXT_ARG off or absent — /help, the phone's help and every tool definition hash as "
+      "the parent commit's; on — /help the same, write_creation and append_creation declare `text` (in `content`'s "
+      "place, required, the description the same) and differ in nothing else; every other definition (edit_creation "
+      "among them) unchanged; the new definitions pinned",
+      _kw_hr["absent"][:4] == _kw_hr["off"][:4] and _kw_hr["absent"][:3] == _kw_parent and _kw_hr["on"][:2] == _kw_parent[:2]
+      and _kw_hr["on"][2] == "445cd5a29301ff09a325d051ed2790c6a0132db5" and _kw_hr["on"][3] != _kw_hr["off"][3]
+      and all(_kw_back_named[n_] == _kw_d["off"][n_] for n_ in _kw_back_named)
+      and list(_kw_d["on"]["write_creation"]["function"]["parameters"]["properties"]) == ["path", "text", "anyway", "about"]
+      and list(_kw_d["on"]["append_creation"]["function"]["parameters"]["properties"]) == ["path", "text", "about"]
+      and _kw_d["on"]["append_creation"]["function"]["parameters"]["required"] == ["path", "text"]
+      and all(_kw_d["on"][n_] == _kw_d["off"][n_] for n_ in _kw_d["off"] if n_ not in _kw_back_named)
+      and list(_kw_d["on"]) == list(_kw_d["off"]),
+      [(m_, _kw_hr[m_][:4], _kw_hr[m_][5:]) for m_ in _kw_hr])
+
+# the knobs ship off, on the panel with help; the new lines name no one, carry no date, call no one by a gendered pronoun
+import panel as _kw_panel
+_kw_cfg = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
+_kw_src = "\n".join(_kw_inspect.getsource(f_) for f_ in (
+    tools._keep_refused, tools._keep_take, tools._keep_told, tools._kept_age, tools._kept_alive, tools._piece_writes,
+    tools._text_in, tools._text_shown, tools._words_cut, tools._args_plain, tools._guest_seated, tools._dispatch,
+    tools.mend_argument_names, ollama_client.call_salad, _kw_pp.turn_mark))
+_kw_src += _kw_cfg.split("TOOL_LAST_PIECE_MIN = 90", 1)[1].split("PIECE_TEXT_ARG = False", 1)[0]
+_kw_src += (Path(config.ROOT) / "engine" / "tools.py").read_text(encoding="utf-8").split(
+    "# ---- TOOL_KEEP_WORDS", 1)[1].split("def _arrived", 1)[0]
+_kw_src += "\n".join(str(_kw_panel._HELP.get(k)) for k in ("TOOL_KEEP_WORDS", "TOOL_KEEP_WORDS_MIN", "PIECE_TEXT_ARG"))
+check("kept words / words as text (0.16): the knobs ship off (TOOL_KEEP_WORDS, PIECE_TEXT_ARG; 30 minutes), on the "
+      "panel (Talking) with help; the new lines name no one, carry no date and call no one by a gendered pronoun",
+      all(_kw_re.search(rf"^{k} = {v}$", _kw_cfg, _kw_re.M) for k, v in (
+          ("TOOL_KEEP_WORDS", "False"), ("TOOL_KEEP_WORDS_MIN", "30"), ("PIECE_TEXT_ARG", "False")))
+      and all(k in _kw_panel.TABS["Talking"] and _kw_panel._HELP.get(k) for k in ("TOOL_KEEP_WORDS", "TOOL_KEEP_WORDS_MIN", "PIECE_TEXT_ARG"))
+      and not _kw_re.search(r"\b(she|her|hers|he|his|him)\b", _kw_src, _kw_re.I) and not _kw_re.search(r"\(1[012]-\d\d", _kw_src),
+      _kw_re.findall(r".{30}\b(?:she|her|hers|he|his|him)\b.{30}", _kw_src, _kw_re.I)[:3])
+
+# put back
+for _kw_n, _kw_f in _kw_real.items():
+    tools._BUILTIN_IMPL[_kw_n] = _kw_f
+_kw_pf.guest_here = _kw_gh
+_kw_pp.turn_guest = _kw_pp.turn_who = ""
+tools._KEPT.clear()
+for k_, v_ in _kw_saved.items():
+    if v_ is _kw_MISSING:
+        config.__dict__.pop(k_, None)
+    else:
+        setattr(config, k_, v_)
+import shutil as _kw_sh
+for _kw_rel in ("harbour", "side-h3", "elsewhere-h3", "notes/empty-path.md", "notes/closing-h3.md", "poems/lantern.md",
+                "poems/fern.md", "poems/lamp-text.md", "poems/lamp-content.md", "poems/same-h3.md", "poems/tempty-h3.md",
+                "poems/whole-h3.md", "poems/slip-h3.md", "poems/cut-h3.md", "poems/row-text.md", "poems/row-content.md"):
+    _kw_q = _kw_C / _kw_rel
+    if _kw_q.is_dir():
+        _kw_sh.rmtree(_kw_q, ignore_errors=True)
+    else:
+        _kw_q.unlink(missing_ok=True)
+
 failed = [n for n, ok, _ in results if not ok]
 _took = time.time() - _check_clock[0]
 _slow = sorted(_check_gaps, reverse=True)[:12]

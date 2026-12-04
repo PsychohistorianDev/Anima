@@ -1154,6 +1154,11 @@ def call_salad(msg: dict) -> str:
             if ext not in _PROSE_EXTS:
                 continue
         text = args.get(key)
+        if text is None and bare in ("write_creation", "append_creation") and getattr(config, "PIECE_TEXT_ARG", False):
+            # a piece's words under the name the two declare with PIECE_TEXT_ARG (tools._text_in), or either name slipped
+            text = args.get("text")
+            if text is None:
+                text = next((v for k, v in args.items() if str(k).startswith(("text", "content"))), None)
         if text is None:  # the name slipped ("text, so-…"): the value under the name that begins with it
             text = next((v for k, v in args.items() if str(k).startswith(key)), None)
         if not isinstance(text, str) or len(text) < 40:
