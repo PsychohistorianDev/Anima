@@ -128,8 +128,9 @@ tagged on its own: the first tag after the rename is v0.13.)
   `README.txt`. One way: nothing is read back from that folder, no price is fetched for it, the book's lock is never
   taken for it, nothing there is ever deleted; a file is rewritten only when its text changed (temp + rename, a held
   file tried again at the next tick), a link or a folder in a file's place is never followed or replaced, and a failure
-  is said once and never touches what the house was doing. Written on the bridge's minute tick, at its start, where a
-  Book is made and when a desk part goes out or a reading is filed. The friend's code and their own tools are fenced
+  is said once and never touches what the house was doing. Written at the bridge's start, where a Book is made, when a
+  desk part goes out or a reading is filed, and once a minute while a desk wake is set (`PORTFOLIO_DESK_WAKE`) — with
+  no desk wake the copies wait for one of the other moments. The friend's code and their own tools are fenced
   from that folder and from the analyst's (`run_python`, a forged tool, a file hand, a walk through a link) — also
   with the research or pool page on. Off or absent: nothing is written anywhere and nothing else changes.
 - **The desk also wakes for the watch list** (`PORTFOLIO_DESK_WATCH`, off; needs `PORTFOLIO_WATCH`): a book that holds
