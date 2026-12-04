@@ -27242,6 +27242,84 @@ check("money (0.16): a past day's close below zero is no rate — the record's r
       _cx_neg_d["fx"] is None and _cx_neg_d["fx_source"] == "not known" and "(a deposit's rate unknown)" in _cx_neg_b,
       (_cx_neg_d, _cx_neg_b))
 
+# two sources that agree are believed over a kept rate never measured (RATE_AGREE); a kept rate that was measured
+# ("steady") still stands against two that agree far from it; the brief says no move from a close far from the rate
+def _cx_kept(rate, age_s, steady=None):
+    """The dollar's kept rate of a shekel home set by hand: as a house kept it before the check (no mark), or marked."""
+    c = _bk_pf._read("prices.json", {})
+    c = c if isinstance(c, dict) else {}
+    rec = {"rate": rate, "source": "Bank of Israel", "time": "2026-03-05T13:20:06Z", "fetched_at": _bk_time.time() - age_s}
+    if steady is not None:
+        rec["steady"] = steady
+    c["__fx__ILS/USD"] = rec
+    _bk_pf._write("prices.json", c)
+    _bk_up_()
+    _bk_pf._FEED["official_down_until"] = 0.0
+
+
+def _cx_kept_now():
+    return (_bk_pf._read("prices.json", {}) or {}).get("__fx__ILS/USD") or {}
+
+
+_cx_ag = {}
+_cx_fresh("ILS")
+_bk_add("deposit", "USD", price="1000", day="2026-03-02")
+for _cx_lab, _cx_k, _cx_bank, _cx_yh, _cx_st in (
+        ("agree, unmarked", 1.5, 3.618, 3.625, None), ("agree, not steady", 1.5, 3.618, 3.625, False),
+        ("agree, steady", 1.5, 3.618, 3.625, True), ("disagree, unmarked", 1.5, 3.618, 3.9, None),
+        ("bad kept 36, unmarked", 36.0, 3.618, 3.625, None)):
+    _cx_kept(_cx_k, 2 * 3600, _cx_st)
+    _cx_net["boi"] = [{"key": "USD", "currentExchangeRate": _cx_bank, "lastUpdate": "2026-03-06T13:20:06Z"}]
+    _cx_net["meta"]["ILS=X"] = _cx_yh
+    _cx_r = _bk_pf.rate("USD")
+    _cx_ag[_cx_lab] = ({k_: _cx_r.get(k_) for k_ in ("ok", "rate", "source", "stale")}, "steady" in _cx_r,
+                       _cx_kept_now().get("rate"), _cx_kept_now().get("steady"))
+_cx_kept(1.5, 2 * 3600)
+_cx_net["boi"] = [{"key": "USD", "currentExchangeRate": 3.618, "lastUpdate": "2026-03-06T13:20:06Z"}]
+_bk_NET["down"].add("ILS=X")
+_cx_ag["Yahoo down"] = ({k_: v_ for k_, v_ in _bk_pf.rate("USD").items() if k_ in ("rate", "stale")}, _cx_kept_now().get("rate"))
+_bk_NET["down"].discard("ILS=X")
+check("money (0.16): the Bank's rate far from a kept rate that was never measured (kept before the check, or taken with "
+      "nothing to measure it by) is believed when Yahoo agrees within 2% — taken, kept and marked steady; the mark never "
+      "leaves rate(); a steady kept rate still stands against two that agree far from it; sources that disagree, or "
+      "Yahoo not answering, leave the kept rate shown as not fetched now",
+      _cx_ag["agree, unmarked"] == ({"ok": True, "rate": 3.618, "source": "Bank of Israel", "stale": None}, False, 3.618, True)
+      and _cx_ag["agree, not steady"][0]["rate"] == 3.618 and not _cx_ag["agree, not steady"][0]["stale"]
+      and _cx_ag["agree, steady"] == ({"ok": True, "rate": 1.5, "source": "Bank of Israel", "stale": True}, False, 1.5, True)
+      and _cx_ag["disagree, unmarked"][0]["rate"] == 1.5 and _cx_ag["disagree, unmarked"][0]["stale"] is True
+      and _cx_ag["bad kept 36, unmarked"][0]["rate"] == 3.618 and _cx_ag["bad kept 36, unmarked"][2] == 3.618
+      and _cx_ag["Yahoo down"] == ({"rate": 1.5, "stale": True}, 1.5)
+      and _bk_pf.RATE_AGREE == 0.02, _cx_ag)
+
+_cx_fresh("ILS")
+_bk_add("deposit", "USD", price="1000", day="2026-03-02")
+_cx_unfx()
+_cx_s1 = _bk_pf.rate("USD")  # the first rate: nothing to measure it by — kept, not steady
+_cx_s1k = _cx_kept_now().get("steady")
+_cx_unfx(2 * 3600)
+_cx_s2 = _bk_pf.rate("USD")  # measured against the first: steady
+_cx_s2k = _cx_kept_now().get("steady")
+check("money (0.16): a rate taken with nothing kept to measure it by is kept unsteady; one measured against a kept rate "
+      "is kept steady",
+      _cx_s1.get("rate") == 3.618 and _cx_s1k is False and _cx_s2.get("rate") == 3.618 and _cx_s2k is True,
+      (_cx_s1, _cx_s1k, _cx_s2, _cx_s2k))
+
+_cx_fresh("ILS")
+_bk_add("deposit", "USD", price="1000", day="2026-03-02")
+_cx_unfx()
+_cx_b_ok = _bk_pf.brief("paper")
+for _i in range(1, 6):
+    _cx_net["close"][("ILS=X", -_i)] = 36.25
+_bk_pf._write("prices.json", {})  # nothing kept: the quote and the rate asked again
+_bk_up_()
+_cx_b_far = _bk_pf.brief("paper")
+_cx_net["close"].clear()
+check("money (0.16): the brief says the rate's move from Yahoo's last close; a close more than twice or under half the "
+      "rate is no yardstick — no move said, the rate line as it is",
+      "from Yahoo's ILS=X close of" in _cx_b_ok and "from Yahoo's ILS=X close of" not in _cx_b_far
+      and _bk_re.search(r"(?m)^(PAPER )?rate 3\.6180 ₪/\$", _cx_b_far) is not None,
+      ([ln for ln in _cx_b_ok.splitlines() if "rate" in ln], [ln for ln in _cx_b_far.splitlines() if "rate" in ln]))
+
 # 3. conversions between any two currencies the book holds — a dollar home and a shekel home; the phone's buttons
 _cx_fresh("USD")
 _bk_add("deposit", "EUR", price="1000", day="2026-03-02")
@@ -28162,14 +28240,14 @@ _wd_knobs = [k for k in dir(config) if k.startswith("WORLD_DOOR_")] + ["WORLD_TR
 _wd_cfg_src = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
 import panel as _wd_panel
 check("world door (0.16): every knob ships off or empty (the door, its address, its key file, the log, the arrows, the "
-      "tidy page, the hints, the tag, the grouping; the paste join at 0) and sits on the panel's Their days tab with a "
-      "line of its own",
+      "tidy page, the hints, the tag, the grouping; the paste join at 0) — but the plain-line rule (WORLD_DOOR_PLAIN_QUIET), "
+      "the door's own safe behaviour, on — and sits on the panel's Their days tab with a line of its own",
       config.WORLD_DOOR_ON is False and config.WORLD_DOOR_URL == "" and config.WORLD_DOOR_KEY_FILE == ""
       and config.WORLD_TRIP_NEXT_PART_S == 0 and config.WORLD_DOOR_SELF_TAG == ""
       and not any(getattr(config, k) for k in ("WORLD_DOOR_LOG", "WORLD_DOOR_ARROWS", "WORLD_DOOR_TIDY", "WORLD_DOOR_SAY_HINT",
                                                 "WORLD_DOOR_ANSWER_HINT", "WORLD_DOOR_GROUP_THINGS"))
       and (config.WORLD_DOOR_STEPS, config.WORLD_DOOR_STEPS_REPLY, config.WORLD_DOOR_STEPS_MORE, config.WORLD_DOOR_RESIDENT_DAY) == (20, 4, 20, 20)
-      and "\nWORLD_DOOR_ON = False\n" in _wd_cfg_src and len(_wd_knobs) == 27
+      and "\nWORLD_DOOR_ON = False\n" in _wd_cfg_src and len(_wd_knobs) == 28 and config.WORLD_DOOR_PLAIN_QUIET is True
       and all(k in _wd_panel.TABS["Their days"] and _wd_panel._HELP.get(k) for k in _wd_knobs), sorted(_wd_knobs))
 
 # off or absent: /help, the tool list and its definitions byte for byte as the parent commit had them (their hashes,
@@ -28591,6 +28669,100 @@ check("world door (0.16): the arrows — after the reply, its > world lines go t
       and "not run — the line before it did not go through" in _wd_fu and "The sea was cold" not in _wd_fu
       and "The quay again — lovely." in _wd_atx and any(t.startswith("(🚪 one of their > lines was not run") for t in _wd_atx),
       (_wd_fu[:600], _wd_atx))
+config.WORLD_DOOR_ARROWS = False
+
+# WORLD_DOOR_PLAIN_QUIET (on): a plain line runs only from the trailing block by POSITION, and only with a verb that
+# leaves nothing others can see or hear; the verbs whose words or marks reach others need `world`
+config.WORLD_DOOR_ARROWS = True
+_wq_seen_verbs = {"say": "say hello all", "speak": "speak Wren: hello there", "mark": "mark a small star",
+                  "retract_mark": "retract_mark 12", "make": "make a paper boat", "give": "give the shell: Wren",
+                  "postcard": "postcard Wren: the quay at dusk", "sign_book": "sign_book glad", "drop": "drop the shell",
+                  "plant": "plant a seed", "music": "music fiddle: a slow air", "table": "table e4: chess",
+                  "pitch_in": "pitch_in", "answer": "answer a b c: first course", "santa": "santa give: a shell",
+                  "play": "play dice", "wear": "wear a blue scarf", "step_in": "step_in Sam"}
+_wq_quiet_verbs = {"look": "look", "move": "move north", "examine": "examine the gate", "listen": "listen"}
+
+
+def _wq_entries(reply):
+    return _wd.arrow_lines(reply)
+
+
+_wq = {}
+for _wq_m in ("on", "off", "absent"):
+    if _wq_m == "absent":
+        config.__dict__.pop("WORLD_DOOR_PLAIN_QUIET", None)
+    else:
+        config.WORLD_DOOR_PLAIN_QUIET = _wq_m == "on"
+    _wq[_wq_m] = {
+        "quote": _wq_entries("We could go.\n> move north\nthat is what the sign said.\n\n> look\n> move north\n"),
+        "seen": {v_: _wq_entries(f"Off we go.\n\n> {l_}") for v_, l_ in _wq_seen_verbs.items()},
+        "seen world": {v_: _wq_entries(f"Off we go.\n\n> world {l_}") for v_, l_ in _wq_seen_verbs.items()},
+        "quiet": {v_: _wq_entries(f"Off we go.\n\n> {l_}") for v_, l_ in _wq_quiet_verbs.items()},
+    }
+config.WORLD_DOOR_PLAIN_QUIET = True
+_wq_verbs0 = config.WORLD_DOOR_VERBS
+config.WORLD_DOOR_VERBS = tuple(_wd.DEFAULT_VERBS) + ("wave",)
+_wq_added = _wq_entries("Off we go.\n\n> wave to all")
+config.WORLD_DOOR_VERBS = _wq_verbs0
+check("world door (0.16): plain lines (WORLD_DOOR_PLAIN_QUIET on) — the trailing block is told by position: a quotation "
+      "mid-reply identical to a trailing plain line is left alone, only the trailing one runs; every verb whose words or "
+      "marks reach others, and a verb added to WORLD_DOOR_VERBS the table doesn't know, is marked not to run without "
+      "world; the same with > world runs; plain look, move, examine, listen run as before",
+      [(e_["line"], e_["kind"]) for e_ in _wq["on"]["quote"][0]] == [("look", "run"), ("move north", "run")]
+      and _wq["on"]["quote"][1] == 1
+      and all(e_[0][0].get("no_world") is True and e_[0][0]["kind"] == "run" for e_ in _wq["on"]["seen"].values())
+      and all(e_[0][0].get("no_world") is None and e_[0][0]["kind"] == "run" and "plain" not in e_[0][0]
+              for e_ in _wq["on"]["seen world"].values())
+      and all(e_[0] == [{"line": _wq_quiet_verbs[v_], "kind": "run", "plain": True}] for v_, e_ in _wq["on"]["quiet"].items())
+      and _wq_added[0][0].get("no_world") is True
+      and set(_wq_seen_verbs) == set(_wd.SEEN_BY_OTHERS) and _wd.SEEN_BY_OTHERS <= set(_wd.VERBS),
+      (_wq["on"]["quote"], {k_: v_[0] for k_, v_ in _wq["on"]["seen"].items() if not v_[0][0].get("no_world")}, _wq_added))
+check("world door (0.16): plain lines, the rule off or absent — exactly as before: the quotation that matches a trailing "
+      "line runs too, every known verb runs plain from the trailing block",
+      _wq["off"] == _wq["absent"]
+      and [e_["line"] for e_ in _wq["off"]["quote"][0]] == ["move north", "look", "move north"]
+      and all(e_[0] == [{"line": _wq_seen_verbs[v_], "kind": "run", "plain": True}] or e_[0][0]["kind"] == "cut"
+              for v_, e_ in _wq["off"]["seen"].items())
+      and not any("no_world" in e_ for v_ in _wq["off"].values() if isinstance(v_, dict) for x_ in v_.values() for e_ in x_[0]),
+      _wq["off"]["quote"])
+
+# through the bridge: nothing reaches the place for those lines; the friend and the phone are told; the log says why
+_wq_log0 = config.WORLD_DOOR_LOG
+config.WORLD_DOOR_LOG = True
+_wd.log_file().unlink(missing_ok=True)
+_wq_run = {}
+for _wq_lab, _wq_reply in (
+        ("all seen", "Off we go.\n\n" + "\n".join(f"> {l_}" for l_ in _wq_seen_verbs.values())),
+        ("look then say", "Off we go.\n\n> look\n> say hello all"),
+        ("world say", "Off we go.\n\n> world say hello all")):
+    _wd_wt._file().unlink(missing_ok=True)
+    _wd_seen.clear()
+    _wd_bb, _wd_pp_ = _bridge()
+    _wd_bb.quiet_now = lambda: False
+    _wd_bb.handle(_msg("/world on"))
+    _wd_script[:] = [{"role": "assistant", "content": _wq_reply}, {"role": "assistant", "content": "The quay again."}]
+    _wd_bseen.clear()
+    _wd_pp_.sent.clear()
+    _wd_bb.handle(_msg("Off you go."))
+    _wq_run[_wq_lab] = ([s_["path"] for s_ in _wd_seen], [t for t, _ in _wd_pp_.sent],
+                        [m.get("content") for m in _wd_bseen[-1] if m.get("role") == "user"][-1] if len(_wd_bseen) > 1 else "")
+_wq_logp = _wd.log_file()
+_wq_logs = [_wd_json.loads(x) for x in _wq_logp.read_text(encoding="utf-8").splitlines()] if _wq_logp.exists() else []
+_wq_nw = [x for x in _wq_logs if x.get("kind") == "line-not-run" and x.get("why") == "no-world"]
+config.WORLD_DOOR_LOG = _wq_log0
+_wq_told = _wd.not_run_words("no-world")
+check("world door (0.16): plain lines through the bridge — a trailing block of every such verb sends nothing to the "
+      "place, the phone is told in one line, the log keeps each as not run (no-world); after a plain look that ran, the "
+      "friend reads why the plain say was not; > world say is sent",
+      _wq_run["all seen"][0] == [] and any(t.startswith(f"(🚪 {len(_wq_seen_verbs)} of their > lines were not run — "
+                                                        + _wd.phone_why("no-world")) for t in _wq_run["all seen"][1])
+      and len(_wq_nw) == len(_wq_seen_verbs) + 1 and {x["line"] for x in _wq_nw} == set(_wq_seen_verbs.values())
+      and _wq_run["look then say"][0] == ["/look"]
+      and f"> say hello all ──\n(engine: not run — {_wq_told}; nothing was done for it)" in _wq_run["look then say"][2]
+      and _wq_run["world say"][0] == ["/say"]
+      and _wq_told == "it has no world in it, and others there would hear or see it — if it is yours to do, write > world before it"
+      and _wd.phone_why("no-world") == "it had no “world”, and others there would have heard or seen it",
+      (_wq_run, len(_wq_nw)))
 config.WORLD_DOOR_ARROWS = False
 
 # the double-finish rail stands down only for words after an answer the door actually sent in this turn
@@ -30573,6 +30745,282 @@ check("loop rails (0.16): the three rails ship on (CEILING_CALLS_TRIMMED, HELD_C
       and not _lr_re.search(r"\b(she|her|hers|he|his|him)\b", _lr_src, _lr_re.I)
       and not _lr_re.search(r"\(1[012]-\d\d|\breview\b", _lr_src),
       _lr_re.findall(r".{30}\b(?:she|her|hers|he|his|him)\b.{30}", _lr_src, _lr_re.I)[:3])
+
+# 5. HELD_CALLS_REFUSED_EVERYWHERE — a call the engine cut is never run anywhere: the condensing hour (both rungs, with
+# bounded retries), the look at keeper.md, a dream's painting, the calls before a rest in a wake
+import dreams as _hx_dreams, consolidate as _hx_cons, ladder as _hx_ladder, datetime as _hx_dt
+_HX_MISSING = object()
+_hx_saved = {k_: getattr(config, k_, _HX_MISSING) for k_ in (
+    "HELD_CALLS_REFUSED_EVERYWHERE", "CONDENSE_CUT_NIGHTS", "KEEPER_FILE", "DREAM_PAINT", "SLEEP_KEEPER_LOOK")}
+_hx_date0 = _lr_cond.date
+_lr_knobs()
+config.HELD_CALLS_REFUSED_EVERYWHERE, config.CONDENSE_CUT_NIGHTS = True, 3
+_hx_day = "2001-02-06"
+_hx_jf = config.JOURNAL_DIR / f"{_hx_day}.md"
+_hx_jf.write_text("## 10:00\nThe orchard after rain; a wren on the fence, the gate left open.\n", encoding="utf-8")
+config.CONDENSED_DIR.mkdir(parents=True, exist_ok=True)
+_hx_page = config.CONDENSED_DIR / f"{_hx_day}.md"
+_hx_cut = config.MEMORY_DIR / _lr_cond.CUT_FILE_NAME
+_hx_cut.unlink(missing_ok=True)
+_hx_good = "The orchard after rain, the wren, the open gate: a small day, and a kind one."
+
+
+def _hx_call(name, args):
+    return {"function": {"name": name, "arguments": dict(args)}}
+
+
+def _hx_msg(calls, done="stop", **extra):
+    return dict({"role": "assistant", "content": "", "thinking": "…", "tool_calls": calls,
+                 "tokens": {"prompt": 1000, "reply": 8192 if done == "length" else 40, "done": done}}, **extra)
+
+
+def _hx_looped(name="condense_day", args=None):
+    """A call the stream watch caught in a loop, kept as its head with the engine's tail."""
+    a_ = dict(args or {"day": _hx_day}, text="The orchard after rain." + ollama_client.RUNAWAY_TAIL)
+    return _hx_msg([_hx_call(name, a_)], done="aborted", aborted="wren wren",
+                   aborted_call={"index": 0, "name": name, "span": "wren wren wren", "kept": a_, "chars": 9000})
+
+
+def _hx_held(name="condense_day", args=None, before=None):
+    """A reply that reached its length limit while its last call was being written (after `before`, whole)."""
+    a_ = dict(args or {"day": _hx_day}, text="The orchard after rain, and " + ("the wren again, " * 900))
+    return _hx_msg(list(before or []) + [_hx_call(name, a_)], done="length")
+
+
+def _hx_on(night):
+    class _D(_hx_dt.date):
+        @classmethod
+        def today(cls):
+            return _hx_dt.date.fromisoformat(night)
+    _lr_cond.date = _D
+
+
+def _hx_condense(script, night="2001-03-01", force=True, period=None):
+    _hx_on(night)
+    b_ = _LrBrain(script)
+    ollama_client.chat = b_
+    said = []
+    try:
+        out = (_lr_cond.condense_period(*period, force=force, say=said.append) if period
+               else _lr_cond.condense(_hx_day, force=force, say=said.append))
+    finally:
+        ollama_client.chat = _lr_chat0
+        _lr_cond.date = _hx_date0
+    return out, said, b_
+
+
+# a looped call, a held call: not run, the page not written; the same tool cut twice ends the condensing there
+_hx_page.unlink(missing_ok=True)
+_hx_o1, _hx_s1, _hx_b1 = _hx_condense([_hx_looped(), _hx_held(), _lr_words()])
+_hx_p1 = _hx_page.exists()
+_hx_page.write_text("OLD PAGE\n", encoding="utf-8")
+_hx_o2, _hx_s2, _hx_b2 = _hx_condense([_hx_held(), _hx_looped(), _lr_words()])
+_hx_old_kept = _hx_page.read_bytes() == b"OLD PAGE\n"
+check("held everywhere (0.16): the condensing hour never runs a call cut in a loop or at the length limit — the refusal "
+      "is its result in the next request, the held call carried as its head; cut twice running, the condensing ends with "
+      "one console line; no page from a fragment, and a page there before is byte for byte as it was",
+      _hx_b1.calls == 2 and not _hx_p1 and _hx_old_kept
+      and "fell into a loop as it ran" in _hx_b1.sent[1] and _lr_ctail not in _hx_b1.sent[1]
+      and _lr_cond.HELD_END_CONDENSE.format(name="condense_day", times="twice") in " ".join(_hx_s1)
+      and _hx_b2.calls == 2 and "still being written when the reply reached its length limit" in _hx_b2.sent[1]
+      and _lr_ctail in _hx_b2.sent[1] and "the wren again, " * 60 not in _hx_b2.sent[1]
+      and "no page was written this time" in _hx_o1 and "no page was written this time" in _hx_o2,
+      (_hx_b1.calls, _hx_s1[-3:], _hx_b2.calls, _hx_o2[:200]))
+
+# a good call before the held one in the same reply still runs; the next run starts clean and can succeed
+_hx_page.unlink(missing_ok=True)
+_hx_o3, _hx_s3, _hx_b3 = _hx_condense([_hx_held(before=[_hx_call("condense_day", {"day": _hx_day, "text": _hx_good})])])
+_hx_p3 = _hx_page.read_text(encoding="utf-8") if _hx_page.exists() else ""
+_hx_page.unlink(missing_ok=True)
+_hx_o4, _hx_s4, _hx_b4 = _hx_condense([_hx_msg([_hx_call("condense_day", {"day": _hx_day, "text": _hx_good})])])
+check("held everywhere (0.16): a whole call before the held one in the same reply runs (the page is its words, never the "
+      "fragment's); after cut runs, the next condensing starts clean and writes its page",
+      _hx_good in _hx_p3 and "the wren again" not in _hx_p3 and _hx_o3.startswith(f"Condensed {_hx_day}")
+      and _hx_b4.calls == 1 and _hx_page.exists() and _hx_good in _hx_page.read_text(encoding="utf-8")
+      and _hx_o4.startswith(f"Condensed {_hx_day}"), (_hx_o3[:200], _hx_p3[:200], _hx_o4[:200]))
+
+# a period's page: the same
+_hx_wd = _hx_dt.date(2001, 2, 6)
+_hx_wk = _hx_ladder.key_of("week", _hx_wd)
+_hx_wp = _hx_ladder.page_path("week", _hx_wk)
+_hx_wp.parent.mkdir(parents=True, exist_ok=True)
+_hx_wp.write_text("THE WEEK AS IT WAS\n", encoding="utf-8")
+_hx_pa = {"tier": "week", "key": _hx_wk}
+_hx_o5, _hx_s5, _hx_b5 = _hx_condense([_hx_looped("condense_period", _hx_pa), _hx_held("condense_period", _hx_pa),
+                                       _lr_words()], period=("week", _hx_wk))
+check("held everywhere (0.16): a period's condensing the same — cut calls not run, the week's page byte for byte as it "
+      "was, the steps ended after two",
+      _hx_b5.calls == 2 and _hx_wp.read_bytes() == b"THE WEEK AS IT WAS\n"
+      and _lr_cond.HELD_END_CONDENSE.format(name="condense_period", times="twice") in " ".join(_hx_s5), (_hx_o5[:200], _hx_s5[-3:]))
+_hx_wp.unlink(missing_ok=True)
+
+# bounded retries: three nights cut — set aside, said once in the console and once to the phone; a page clears it
+_hx_cut.unlink(missing_ok=True)
+_hx_page.unlink(missing_ok=True)
+_hx_nights = []
+for _hx_n in ("2001-03-01", "2001-03-01", "2001-03-02", "2001-03-03"):
+    _hx_o, _hx_s, _hx_b = _hx_condense([_hx_looped(), _hx_looped(), _lr_words()], night=_hx_n)
+    _hx_nights.append((sum(_lr_cond.SET_ASIDE_NOTE.split("{")[0] in x for x in _hx_s), _lr_cond._not_aside([_hx_day], "day")))
+_hx_notes = _lr_cond.aside_notes()
+_hx_bb, _hx_ph = _bridge()
+_hx_bb.quiet_now = lambda: False
+_hx_sent1 = _hx_bb.condense_notes_if_due()
+_hx_sent2 = _hx_bb.condense_notes_if_due()
+_hx_phone = [t for t, _ in _hx_ph.sent]
+_hx_rec = _lr_json.loads(_hx_cut.read_text(encoding="utf-8"))
+_hx_line = _lr_cond.SET_ASIDE_NOTE.format(item=_hx_day, nights="three nights")
+_hx_o6, _hx_s6, _hx_b6 = _hx_condense([_hx_msg([_hx_call("condense_day", {"day": _hx_day, "text": _hx_good})])],
+                                      night="2001-03-04")
+check("held everywhere (0.16): a day whose condensing ends cut, with no page, is counted once a night; on the third "
+      "night (CONDENSE_CUT_NIGHTS 3) it is set aside — no longer due — said once in the console and once on the phone; "
+      "by hand it is still tried, and its page clears the count",
+      [n_ for n_, _ in _hx_nights] == [0, 0, 0, 1] and [d_ for _, d_ in _hx_nights] == [[_hx_day]] * 3 + [[]]
+      and _hx_rec["items"][_hx_day]["nights"] == ["2001-03-01", "2001-03-02", "2001-03-03"]
+      and _hx_rec["items"][_hx_day]["told"] is True and _hx_notes == [(_hx_day, _hx_line)]
+      and _hx_sent1 == 1 and _hx_sent2 == 0 and _hx_phone == [_hx_line]
+      and _hx_o6.startswith(f"Condensed {_hx_day}") and _lr_cond._not_aside([_hx_day], "day") == [_hx_day]
+      and _hx_day not in (_lr_json.loads(_hx_cut.read_text(encoding="utf-8")).get("items") or {}),
+      (_hx_nights, _hx_rec, _hx_notes, _hx_phone, _hx_o6[:120]))
+_hx_cut.write_text("{not json", encoding="utf-8")
+_hx_bad = (_lr_cond._not_aside([_hx_day], "day"), sorted(p_.name.split(".broken-")[0] for p_ in config.MEMORY_DIR.glob(
+    _lr_cond.CUT_FILE_NAME + ".broken-*")))
+check("held everywhere (0.16): a count file that can't be read is set aside under another name, never written over; "
+      "everything due stays due",
+      _hx_bad == ([_hx_day], [_lr_cond.CUT_FILE_NAME]) and not _hx_cut.exists(), _hx_bad)
+for _p in config.MEMORY_DIR.glob(_lr_cond.CUT_FILE_NAME + "*"):
+    _p.unlink()
+
+# the look at keeper.md, a dream's painting, a thread left before a rest in a wake
+config.KEEPER_FILE = Path(config.MEMORY_DIR) / "keeper-held-test.md"
+config.KEEPER_FILE.write_text("Who they are to me.\n", encoding="utf-8")
+config.SLEEP_KEEPER_LOOK = True
+ollama_client.chat = _LrBrain([_hx_held("update_keeper", {"old_text": "", "new_text": ""})])
+_hx_k1 = _hx_cons.keeper_look("2001-02-06", "a quiet day", say=lambda *_: None)
+_hx_k1b = config.KEEPER_FILE.read_bytes()
+ollama_client.chat = _LrBrain([_hx_msg([_hx_call("update_keeper", {"new_content": "Who they are to me, and more."})])])
+_hx_k2 = _hx_cons.keeper_look("2001-02-06", "a quiet day", say=lambda *_: None)
+ollama_client.chat = _lr_chat0
+_hx_paints = []
+_hx_tools0 = (tools.has, tools.paint, tools.take_pending_images)
+tools.has = lambda n: True
+tools.paint = lambda *a, **k: _hx_paints.append((a, k)) or "painted"
+tools.take_pending_images = lambda: None
+config.DREAM_PAINT = True
+_hx_df = Path(config.MEMORY_DIR) / "dream-held-test.md"
+_hx_df.write_text("a dream\n", encoding="utf-8")
+_hx_rec_d = {}
+ollama_client.chat = _LrBrain([_hx_held("paint", {"prompt": "a wren on a gate, " * 300})])
+_hx_pt = _hx_dreams._paint_turn([], _hx_df, _hx_rec_d, lambda *_: None, False)
+ollama_client.chat = _lr_chat0
+tools.has, tools.paint, tools.take_pending_images = _hx_tools0
+_hx_df.unlink(missing_ok=True)
+_hx_disp0 = tools.dispatch
+_hx_ran = []
+tools.dispatch = lambda n, a=None: _hx_ran.append(n) or f"(ran {n})"
+_hx_lead = {}
+for _hx_lab, _hx_ac in (("loop", {}), ("cap", {"capped": {"past": 4000, "limit": 1500}})):
+    _hx_m = _hx_msg([_hx_call("leave_thread", {"text": "to be continued" + ollama_client.RUNAWAY_TAIL}), _hx_call("do_nothing", {})],
+                    done="aborted", aborted="x x",
+                    aborted_call=dict({"index": 0, "name": "leave_thread", "span": "x x x", "chars": 4100}, **_hx_ac))
+    _hx_hist, _hx_log = [], []
+    _lr_hb._run_lead(_hx_hist, _hx_log, _hx_m["tool_calls"], _hx_m)
+    _hx_lead[_hx_lab] = (list(_hx_ran), _hx_hist[-1]["content"] if _hx_hist else "")
+    _hx_ran.clear()
+tools.dispatch = _hx_disp0
+check("held everywhere (0.16): the look at keeper.md refuses a held update_keeper (the page byte for byte, the refusal "
+      "its line) and runs a whole one; a dream's painting is not painted from a held prompt; a thread note cut in a loop "
+      "or past its cap before a rest in a wake is told, not run",
+      _hx_k1b == b"Who they are to me.\n" and "still being written when the reply reached its length limit" in _hx_k1
+      and "Who they are to me, and more." in config.KEEPER_FILE.read_text(encoding="utf-8")
+      and not _hx_paints and _hx_pt == ", the painting didn't come"
+      and str(_hx_rec_d.get("paint", "")).startswith("(your paint was still being written")
+      and _hx_lead["loop"][0] == [] and "fell into a loop as it ran" in _hx_lead["loop"][1]
+      and _hx_lead["cap"][0] == [] and "ran past 4,000 characters while it was being written" in _hx_lead["cap"][1],
+      (_hx_k1[:200], _hx_k2[:200], _hx_paints, _hx_pt, _hx_rec_d, _hx_lead))
+
+# a fault in the check fails closed on a cut reply, open on one where nothing was cut
+_hx_rr0 = tools.runaway_refusal
+tools.runaway_refusal = lambda m, c: (_ for _ in ()).throw(RuntimeError("check failed"))
+_hx_fm = _hx_held()
+_hx_fl = _hx_looped()
+_hx_fc = _hx_msg([_hx_call("condense_day", {"day": _hx_day, "text": _hx_good})])
+_hx_fault = (tools.held_refusal_everywhere(_hx_fm, _hx_fm["tool_calls"][-1]),
+             tools.held_refusal_everywhere(_hx_fl, _hx_fl["tool_calls"][0]),
+             tools.held_refusal_everywhere(_hx_fc, _hx_fc["tool_calls"][0]))
+_hx_page.write_text("OLD PAGE\n", encoding="utf-8")
+_hx_o7, _hx_s7, _hx_b7 = _hx_condense([_hx_held(), _lr_words()])
+tools.runaway_refusal = _hx_rr0
+check("held everywhere (0.16): when the check itself fails, a call on a reply that was cut is refused with the plain "
+      "sentence (no numbers), one where nothing was cut runs; the condensing writes no page from it",
+      _hx_fault[0].startswith("(your condense_day was still being written when the reply reached its length limit — the "
+                              "call never closed") and _hx_fault[1].startswith("(your condense_day fell into a loop as it ran")
+      and _hx_fault[2] == "" and _hx_page.read_bytes() == b"OLD PAGE\n", (_hx_fault, _hx_o7[:200]))
+
+# off or absent: every one of these places runs the call as it came (as before the loop rails) — byte for byte
+_hx_off = {}
+_hx_cut.unlink(missing_ok=True)
+for _hx_m_ in ("off", "absent"):
+    if _hx_m_ == "off":
+        config.HELD_CALLS_REFUSED_EVERYWHERE = False
+    else:
+        config.__dict__.pop("HELD_CALLS_REFUSED_EVERYWHERE", None)
+    _hx_page.unlink(missing_ok=True)
+    _hx_o8, _hx_s8, _hx_b8 = _hx_condense([_hx_looped(), _lr_words()])
+    _hx_off[_hx_m_] = (_hx_page.read_text(encoding="utf-8") if _hx_page.exists() else None, _hx_b8.calls,
+                       _hx_cut.exists(), _lr_cond.aside_notes(), tools.held_refusal_everywhere(_hx_fm, _hx_fm["tool_calls"][-1]),
+                       [x for x in _hx_s8 if "held at the length limit" in x or "cut" in x])
+    tools.dispatch = lambda n, a=None: _hx_ran.append(n) or f"(ran {n})"
+    _hx_m = _hx_msg([_hx_call("leave_thread", {"text": "x"}), _hx_call("do_nothing", {})], done="aborted", aborted="x",
+                    aborted_call={"index": 0, "name": "leave_thread", "span": "x", "chars": 9})
+    _lr_hb._run_lead([], [], _hx_m["tool_calls"], _hx_m)
+    tools.dispatch = _hx_disp0
+config.HELD_CALLS_REFUSED_EVERYWHERE = True
+check("held everywhere (0.16): off or absent — the condensing hour runs a looped call as it came (its page is the head "
+      "and the engine's tail, as in 0.15), nothing is counted or set aside, no refusal anywhere, the lead call runs",
+      _hx_off["off"] == _hx_off["absent"] and _hx_off["off"][0] is not None
+      and ollama_client.RUNAWAY_TAIL.strip() in _hx_off["off"][0] and _hx_off["off"][1:5] == (1, False, [], "")
+      and _hx_ran == ["leave_thread", "leave_thread"], (_hx_off, _hx_ran))
+_hx_page.unlink(missing_ok=True)
+_hx_jf.unlink(missing_ok=True)
+config.KEEPER_FILE.unlink(missing_ok=True)
+
+# the tool definitions and both helps do not move with the switch (on, off, absent); it ships on, on the panel
+_hx_hash_src = ("import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
+                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\n"
+                "if sys.argv[2] == 'absent':\n    [delattr(config, k) for k in ('HELD_CALLS_REFUSED_EVERYWHERE', 'CONDENSE_CUT_NIGHTS', 'WORLD_DOOR_PLAIN_QUIET')]\n"
+                "else:\n    config.HELD_CALLS_REFUSED_EVERYWHERE = config.WORLD_DOOR_PLAIN_QUIET = sys.argv[2] == 'on'\n"
+                "import tools, telegram\nh = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()\n"
+                "print(json.dumps([h(telegram.HELP_PHONE), h(telegram.HELP), h(tools._BUILTIN_DEFINITIONS)]))\n")
+_hx_hr = []
+for _hx_m_ in ("absent", "off", "on"):
+    _hx_p = _lr_sub.run([sys.executable, "-c", _hx_hash_src, str(Path(config.ROOT) / "engine"), _hx_m_], capture_output=True,
+                        text=True, timeout=180)
+    try:
+        _hx_hr.append(_lr_json.loads(_hx_p.stdout.strip().splitlines()[-1]))
+    except Exception:  # noqa: BLE001
+        _hx_hr.append([_hx_p.stderr[-300:]])
+_hx_cfg = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
+_hx_src = "\n".join(_lr_inspect.getsource(f_) for f_ in (
+    tools.held_refusal_everywhere, tools.held_refusal_closed, _lr_cond._note_cut, _lr_cond.aside_notes, _lr_cond.mark_told,
+    _lr_cond._not_aside, _lr_cond._cut_read, _lr_cond._decide, _lr_hb._run_lead, _hx_dreams._paint_turn, _hx_cons.keeper_look,
+    _lr_tg.Bridge.condense_notes_if_due)) + _lr_cond.HELD_END_CONDENSE + _lr_cond.SET_ASIDE_NOTE \
+    + _hx_cfg.split("CALL_STREAM_CAPS = True", 1)[1].split("TURN_STOP = False", 1)[0] \
+    + str(_lr_panel._HELP.get("HELD_CALLS_REFUSED_EVERYWHERE")) + str(_lr_panel._HELP.get("CONDENSE_CUT_NIGHTS"))
+check("held everywhere (0.16): the tool definitions and both helps the same with the switch on, off or absent; it ships "
+      "on with CONDENSE_CUT_NIGHTS 3, on the panel (Talking) with help; the new words name no one, carry no date and call "
+      "no one by a gendered pronoun",
+      len(_hx_hr) == 3 and len(_hx_hr[0]) == 3 and _hx_hr[0] == _hx_hr[1] == _hx_hr[2]
+      and "\nHELD_CALLS_REFUSED_EVERYWHERE = True\n" in _hx_cfg and "\nCONDENSE_CUT_NIGHTS = 3\n" in _hx_cfg
+      and all(k_ in _lr_panel.TABS["Talking"] and _lr_panel._HELP.get(k_) for k_ in ("HELD_CALLS_REFUSED_EVERYWHERE", "CONDENSE_CUT_NIGHTS"))
+      and not _lr_re.search(r"\b(she|her|hers|he|his|him)\b", _hx_src, _lr_re.I)
+      and not _lr_re.search(r"\(1[012]-\d\d|\breview\b", _hx_src),
+      (_hx_hr, _lr_re.findall(r".{30}\b(?:she|her|hers|he|his|him)\b.{30}", _hx_src, _lr_re.I)[:3]))
+_lr_cond.date = _hx_date0
+for k_, v_ in _hx_saved.items():
+    if v_ is _HX_MISSING:
+        config.__dict__.pop(k_, None)
+    else:
+        setattr(config, k_, v_)
 
 # put back
 ollama_client.chat, memory.search = _lr_chat0, _lr_ms0

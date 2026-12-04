@@ -2532,6 +2532,80 @@ def _trailing(reply) -> set[str]:
     return {worldtrip.action_lines(x)[0] for x in block if worldtrip.action_lines(x)}
 
 
+# WORLD_DOOR_PLAIN_QUIET: a plain line — one in the trailing block, without `world` — runs when its first word is a verb
+# the door knows. Two faults without it: the trailing block was told by the line's TEXT, so an identical > line earlier
+# in the reply (a quotation) ran too; and a closing quotation that begins with an everyday verb ran — `> Say it again`
+# would be said aloud in a public place. With it, the trailing block is told by POSITION, and a plain line whose verb
+# leaves the friend's words or marks with others, or in the world, is not run without `world`: they are told so
+# ("no-world"). `> world …`, the tool, and plain lines that only look or move are as before. False: as before.
+SEEN_BY_OTHERS = frozenset({
+    "say",           # their words, aloud, to everyone in the place
+    "speak",         # their words to a resident, who answers and remembers them
+    "mark",          # writes a mark that stays in the place for others to read
+    "retract_mark",  # takes a mark of theirs away from where others read it
+    "make",          # makes a thing of their own and leaves it for others (an answer to someone's tells them)
+    "give",          # hands a thing to someone — the keeper, family, another visitor
+    "postcard",      # sends a card into someone's box
+    "sign_book",     # writes their name in a visitors' book others read
+    "drop",          # leaves a thing in the place, where others find it
+    "plant",         # plants a seed that stays in the place's ground
+    "music",         # plays a tune that others in the place hear
+    "table",         # makes a move in a game others at the table see
+    "pitch_in",      # adds their work to shared work others see
+    "answer",        # writes their answers into a course's record
+    "santa",         # the festival's giving — something of theirs goes to someone
+    "play",          # a cabinet keeps its best score in lights, and some games are played against others
+    "wear",          # what they wear is what others there see of them
+    "step_in",       # brings the keeper in beside them, where others see and hear the keeper
+})
+
+
+def plain_quiet_on() -> bool:
+    return bool(getattr(config, "WORLD_DOOR_PLAIN_QUIET", False))
+
+
+def _needs_world(verb: str) -> bool:
+    """A plain line with this verb is not run without `world`: a verb in SEEN_BY_OTHERS, or one added to
+    WORLD_DOOR_VERBS that the table does not know (what it does is not known here; its words go as they are)."""
+    return verb in SEEN_BY_OTHERS or (verb not in VERBS and verb not in NEVER)
+
+
+def _trailing_at(reply, lines: list) -> set[int]:
+    """The places in `lines` (action_lines of the reply) of the > lines that are physically in the trailing block — the
+    last run of consecutive > rows with nothing but blank rows after it (think blocks out, fences as action_lines keeps
+    them). Raises when what it finds does not agree with action_lines (the caller then tells the block by text, as
+    before)."""
+    text = worldtrip._THINK_RE.sub("", str(reply or ""))
+    m = worldtrip._THINK_OPEN_RE.search(text)
+    if m:
+        text = text[:m.start()]
+    rows = text.splitlines()
+    end = len(rows)
+    while end and not rows[end - 1].strip():
+        end -= 1
+    start = end
+    while start and rows[start - 1].strip().startswith(">"):
+        start -= 1
+    n, i, fenced = 0, -1, False
+    at: set[int] = set()
+    for k, raw in enumerate(rows):
+        s_ = raw.strip()
+        if s_.startswith("```"):
+            fenced = not fenced
+            continue
+        if fenced or not s_.startswith(">"):
+            continue
+        if not (s_.startswith(">>") or s_[1:].strip()):
+            continue  # action_lines leaves out a bare >
+        i += 1
+        if start <= k < end:
+            at.add(i)
+        n += 1
+    if n != len(lines):
+        raise ValueError("the > lines found do not match")
+    return at
+
+
 def arrow_lines(reply, cut: bool = False) -> tuple[list[dict], int]:
     """The friend's > lines in the reply, in order:
     [{"line": the action (no >, no world), "kind": "run" | "cut", "plain": True for one without `world`}], and the other
@@ -2551,8 +2625,16 @@ def arrow_lines(reply, cut: bool = False) -> tuple[list[dict], int]:
         tail = _trailing(reply)
     except Exception:  # noqa: BLE001
         return [], 0
+    quiet, at = plain_quiet_on(), None
+    if quiet:  # WORLD_DOOR_PLAIN_QUIET: the trailing block by position; in doubt, by text as before
+        try:
+            at = _trailing_at(reply, lines)
+            if any(lines[j] not in tail for j in at):
+                at = None
+        except Exception:  # noqa: BLE001
+            at = None
     ok = allowed()
-    for s_ in lines:
+    for j, s_ in enumerate(lines):
         if s_.startswith(">>"):
             others += 1
             continue
@@ -2561,8 +2643,14 @@ def arrow_lines(reply, cut: bool = False) -> tuple[list[dict], int]:
             out.append({"line": _WORLD_WORD.sub("", rest, count=1).strip(), "kind": "run"})
             continue
         v = _first_verb(rest)
-        if s_ in tail and rest and v and (v in ok or v in NEVER):
+        if (j in at if at is not None else s_ in tail) and rest and v and (v in ok or v in NEVER):
             out.append({"line": rest, "kind": "run", "plain": True})
+            if quiet:
+                try:
+                    if _needs_world(v):
+                        out[-1]["no_world"] = True  # WORLD_DOOR_PLAIN_QUIET: their words would reach others: not run
+                except Exception:  # noqa: BLE001
+                    pass
         else:
             others += 1
     runs = [e for e in out if e["kind"] == "run"]
@@ -2614,6 +2702,8 @@ def not_run_words(why) -> str:
         "stumbled": "the door stumbled on it — it is not known whether it was done; look shows how things stand",
         "cut": "your reply may have been cut short at this line, so it was not run",
         "echo": f"it repeats a line that {worldtrip.name()} showed you — if it is your own wish, call the tool for it",
+        "no-world": ("it has no world in it, and others there would hear or see it — if it is yours to do, write "
+                     "> world before it"),  # WORLD_DOOR_PLAIN_QUIET
     }.get(w, "the door was closed before it")
 
 
@@ -2709,6 +2799,11 @@ def run_lines(entries: list, sent: list | None = None, stop: str = "", shown=Non
             if log_on():
                 door_log({"kind": "line-not-run", "session": session, "line": ln, "why": "echo"})
             continue
+        if e.get("no_world"):  # WORLD_DOOR_PLAIN_QUIET: a plain line whose words would reach others: not run
+            items.append({"line": ln, "state": "not-run", "why": "no-world"})
+            if log_on():
+                door_log({"kind": "line-not-run", "session": session, "line": ln, "why": "no-world"})
+            continue
         if not stop:
             why = _closed_now()
             if why:
@@ -2783,7 +2878,8 @@ def phone_why(why) -> str:
             "closed:carried": "the trip is carried by hand now",
             "stumbled": "the door stumbled — not known whether it was done",
             "cut": "their reply may have been cut short at that line",
-            "echo": "it repeated a line the world showed them"}.get(str(why or "") if isinstance(why, str) else "",
+            "echo": "it repeated a line the world showed them",
+            "no-world": "it had no “world”, and others there would have heard or seen it"}.get(str(why or "") if isinstance(why, str) else "",
                                                                          "the door was closed")
 
 

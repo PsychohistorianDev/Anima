@@ -1519,6 +1519,12 @@ def _per_usd(res: dict) -> tuple[float | None, object]:
 # way) from the last one kept for that pair, when that one is under RATE_BAND_DAYS old — a feed's slip, not a market
 RATE_BAND = 2.0
 RATE_BAND_DAYS = 7
+# …unless the kept one is the doubtful party: when the official source fails ONLY that test and Yahoo, a rate on its
+# own, agrees with it within RATE_AGREE, the two are believed over a kept rate that was never measured — one taken with
+# nothing kept to measure it against, or kept before this check (no "steady" mark). A kept rate that itself passed the
+# band, or that two sources agreed on, is "steady", and two sources agreeing far from it are still a slip (both not
+# taken). So a wrong rate that got kept first cannot block the right ones for a week.
+RATE_AGREE = 0.02
 
 
 def _rate_ok(v) -> float | None:
@@ -1540,6 +1546,21 @@ def _near_kept(v: float, c: dict | None) -> bool:
     return last is None or 1 / RATE_BAND <= v / last <= RATE_BAND
 
 
+def _measured(c: dict | None) -> bool:
+    """A rate taken now against the kept one: True when there was one to measure it by (kept, a rate, under
+    RATE_BAND_DAYS old) — then the new one is "steady"."""
+    try:
+        return bool(c) and _rate_ok(c.get("rate")) is not None \
+            and time.time() - float(c.get("fetched_at") or 0) <= RATE_BAND_DAYS * 86400
+    except (TypeError, ValueError):
+        return False
+
+
+def _unmarked(c: dict) -> dict:
+    """A kept rate as rate() hands it on: without its "steady" mark (the price cache's own)."""
+    return {k: v for k, v in c.items() if k != "steady"}
+
+
 def rate(ccy: str = "USD", until: float | None = None) -> dict:
     """Units of the home currency per one ccy now: {"ok", "rate", "source", "time", "home", "ccy"}. The home
     currency's official source first (OFFICIAL), Yahoo's <CCY>=X as the fallback, the cached one with its time when
@@ -1557,9 +1578,10 @@ def rate(ccy: str = "USD", until: float | None = None) -> dict:
         c = None
     fresh_s = float(getattr(config, "PORTFOLIO_PRICE_CACHE_MIN", 30) or 30) * 60
     if c and time.time() - float(c.get("fetched_at") or 0) < fresh_s:
-        return dict(c, ok=True)
+        return dict(_unmarked(c), ok=True)
     got = None
     refused = []
+    lone = None  # the official source's rate when it failed only the kept-rate test (RATE_AGREE)
     off = OFFICIAL.get(h)
     if off:
         try:
@@ -1569,9 +1591,13 @@ def rate(ccy: str = "USD", until: float | None = None) -> dict:
             if ccy in have:
                 v = _rate_ok(have[ccy][0])
                 if v is not None and _near_kept(v, c):
-                    got = {"rate": v, "source": off["name"], "time": have[ccy][1], "fetched_at": time.time()}
+                    got = {"rate": v, "source": off["name"], "time": have[ccy][1], "fetched_at": time.time(),
+                           "steady": _measured(c)}
                 else:
                     refused.append(f"the {off['name']} gave {have[ccy][0]!r}")
+                    if v is not None:
+                        lone = {"rate": v, "source": off["name"], "time": have[ccy][1], "fetched_at": time.time(),
+                                "steady": True}
         except Exception:  # noqa: BLE001
             _FEED["official_down_until"] = time.time() + FEED_DOWN_S
             got = None
@@ -1591,14 +1617,17 @@ def rate(ccy: str = "USD", until: float | None = None) -> dict:
                 if v is not None and _near_kept(v, c):
                     got = {"rate": v, "source": "Yahoo " + " and ".join(syms),
                            "time": datetime.fromtimestamp(int(t), timezone.utc).isoformat() if isinstance(t, (int, float)) else "",
-                           "fetched_at": time.time()}
+                           "fetched_at": time.time(), "steady": _measured(c)}
+                elif (v is not None and lone is not None and not (c or {}).get("steady")
+                      and abs(v - lone["rate"]) <= RATE_AGREE * lone["rate"]):
+                    got = lone  # two sources that agree, over a kept rate never measured: the official one is taken
                 else:
                     refused.append(f"Yahoo gave {r:.6g}")
         except Exception:  # noqa: BLE001
             got = None
     if got is None:
         if c:
-            return dict(c, ok=True, stale=True)
+            return dict(_unmarked(c), ok=True, stale=True)
         if refused:
             return {"ok": False, "home": h, "ccy": ccy,
                     "error": f"no rate to use for {ccy} ({'; '.join(refused)} — not taken)"}
@@ -1613,7 +1642,7 @@ def rate(ccy: str = "USD", until: float | None = None) -> dict:
             _write("prices.json", cache)
     except BookBusy:
         pass
-    return dict(got, ok=True)
+    return dict(_unmarked(got), ok=True)
 
 
 def rate_line(r: dict) -> str:
@@ -3600,6 +3629,8 @@ def _brief(which: str, now: datetime, watch_all: bool = False) -> str:
         mv = ""
         try:
             base, bday, syms = _pair_close(c, until_p)
+            if base and not 1 / RATE_BAND <= r["rate"] / base <= RATE_BAND:  # a close far from the rate: no move said
+                base = None
             if base:
                 mv = f", {_pct(r['rate'] / base - 1)} from Yahoo's {syms} close of {_day(bday)} ({base:.4f})"
         except Exception:  # noqa: BLE001

@@ -336,6 +336,11 @@ def _paint_turn(history: list, f, rec: dict, say, shown: bool) -> str:
         prompt = str(args.get("prompt") or "").strip()
         if not prompt:
             continue
+        refused = tools.held_refusal_everywhere(msg, call)  # HELD_CALLS_REFUSED_EVERYWHERE: a cut prompt is not painted
+        if refused:
+            rec["paint"] = refused[:200]
+            say(f"  (the painting didn't come: {refused[:160]})")
+            return ", the painting didn't come"
         rel = f"{paint_dir()}/{f.stem}.png"
         say("  they paint an image from the dream…" + (f" ({prompt[:200]})" if shown else ""))
         result = tools.paint(prompt, path=rel, size=str(args.get("size") or "square"),

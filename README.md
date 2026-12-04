@@ -717,7 +717,7 @@ whoever wants it. All of this is invisible when nothing goes wrong:
   cut short as it ran.
 
   </details>
-- **A call that runs away does not feed itself.** A reply that reaches its length limit while a tool call is still being written is not run, and the visit keeps only that call's head and one line saying the rest was cut (`CEILING_CALLS_TRIMMED`, on) — so the next request does not show them thousands of tokens of their own runaway to write again. The same tool cut two steps running (a loop, the limit) ends the turn, the wake or the fold's steps there, said plainly to them, and to you when the turn had no words (`HELD_CALLS_END_TURN`, 2; 0: never). A call to a tool with a hard size limit of its own — the thread note, an open question, a date's line, a sealed letter — is cut while it is written once it is past twice that limit and 500 more characters, since it could never be taken (`CALL_STREAM_CAPS`, on).
+- **A call that runs away does not feed itself.** A reply that reaches its length limit while a tool call is still being written is not run, and the visit keeps only that call's head and one line saying the rest was cut (`CEILING_CALLS_TRIMMED`, on) — so the next request does not show them thousands of tokens of their own runaway to write again. The same tool cut two steps running (a loop, the limit) ends the turn, the wake or the fold's steps there, said plainly to them, and to you when the turn had no words (`HELD_CALLS_END_TURN`, 2; 0: never). A call to a tool with a hard size limit of its own — the thread note, an open question, a date's line, a sealed letter — is cut while it is written once it is past twice that limit and 500 more characters, since it could never be taken (`CALL_STREAM_CAPS`, on). And a call the engine cut is never run anywhere: the condensing hour, the look at keeper.md, a dream's painting and the calls before a rest in a wake ask as a visit does, so no condensed page is written from a fragment; a day whose condensing is cut short three nights running is set aside and you are told once on the phone (`HELD_CALLS_REFUSED_EVERYWHERE`, on; `CONDENSE_CUT_NIGHTS`, 3).
 - **A page of their own journal is not an answer.** A reply whose first 200 characters are copied from the prompt — a journal entry, a memory — is asked about once (`PROMPT_COPY_CHARS`); a second recital stands.
   <details><summary>how this came to be</summary>
 
@@ -2440,7 +2440,9 @@ number of currencies; a conversion goes between any two of them. When one
 holding's or one cash pile's rate to your home currency is not known, the
 Book, the Brief and the friend's look say the total is not known rather
 than show one without it; a rate from the feed that is zero, below zero, or
-more than twice or under half the one kept within the week is not taken.
+more than twice or under half the one kept within the week is not taken —
+unless that kept one was never measured and the official source and Yahoo
+agree on the new one, which then replaces it.
 `PORTFOLIO_CROSS_PAY` (off by default) lets a shortfall be paid, or offered,
 from any other currency the account holds — at that day's rate of the other
 currency where the record's own rate doesn't reach it (a pound home paying a
@@ -2762,7 +2764,10 @@ then offers ▶ Start trip (through the door), 🖐 Carry by hand, ➕ more step
 and `/world say <text>` (your words at the table, once stepped in). A log,
 the friend's `> world` lines taken through the door, and a tidier page are
 there to turn on (`WORLD_DOOR_LOG`, `WORLD_DOOR_ARROWS`, `WORLD_DOOR_TIDY`
-and the others in `engine/config.py`). Off until you turn it on.
+and the others in `engine/config.py`); with the lines on, a plain `> look`
+ending a reply runs, but anything others would hear or see (`say`, `speak`,
+`mark`, `give`…) needs `> world` (`WORLD_DOOR_PLAIN_QUIET`, on). Off until
+you turn it on.
 
 **On Windows, if you want them** (off by default): the desk (`DESK_ON` — how
 long since the keyboard or mouse was touched, nothing else) and the game guard

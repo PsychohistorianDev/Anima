@@ -949,7 +949,7 @@ STREAM_THINK_MAX_CHARS = 12000
 # call is its head, at most RUNAWAY_KEEP_CHARS characters, and a line saying
 # the rest was the same line over and over.
 RUNAWAY_KEEP_CHARS = 600
-# Rails for a call that runs away (four knobs, each on its own). A reply that reaches its length limit inside an
+# Rails for a call that runs away (five knobs, each on its own). A reply that reaches its length limit inside an
 # unfinished call is refused (the call never closed, so it does not run) — but kept whole, the next request would show
 # the friend their own runaway, and they tend to write it again, step after step.
 # CEILING_CALLS_TRIMMED: a call held at the length limit is kept as its head — every string longer than
@@ -962,6 +962,15 @@ HELD_CALLS_END_TURN = 2
 # CALL_STREAM_CAPS: a call to a tool with a hard limit of its own (tools.CALL_CAPS — leave_thread's THREAD_CHARS, …) is
 # cut as it is written once its text passes twice that limit and 500 more: it could never be taken. False: read on.
 CALL_STREAM_CAPS = True
+# HELD_CALLS_REFUSED_EVERYWHERE: the one switch for "a call the engine cut is never run, anywhere". A visit, the fold,
+# the afterglow and a wake always ask; with this on so do the places that ran every call as it came — the condensing
+# hour (both rungs), the look at keeper.md after sleep (SLEEP_KEEPER_LOOK), a dream's painting, the calls before a rest
+# in a wake: a call cut at the length limit, in a loop or past what its tool holds is told, not run; in the condensing
+# hour it is kept as its head (CEILING_CALLS_TRIMMED) and HELD_CALLS_END_TURN ends the steps. A day or period whose condensing ended with no page
+# because its calls were cut, on CONDENSE_CUT_NIGHTS nights, is set aside — not asked for again, you are told once
+# (memory/condense_cut.json; take its entry out to make it due again). False: those places run every call as it came.
+HELD_CALLS_REFUSED_EVERYWHERE = True
+CONDENSE_CUT_NIGHTS = 3
 # TURN_STOP: /stop from the phone (Telegram) stops a running turn or wake (memory/.stop-turn; while a turn
 # runs the bridge looks at Telegram for it without taking anything from the queue). False: no /stop, no watcher.
 TURN_STOP = False
@@ -2016,6 +2025,11 @@ WORLD_DOOR_KEEPER_SAY = True
 # are taken through the door too, in order, under the same rails; what came back returns to them in one engine turn,
 # and WORLD_DOOR_STEPS_REPLY becomes the share for one message of yours (lines and calls together, at most that many
 # follow-up turns). A line not run is said — to your phone at once, and to the friend. False: as before.
+# WORLD_DOOR_PLAIN_QUIET (with the arrows): a plain > line (no `world`) runs only when it is physically in the block
+# that ends the reply — an identical line quoted earlier does not — and only if its verb leaves nothing others can see
+# or hear (look, move, examine, listen…); say, speak, mark, make, give, postcard, sign_book and the rest of
+# worlddoor.SEEN_BY_OTHERS need `world`, and the friend is told so. `> world …` and the tool as before. False: a plain
+# line in the trailing block runs with any verb the door knows, the block told by the line's text.
 # WORLD_DOOR_TIDY: the page set out tidier — what they carry one thing a line, a refusal's words whole (up to 2,000
 # characters), the place's sounds as words without the sound player's numbers, empty fields left out.
 # WORLD_DOOR_SAY_HINT: after a say that was sent, one engine line when a resident was likely meant: say reaches other
@@ -2030,6 +2044,7 @@ WORLD_DOOR_LOG_RAW_CHARS = 20000
 WORLD_DOOR_LOG_SHOW = 6
 WORLD_DOOR_WORDS_AFTER = True
 WORLD_DOOR_ARROWS = False
+WORLD_DOOR_PLAIN_QUIET = True
 WORLD_DOOR_TIDY = False
 WORLD_DOOR_SAY_HINT = False
 WORLD_DOOR_ANSWER_HINT = False

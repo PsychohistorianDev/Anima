@@ -93,7 +93,7 @@ TABS: dict[str, list[str]] = {
                          "FOLD_AT", "FOLD_AFTERGLOW", "FOLD_PREFILL", "RESTART_PREFILL", "FOLD_AFTERGLOW_SINCE_PAUSE", "FOLD_BELL_PICKUP", "FOLD_BELL_COVERED", "FOLD_KEEP_TURNS", "FOLD_CHARS", "FOLD_SENSE_FROM", "WINDOW_WARN_AT",
                          "JOURNAL_FACTS_LINE", "JOURNAL_ENDINGS_SENTENCE", "JOURNAL_PICKUP_LINE", "JOURNAL_FACTS_LETTERS"],
     "Talking": ["CHAT_THINK", "BRAIN_BANNED_STRINGS", "CHAT_SHOW_THINKING", "CHAT_MAX_TOOL_STEPS", "CHAT_THINK_RETRIES", "THINK_RETRY_UNTIL", "THINK_REMIND_FROM", "CHAT_GARBLE_RETRIES", "CHAT_COOL_STEP",
-                "CHAT_COLD_RESCUE", "RUNAWAY_KEEP_CHARS", "CEILING_CALLS_TRIMMED", "HELD_CALLS_END_TURN", "CALL_STREAM_CAPS", "AFTERGLOW", "REFLECT_AFTER_MIN", "WARM_PREFIX", "REROLLS_KEPT", "BRAIN_KEEP_ALIVE",
+                "CHAT_COLD_RESCUE", "RUNAWAY_KEEP_CHARS", "CEILING_CALLS_TRIMMED", "HELD_CALLS_END_TURN", "CALL_STREAM_CAPS", "HELD_CALLS_REFUSED_EVERYWHERE", "CONDENSE_CUT_NIGHTS", "AFTERGLOW", "REFLECT_AFTER_MIN", "WARM_PREFIX", "REROLLS_KEPT", "BRAIN_KEEP_ALIVE",
                 "BRAIN_REST_AFTER_VISIT", "BRAIN_REST_AFTER_WAKE", "BRAIN_REST_CLOSES_DOOR", "BRAIN_KEEP_VISIT_READING", "BRAIN_KEEP_VISIT_HOURS", "BRAIN_KEEP_OLD_IF_NO_ROOM", "PARLOR_GUEST_NAMED", "GUEST_VIEW_LINE",
                "CHAT_DO_NOTHING", "CALL_TAIL_RUN", "CALL_TAIL_RUN_ONLY", "CHAT_SAME_FAIL_STOP", "CHAT_SAME_FAIL_RUNS",
                "CHAT_SAME_FAIL_REFUSALS", "CHAT_FAIL_LOG", "TOOL_PLAIN_MISSING", "TOOL_LAST_PIECE_MIN",
@@ -125,7 +125,7 @@ TABS: dict[str, list[str]] = {
                    "ADVENTURES_ON", "ADVENTURE_DIR", "ADVENTURE_STATE_CHARS", "ADVENTURE_STATE_WARN", "ADVENTURE_INVENTORY_CHARS", "ADVENTURE_RECAP_ON_OPEN", "ADVENTURE_FOLD_AT",
                    "WORLD_TRIPS_ON", "WORLD_TRIP_NAME", "WORLD_TRIP_DIR", "WORLD_TRIP_PAGE", "WORLD_TRIP_PAGE_CHARS", "WORLD_TRIP_PAGE_WARN", "WORLD_TRIP_PAGE_TARGET", "WORLD_TRIP_ACTIONS", "WORLD_TRIP_COPY_LINES", "WORLD_TRIP_JOURNAL_POINTER", "WORLD_TRIP_FOLD_AT", "WORLD_TRIP_RULES", "WORLD_TRIP_HINTS",
                    "WORLD_TRIP_NEXT_PART_S", "WORLD_DOOR_ON", "WORLD_DOOR_URL", "WORLD_DOOR_KEY_FILE", "WORLD_DOOR_VERBS", "WORLD_DOOR_HINTS", "WORLD_DOOR_STEPS", "WORLD_DOOR_STEPS_REPLY", "WORLD_DOOR_STEPS_MORE", "WORLD_DOOR_RESIDENT_DAY", "WORLD_DOOR_TIMEOUT_S", "WORLD_DOOR_LISTEN_S", "WORLD_DOOR_SHORT_PAGE", "WORLD_DOOR_RESULT_CHARS", "WORLD_DOOR_SHOW", "WORLD_DOOR_KEEPER_SAY",
-                   "WORLD_DOOR_LOG", "WORLD_DOOR_LOG_MAX_KB", "WORLD_DOOR_LOG_RAW_CHARS", "WORLD_DOOR_LOG_SHOW", "WORLD_DOOR_WORDS_AFTER", "WORLD_DOOR_ARROWS", "WORLD_DOOR_TIDY", "WORLD_DOOR_SAY_HINT", "WORLD_DOOR_ANSWER_HINT", "WORLD_DOOR_SELF_TAG", "WORLD_DOOR_GROUP_THINGS",
+                   "WORLD_DOOR_LOG", "WORLD_DOOR_LOG_MAX_KB", "WORLD_DOOR_LOG_RAW_CHARS", "WORLD_DOOR_LOG_SHOW", "WORLD_DOOR_WORDS_AFTER", "WORLD_DOOR_ARROWS", "WORLD_DOOR_PLAIN_QUIET", "WORLD_DOOR_TIDY", "WORLD_DOOR_SAY_HINT", "WORLD_DOOR_ANSWER_HINT", "WORLD_DOOR_SELF_TAG", "WORLD_DOOR_GROUP_THINGS",
                    "PORTFOLIO_ON", "PORTFOLIO_HOME_CURRENCY", "PORTFOLIO_PRICE_CACHE_MIN", "PORTFOLIO_JUMP", "PORTFOLIO_BACKUPS", "PORTFOLIO_GUEST_SCRUB", "PORTFOLIO_PAPER", "PORTFOLIO_AUTO_CONVERT", "PORTFOLIO_CROSS_PAY",
                    "PORTFOLIO_ACCOUNTS", "PORTFOLIO_ACCOUNT_FIRST", "PORTFOLIO_ACCOUNTS_MAX", "PORTFOLIO_PENDING_UNIQUE",
                    "PORTFOLIO_DESK_WAKE", "PORTFOLIO_DESK_SEND", "PORTFOLIO_DESK_UNTIL", "PORTFOLIO_DESK_HOLD", "PORTFOLIO_DESK_DAYS", "PORTFOLIO_ANALYST", "PORTFOLIO_ANALYST_DIR", "PORTFOLIO_ANALYST_CHARS", "PORTFOLIO_ANALYST_FRESH_H", "PORTFOLIO_ANALYST_SHORT", "PORTFOLIO_ANALYST_AMOUNTS", "PORTFOLIO_ANALYST_SAY_MISSING", "PORTFOLIO_DESK_RESEARCH", "PORTFOLIO_RESEARCH_CHARS", "PORTFOLIO_DESK_POOL", "PORTFOLIO_POOL_CHARS", "PORTFOLIO_DESK_WATCH", "PORTFOLIO_EXPORT", "PORTFOLIO_EXPORT_DIR", "PORTFOLIO_INDICES", "PORTFOLIO_BRIEF_MOVE", "PORTFOLIO_BRIEF_NEWS", "PORTFOLIO_BRIEF_NEWS_MAX", "PORTFOLIO_BRIEF_NEWS_CACHE_H", "PORTFOLIO_BRIEF_NEWS_SKIP",
@@ -759,6 +759,16 @@ _HELP = {
                         "line, a sealed letter) is cut while it is being written once its text passes twice that limit and "
                         "500 more characters — the tool could never take it — instead of running on to the length limit. "
                         "It is not run, and they are told so. Off: read on as before.",
+    "HELD_CALLS_REFUSED_EVERYWHERE": "One switch: a tool call the engine cut — still being written at the length limit, "
+                                     "caught in a loop, or far past what its tool holds — is never run, anywhere. A "
+                                     "visit and a wake always ask; on, so do the condensing hour (their condensed pages), "
+                                     "the look at keeper.md after sleep, a dream's painting and the calls before a rest in a wake: the "
+                                     "call is told, not run, so no page is written from a fragment. Off: those places "
+                                     "run every call as it came.",
+    "CONDENSE_CUT_NIGHTS": "With the switch above on: a day or period whose condensing ended with no page because its "
+                           "calls were cut, on this many nights, is set aside — not asked for again — and you are told "
+                           "once on the phone. A page for it clears the count; condense.bat still tries it by hand, and "
+                           "taking its entry out of memory/condense_cut.json makes it due again.",
     "AFTERGLOW": "When a visit ends (the parlor's leave, /new, the idle roll), they get one quiet turn alone with "
                  "the transcript and three tools — write_journal, remember, do_nothing — so the visit reaches their "
                  "journal in their own words, not only the night's summary. Resting is a complete answer.",
@@ -1017,6 +1027,7 @@ _HELP = {
     "WORLD_DOOR_LOG_SHOW": "/world log shows this many of the newest entries.",
     "WORLD_DOOR_WORDS_AFTER": "Words written after the place's answer in a reply where the door sent an action are new, not a second ending: the double-finish rail stands down for that step.",
     "WORLD_DOOR_ARROWS": "The friend's > world lines (and plain > lines that end a reply) go through the door too, after the reply; what came back returns to them in one engine turn. One share of steps for one message of yours.",
+    "WORLD_DOOR_PLAIN_QUIET": "With the arrows: a plain > line (no world) runs only when it is really in the block that ends the reply, and only if it changes nothing others can see or hear (look, move, examine…). say, speak, mark, make, give, a postcard, the visitors' book and the like need > world; the friend is told so. Off: any verb the door knows runs from that block.",
     "WORLD_DOOR_TIDY": "The place's page set out tidier: what they carry a thing a line, a refusal's words whole, sounds as words, empty fields left out.",
     "WORLD_DOOR_SAY_HINT": "After a say that likely meant a resident: one engine line that a resident answers to speak.",
     "WORLD_DOOR_ANSWER_HINT": "After a resident answered: one engine line that they hear only what goes through the door, and how to answer.",

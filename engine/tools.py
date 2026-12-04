@@ -7803,6 +7803,48 @@ def runaway_refusal(msg: dict, call: dict) -> str:
             "Say it once, plainly, and call it again)")
 
 
+def held_refusal_everywhere(msg: dict, call: dict) -> str:
+    """HELD_CALLS_REFUSED_EVERYWHERE: runaway_refusal for the places that ran a call without asking it — the condensing
+    hour (both rungs), the keeper's look, a dream's painting, the calls before a rest in a wake. "" with the knob off or
+    absent, and for any call runaway_refusal lets run. A fault in the check fails CLOSED when the message says the reply
+    ended at its length limit or the engine cut a call: the call is refused, never run as the friend's words; with
+    neither, nothing was cut and the call runs, as before."""
+    if not getattr(config, "HELD_CALLS_REFUSED_EVERYWHERE", False):
+        return ""
+    try:
+        return str(runaway_refusal(msg, call) or "")
+    except Exception as e:  # noqa: BLE001
+        try:
+            cut = isinstance(msg, dict) and (bool(msg.get("aborted_call"))
+                                             or (msg.get("tokens") or {}).get("done") == "length")
+        except Exception:  # noqa: BLE001
+            cut = True  # the message itself can't be read: refused
+        if not cut:
+            print(f"   (a cut call could not be checked — {type(e).__name__}; nothing was cut, it runs)", flush=True)
+            return ""
+        print(f"   (a cut call could not be checked — {type(e).__name__}; the reply was cut, so it is not run)", flush=True)
+        return held_refusal_closed(msg, call)
+
+
+def held_refusal_closed(msg, call) -> str:
+    """The refusal when runaway_refusal itself failed on a cut message: runaway_refusal's own sentence, without the
+    numbers it could not read. Never raises."""
+    try:
+        name = canonical_name(((call or {}).get("function") or {}).get("name", "")) or "call"
+    except Exception:  # noqa: BLE001
+        name = "call"
+    try:
+        loop = bool(msg.get("aborted_call")) and (msg.get("tokens") or {}).get("done") != "length"
+    except Exception:  # noqa: BLE001
+        loop = False
+    if loop:
+        return (f"(your {name} fell into a loop as it ran, so the engine cut the sampler short and did not run the call; "
+                "nothing was written. Say it once, plainly, and call it again)")
+    return (f"(your {name} was still being written when the reply reached its length limit — the call never closed, so "
+            "the engine did not run it; nothing was written and your pages are as they were. Say it shorter, and call it "
+            "again)")
+
+
 def _bare_tool_name(name: str) -> str:
     """Strip syntax wrappers a model glues onto a tool name; keep the name.
     "//declaration:read_web" -> "read_web"; "<|tool_call>call:x" -> "x".

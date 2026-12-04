@@ -2942,6 +2942,24 @@ class Bridge:
         # to the phone, otherwise reads as addressed to the keeper; they pick an addressee
         self.notice(f"💤 after writing, while you were away — {chat.friend_name()} said:\n\n{body}")
 
+    def condense_notes_if_due(self) -> int:
+        """HELD_CALLS_REFUSED_EVERYWHERE: a day or period whose condensing was cut short night after night and set aside
+        (condense.py, by the heartbeat or by this bridge): one engine notice to the phone, once — held through the quiet
+        hours as every notice is, and not while a guest is seated. Returns how many went. Never raises."""
+        if not self.chat_id or self.guest_label():
+            return 0
+        try:
+            import condense
+            notes = condense.aside_notes()
+            for _it, line in notes:
+                self.notice(line)
+            if notes:
+                condense.mark_told([it for it, _ in notes])
+            return len(notes)
+        except Exception as e:  # noqa: BLE001
+            _say(f"condensing note: {type(e).__name__}: {e}")
+            return 0
+
     def deliver_held(self) -> int:
         """The morning digest: what the engine held through the night, once
         the quiet hours are over. Returns how many notices went."""
@@ -9061,6 +9079,8 @@ class Bridge:
             self.trip_part_due()
         self.deliver_undelivered()
         self.deliver_held()
+        if getattr(config, "HELD_CALLS_REFUSED_EVERYWHERE", False):
+            self.condense_notes_if_due()  # a day or period the condensing set aside: said to the keeper once
         try:  # letters that waited: theirs to decide once the quiet is over (outbox.py)
             import outbox
             outbox.scan_later(self.quiet_now())

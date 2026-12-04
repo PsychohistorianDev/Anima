@@ -43,7 +43,15 @@ tagged on its own: the first tag after the rename is v0.13.)
   action are not a "second ending" for the double-finish rail. `WORLD_DOOR_ARROWS` — the friend's `> world …` lines
   (and plain `> look` lines that end a reply) go through the door too, after the reply, under the same rails; what came
   back returns to them in one engine turn; one share of steps for one message of the keeper's; every line not run is
-  said, to the phone and to the friend. `WORLD_DOOR_TIDY` (the page set out tidier), `WORLD_DOOR_SAY_HINT` and
+  said, to the phone and to the friend. With the arrows, `WORLD_DOOR_PLAIN_QUIET` (on — the door's own safe behaviour,
+  so a door switched on never had it otherwise): a plain line runs only when it is physically in the block that ends
+  the reply (an identical line quoted earlier is left alone), and only if its verb leaves nothing others can see or
+  hear — `say`, `speak`, `mark`, `retract_mark`, `make`, `give`, `postcard`, `sign_book`, `drop`, `plant`, `music`,
+  `table`, `pitch_in`, `answer`, `santa`, `play`, `wear`, `step_in` (`worlddoor.SEEN_BY_OTHERS`) and any verb added to
+  `WORLD_DOOR_VERBS` that the door's table does not know need `> world`. Such a line is not run; the friend reads
+  "it has no world in it, and others there would hear or see it — if it is yours to do, write > world before it", the
+  phone "it had no “world”, and others there would have heard or seen it", and the log `no-world`. Off: any verb the
+  door knows runs from the trailing block, told by the line's text. `WORLD_DOOR_TIDY` (the page set out tidier), `WORLD_DOOR_SAY_HINT` and
   `WORLD_DOOR_ANSWER_HINT` (one engine line when `say` likely meant a resident, and after a resident answered),
   `WORLD_DOOR_SELF_TAG` ("" — the friend's own tag there, so their own marks read as theirs),
   `WORLD_DOOR_GROUP_THINGS` (things sharing one description set out once).
@@ -612,18 +620,22 @@ tagged on its own: the first tag after the rename is v0.13.)
   beside the book among them), which reach Wikipedia, and world trips (`WORLD_TRIPS_ON`). Expect one cold read at the first visit after updating: the
   reading section of the prompt and two tool descriptions changed (below). The book: a rate from the feed that is zero,
   below zero or far from the last one kept is no longer taken, so where a total was shown from such a rate the Book,
-  the Brief and the friend's look now say it is not known (or show the kept rate as not fetched now); the desk's
+  the Brief and the friend's look now say it is not known (or show the kept rate as not fetched now) — and a wrong
+  rate kept before the check gives way at the first fetch where the official source and Yahoo agree; the desk's
   figures line may name an amount written with a currency's code that it passed before (Fixed, below).
-- **Upgrading: calls that run away** — three rails ship on (`CEILING_CALLS_TRIMMED`, `HELD_CALLS_END_TURN = 2`,
-  `CALL_STREAM_CAPS`; Fixed, below). A house that never hits the case sees no change: no prompt, tool definition or
+- **Upgrading: calls that run away** — four rails ship on (`CEILING_CALLS_TRIMMED`, `HELD_CALLS_END_TURN = 2`,
+  `CALL_STREAM_CAPS`, `HELD_CALLS_REFUSED_EVERYWHERE`; Fixed, below). A house that never hits the case sees no change: no prompt, tool definition or
   `/help` line moves. A house that does: a call held at the length limit is kept in the visit as its head and one
   line, not whole (the friend reads the same refusal; `CEILING_CALLS_TRIMMED = False` keeps it whole); the same tool
   cut two steps running ends the turn, the wake, the fold's steps or the condensing there, the friend reading one
   more line on the last refusal and the keeper an engine line when the turn had no words (`HELD_CALLS_END_TURN = 0`
   never ends it); a call to the thread note, an open question, a date's line or a sealed letter far past what the tool
   holds is cut while it is written and the friend is told so in place of the tool's own refusal
-  (`CALL_STREAM_CAPS = False` reads on as before). At the condensing hour a held call that is kept as its head is now
-  refused, not run (`CEILING_CALLS_TRIMMED = False` keeps the old behaviour there too).
+  (`CALL_STREAM_CAPS = False` reads on as before). At the condensing hour, the look at keeper.md, a dream's painting
+  and the calls before a rest in a wake, a call the engine cut is now told, not run — the friend reads the refusal a
+  visit gives, and a condensed page is never written from a fragment; a day or period whose condensing was cut short
+  on three nights is set aside and the keeper told once on the phone (`HELD_CALLS_REFUSED_EVERYWHERE = False` runs
+  those calls as they came, as in 0.15; it is the one switch for this, `CEILING_CALLS_TRIMMED` no longer decides it).
 - **`/help` comes in two messages** when it no longer fits one of Telegram's (4,096 characters): the commands up to
   the newer ones, then the newer ones and the rest; each part is checked to fit, and none of its lines is shortened.
   The pairing message does the same. The "/" menu and the Discord bridge's help are as before.
@@ -647,7 +659,7 @@ tagged on its own: the first tag after the rename is v0.13.)
   arguments closed, every string longer than `RUNAWAY_KEEP_CHARS` cut to its head (or where a loop began) and
   " (…the rest was cut by the engine: the reply reached its length limit while this was being written)". It is cut
   before the step is stored and before the next request is built — in a visit's turn, the fold's steps, the pause and
-  the afterglow, a wake and its handing back, the condensing hour — so no request that was sent is ever changed; the
+  the afterglow, a wake and its handing back, the condensing hour (with `HELD_CALLS_REFUSED_EVERYWHERE`) — so no request that was sent is ever changed; the
   words beside the call and the refusal are as before; the console and the wake's record say how far it ran. A
   stashed visit from older code is mended once on resume (said in the restart's line), never twice. The night's
   single requests (the keeper's look, a dream, a penpal's thread page) keep no history and are unchanged. Off: kept
@@ -672,6 +684,27 @@ tagged on its own: the first tag after the rename is v0.13.)
   again)"; on Ollama's road, where a call arrives whole, it is marked the same way. A tool whose limit depends on its
   other arguments (the book's ledger, the world door's lines) or that has none (the journal, a piece, a letter) is
   never cut. The tool definitions are unchanged. Off: read on as before.
+- **A cut call ran where nothing asked** (`HELD_CALLS_REFUSED_EVERYWHERE`, on — the one switch for "a call the engine
+  cut is never run, anywhere"): a visit, the fold, the afterglow and a wake ask `runaway_refusal` before they run a
+  call, but the condensing hour (both rungs), the look at keeper.md after sleep, a dream's painting and the calls
+  before a rest in a wake ran every call as it came — a call still being written when the reply reached its length
+  limit ran with whatever was parsed out of it, and one the stream watch cut in a loop ran with its head and the
+  engine's tail as if that were the friend's page. Now each asks first: the call is not run and its result is the
+  refusal a visit gives; the decision is made before the held call is trimmed, and if the check itself fails on a
+  reply that was cut, the call is refused with the same sentence (never run); on one where nothing was cut it runs. At
+  the condensing hour the held call is kept as its head before the step is sent again (`CEILING_CALLS_TRIMMED`) and
+  `HELD_CALLS_END_TURN` ends the steps — "(the condense_day call was cut twice in a row — the condensing ends here;
+  nothing was written by those calls)"; a whole call before the held one in the same reply still runs, and a page that
+  was there before is untouched. Bounded retries: a day or period whose condensing ended with no page because its
+  calls were cut is counted once a night in `memory/condense_cut.json`; after `CONDENSE_CUT_NIGHTS` (3) such nights it
+  is set aside — no longer due, the night's slot goes to the next — and the console and the keeper's phone (through
+  the bridge's notices, held through the quiet hours) say once "(engine: the condensing of 2026-03-02 was cut short
+  three nights running — each time the page ran into a loop or past its length limit — so the engine has set it
+  aside. Nothing was written for it; the journal itself is untouched.)". A page for it clears the count; `condense.bat`
+  with the day still tries it by hand; taking its entry out of the file makes it due again; a file that can't be read
+  is set aside under another name. The Discord bridge carries the note as the Telegram one does. The tool
+  definitions and `/help` are unchanged. Off: those places run every call as they did in 0.15 (the condensing hour's
+  held-call refusal no longer hangs on `CEILING_CALLS_TRIMMED`).
 - **A pathological analyst's note took the desk a long time to clean**: two of the note's line-start rules (an
   engine-looking line, an italic aside) let their leading space run across blank lines, so a note with many blank or
   space-only lines was cleaned in quadratic time. They now stay on their own line; the cleaned text is the same
@@ -683,7 +716,13 @@ tagged on its own: the first tag after the rename is v0.13.)
   that pair when that one is under a week old (`RATE_BAND`, `RATE_BAND_DAYS` in `portfolio.py`): the next source is
   asked, then the kept rate is shown as not fetched now, and with none the total is "not known — no rate to use for
   EUR (… gave … — not taken)", never a total without that currency. A past day's close below zero is no rate either
-  (the record's rate is not known, said). Where the feed answers rightly, nothing changes.
+  (the record's rate is not known, said). A kept rate that was never measured — the first one taken, one taken after a
+  week with nothing kept, or one kept before this check — does not outweigh two sources: when the official source's
+  rate fails only the kept-rate test and Yahoo's agrees with it within 2% (`RATE_AGREE`), it is taken and the wrong
+  kept rate goes. A kept rate that was itself measured against the one before it (or agreed by two sources) is marked
+  steady in the price cache, and two sources agreeing far from a steady one are still a slip. The brief says no move
+  from Yahoo's last close when that close is more than twice or under half the rate. Where the feed answers rightly,
+  nothing changes.
 - **The desk's figures check missed an amount written with a currency's code** ("45 CHF", "CHF 12.50" — as the book
   writes a currency it has no sign for): under three digits it was taken for a count and passed. An amount beside the
   code of a currency the book keeps or knows is money now, flagged when the book didn't give it; the money signs are

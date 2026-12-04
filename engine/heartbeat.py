@@ -1198,14 +1198,16 @@ def _mixed_rest_ask(state: dict) -> tuple[str, str] | None:
     return None
 
 
-def _run_lead(history: list, log: list, calls: list) -> None:
+def _run_lead(history: list, log: list, calls: list, msg: dict | None = None) -> None:
     """The calls before a rest in one step (a thread left) run as they came, said in the log and answered in the
-    history; the do_nothing after them is the one handed back."""
+    history; the do_nothing after them is the one handed back. HELD_CALLS_REFUSED_EVERYWHERE: a call the engine cut in
+    a loop or past what its tool holds is told, not run — the step's message (msg) says which."""
     for c in calls[:-1]:
         fn = c.get("function", {})
         name = tools.canonical_name(fn.get("name", ""))
         fn["name"] = name
-        result = tools.dispatch(name, fn.get("arguments", {}))
+        held = tools.held_refusal_everywhere(msg, c) if msg is not None else ""  # "" with the knob off
+        result = held or tools.dispatch(name, fn.get("arguments", {}))
         line = f"- `{name}` → {tools.headline(result)}"
         print(f"  {line}")
         log.append(line)
@@ -1666,7 +1668,7 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
             log.append(f"\n*{note}*")
             history.append(msg)
             if lead_rest:  # the thread is left as asked; only the rest after it is handed back
-                _run_lead(history, log, calls)
+                _run_lead(history, log, calls, msg)  # the step's message, for a cut call
             else:
                 for c in calls:
                     c.get("function", {})["name"] = "do_nothing"
@@ -1685,7 +1687,7 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
             log.append(f"\n*{note}*")
             history.append(msg)
             if lead_rest:  # the thread is left as asked; only the rest after it is handed back
-                _run_lead(history, log, calls)
+                _run_lead(history, log, calls, msg)  # the step's message, for a cut call
             else:
                 for c in calls:
                     c.get("function", {})["name"] = "do_nothing"

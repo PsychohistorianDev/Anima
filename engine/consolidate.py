@@ -274,7 +274,10 @@ def keeper_look(day: str, summary: str, say=print) -> str:
         fn = call.get("function", {})
         name = tools.canonical_name(fn.get("name", ""))
         if name == "update_keeper":
-            result = tools.dispatch("update_keeper", fn.get("arguments") or {})
+            # HELD_CALLS_REFUSED_EVERYWHERE: a call cut at the length limit or in a loop is told, not run — the page
+            # stays as it was; one request, no history kept, so nothing to trim and no second step to count
+            refused = tools.held_refusal_everywhere(msg, call)
+            result = refused or tools.dispatch("update_keeper", fn.get("arguments") or {})
             say(f"  · update_keeper → {result[:120]}")
             return f"The keeper's look: {result}"
         if name == "do_nothing":
