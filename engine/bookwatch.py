@@ -15,7 +15,9 @@ Files, all under memory/portfolio (fenced from the friend's file tools and code 
                                 their text — the folder is never the raw ticker (folder_name)
   names/n_<SYMBOL>/ledger.md    the ledger, exactly as written (newline kept), with the time it was written;
                                 ledger_history.jsonl keeps every page it replaced; meta.json the real symbol
-Nothing here changes the book's records or totals. A watched name never wakes the desk by itself.
+Nothing here changes the book's records or totals. A watched name never wakes the desk by itself — except, with
+PORTFOLIO_DESK_WATCH, when the book holds no share: then the watched names are the desk morning's names
+(engine/bookdesk.py), and the brief made for it gives every watched name its line.
 """
 from __future__ import annotations
 
@@ -659,19 +661,35 @@ def check_alerts() -> list[str]:
 
 
 # ---- the brief's "watching" ---------------------------------------------------------------------------------------
-def section(fired: list[str], until: float | None = None, news: bool = False) -> list[str]:
+def section(fired: list[str], until: float | None = None, news: bool = False, every: bool = False) -> list[str]:
     """Movers only: a watched name whose day move is beyond PORTFOLIO_WATCH_MOVE, or whose alert fired; the friend's adds
-    since the last brief, once; headlines for the movers. [] when there is nothing to say."""
+    since the last brief, once; headlines for the movers. [] when there is nothing to say. every: the desk morning of a
+    book that holds no share (PORTFOLIO_DESK_WATCH) — every watched name gets its line, a mover still marked ▲/▼; a name
+    already under the yardsticks is not said again, and an index ("^…") is in points, as the yardsticks show one."""
     rows, movers = [], []
+    idx = {str(x) for x in (getattr(config, "PORTFOLIO_INDICES", None) or [])} if every else set()
     for e in watching():
+        if every and e["symbol"] in idx:
+            continue  # on the page once: under the yardsticks
         q = pf.quote(e["symbol"], until=until)
         if not q.get("ok"):
+            if every:
+                rows.append(f"  {e['symbol']}  no price — {q.get('error') or 'not known'}")
             continue
         m = pf._move(q)
+        if every and str(e["symbol"]).startswith("^"):  # an index is points, not money
+            line = m["line"]
+            for v in (q.get("close"), q.get("last")):
+                if v is not None:
+                    line = line.replace(pf.money(float(v), q.get("currency") or ""), pf._plain(float(v)))
+            m = dict(m, line=line)
         if m["pct"] is not None and abs(m["pct"]) >= move_at():
             since = (f" · {pf._pct(m['price'] / float(e['price']) - 1)} since added" if e.get("price") and m["price"] else "")
             rows.append(f"  {'▲' if m['pct'] > 0 else '▼'} {e['symbol']} {m['line']}{since}")
             movers.append((e, q))
+        elif every:
+            since = (f" · {pf._pct(m['price'] / float(e['price']) - 1)} since added" if e.get("price") and m["price"] else "")
+            rows.append(f"  {e['symbol']} {m['line']}{since}")
     rows += ["  " + x for x in fired]
     adds = [e for e in watching() if e.get("by") != "keeper" and not e.get("briefed")]
     for e in adds:

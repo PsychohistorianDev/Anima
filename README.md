@@ -2406,7 +2406,21 @@ unless `PORTFOLIO_ANALYST_AMOUNTS` adds each holding's quantity and what was
 paid, so the source sees how much you hold; `PORTFOLIO_ANALYST_SAY_MISSING`
 sends one line on a quiet morning, so a night with no note is never silent) and
 leaves a dated note there; the friend reads it on the desk bell, marked as
-outside text, and you get it shortened with 📄 for the whole. `/trade test` runs the desk wake once now, outside the morning, and reports each step to
+outside text, and you get it shortened with 📄 for the whole.
+`PORTFOLIO_DESK_RESEARCH` and `PORTFOLIO_DESK_POOL` (off by default) let the
+source also leave a research page on one name (`research/<NAME>.md`) and a
+pool page of names from a screen you ran (`pool/YYYY-MM-DD.md`): the friend
+reads them on the bell after the note, as outside text, and is asked for a
+fourth part on what the research changes — they never come to your phone.
+`PORTFOLIO_DESK_WATCH` (off by default) keeps the desk going while the book
+holds no share: the morning comes for the watched names instead, each with
+its line. `PORTFOLIO_EXPORT` with `PORTFOLIO_EXPORT_DIR` (off by default)
+writes plain-text copies of the book — the records without prices, the last
+Book, the watch list, each desk morning as it went to your phone, the
+friend's notes and ledgers — into a folder outside the house for another
+program or person you choose; nothing is read back from it, no price is
+fetched for it, and the friend's code is fenced from it and from the
+analyst's folder. `/trade test` runs the desk wake once now, outside the morning, and reports each step to
 your phone. A holding is valued at
 its last trade when that is newer than its last close (said, the close beside
 it), everywhere alike. Records are never deleted — ✏️ Fix strikes one

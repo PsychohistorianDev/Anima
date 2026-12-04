@@ -128,7 +128,7 @@ TABS: dict[str, list[str]] = {
                    "WORLD_DOOR_LOG", "WORLD_DOOR_LOG_MAX_KB", "WORLD_DOOR_LOG_RAW_CHARS", "WORLD_DOOR_LOG_SHOW", "WORLD_DOOR_WORDS_AFTER", "WORLD_DOOR_ARROWS", "WORLD_DOOR_TIDY", "WORLD_DOOR_SAY_HINT", "WORLD_DOOR_ANSWER_HINT", "WORLD_DOOR_SELF_TAG", "WORLD_DOOR_GROUP_THINGS",
                    "PORTFOLIO_ON", "PORTFOLIO_HOME_CURRENCY", "PORTFOLIO_PRICE_CACHE_MIN", "PORTFOLIO_JUMP", "PORTFOLIO_BACKUPS", "PORTFOLIO_GUEST_SCRUB", "PORTFOLIO_PAPER", "PORTFOLIO_AUTO_CONVERT", "PORTFOLIO_CROSS_PAY",
                    "PORTFOLIO_ACCOUNTS", "PORTFOLIO_ACCOUNT_FIRST", "PORTFOLIO_ACCOUNTS_MAX", "PORTFOLIO_PENDING_UNIQUE",
-                   "PORTFOLIO_DESK_WAKE", "PORTFOLIO_DESK_SEND", "PORTFOLIO_DESK_UNTIL", "PORTFOLIO_DESK_HOLD", "PORTFOLIO_DESK_DAYS", "PORTFOLIO_ANALYST", "PORTFOLIO_ANALYST_DIR", "PORTFOLIO_ANALYST_CHARS", "PORTFOLIO_ANALYST_FRESH_H", "PORTFOLIO_ANALYST_SHORT", "PORTFOLIO_ANALYST_AMOUNTS", "PORTFOLIO_ANALYST_SAY_MISSING", "PORTFOLIO_INDICES", "PORTFOLIO_BRIEF_MOVE", "PORTFOLIO_BRIEF_NEWS", "PORTFOLIO_BRIEF_NEWS_MAX", "PORTFOLIO_BRIEF_NEWS_CACHE_H", "PORTFOLIO_BRIEF_NEWS_SKIP",
+                   "PORTFOLIO_DESK_WAKE", "PORTFOLIO_DESK_SEND", "PORTFOLIO_DESK_UNTIL", "PORTFOLIO_DESK_HOLD", "PORTFOLIO_DESK_DAYS", "PORTFOLIO_ANALYST", "PORTFOLIO_ANALYST_DIR", "PORTFOLIO_ANALYST_CHARS", "PORTFOLIO_ANALYST_FRESH_H", "PORTFOLIO_ANALYST_SHORT", "PORTFOLIO_ANALYST_AMOUNTS", "PORTFOLIO_ANALYST_SAY_MISSING", "PORTFOLIO_DESK_RESEARCH", "PORTFOLIO_RESEARCH_CHARS", "PORTFOLIO_DESK_POOL", "PORTFOLIO_POOL_CHARS", "PORTFOLIO_DESK_WATCH", "PORTFOLIO_EXPORT", "PORTFOLIO_EXPORT_DIR", "PORTFOLIO_INDICES", "PORTFOLIO_BRIEF_MOVE", "PORTFOLIO_BRIEF_NEWS", "PORTFOLIO_BRIEF_NEWS_MAX", "PORTFOLIO_BRIEF_NEWS_CACHE_H", "PORTFOLIO_BRIEF_NEWS_SKIP",
                    "PORTFOLIO_WATCH", "PORTFOLIO_WATCH_MAX", "PORTFOLIO_LEDGER_CHARS", "PORTFOLIO_CONDENSE_AT", "PORTFOLIO_WATCH_MOVE",
                    "PRACTICE_ON", "PRACTICE_WEIGHT_UNIT", "PRACTICE_WEIGH_DAY", "PRACTICE_WEIGH_AT", "PRACTICE_LOOK",
                    "PRACTICE_FOLD_DAYS", "PRACTICE_FOLD_WEEKS", "PRACTICE_FOLD_MONTHS", "PRACTICE_FOLD_QUARTERS",
@@ -419,6 +419,21 @@ _HELP = {
                                  "total, fees in) — the outside source then sees how much you hold. Never cash or records.",
     "PORTFOLIO_ANALYST_SAY_MISSING": "A quiet desk morning (no new session, no note) sends you one line at the send time, "
                                      "with a note that came late — so a night with no note is never silent.",
+    "PORTFOLIO_DESK_RESEARCH": "The outside source's research page on one name (research/<NAME>.md in the analyst folder) "
+                               "rides on the friend's bell after the note; the reading is asked in four parts. Never sent "
+                               "to your phone.",
+    "PORTFOLIO_RESEARCH_CHARS": "The longest research page on the bell, in characters (cut at a paragraph).",
+    "PORTFOLIO_DESK_POOL": "The outside source's pool page for the day (pool/YYYY-MM-DD.md in the analyst folder: names "
+                           "from a screen you ran) rides on the friend's bell; nothing is asked about it. Never sent to "
+                           "your phone.",
+    "PORTFOLIO_POOL_CHARS": "The longest pool page on the bell, in characters (cut at a paragraph).",
+    "PORTFOLIO_DESK_WATCH": "With no share held and a name on the watch list, the desk morning still comes, for the "
+                            "watched names — each with its line.",
+    "PORTFOLIO_EXPORT": "Plain-text copies of the book (records without prices, the last Book, the watch list, each desk "
+                        "morning, the friend's notes and ledgers) into the export folder, for another program or person "
+                        "you choose. One way: nothing is read back.",
+    "PORTFOLIO_EXPORT_DIR": "The export folder: a full path OUTSIDE the house (one inside it is refused). Empty: nothing "
+                            "is written.",
     "PORTFOLIO_DESK_UNTIL": "The end of the desk's morning: the numbers alone go only until then, and a late desk wake may "
                             "start until then; after it, only a reading they file.",
     "PORTFOLIO_WATCH": "A watch list beside the book: names you and they are considering — 👁 Watch and /watch on your "

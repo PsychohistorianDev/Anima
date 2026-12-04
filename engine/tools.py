@@ -64,6 +64,8 @@ def _safe_creation_path(rel: str) -> Path:
     root = config.CREATIONS_DIR.resolve()
     if root != p and root not in p.parents:
         raise ValueError(f"path escapes creations/: {rel!r}")
+    if _copies_on() and _in_copies(p):  # the copies' folder or the analyst's, should either be inside creations/
+        raise ValueError(_COPIES_FILE)
     return p
 
 
@@ -2148,6 +2150,7 @@ def _sandbox_prelude() -> str:
         "        setattr(_os, _fn, _mk(getattr(_os, _fn)))\n"
         "del _b, _fn, _mk\n"
     ) + (_book_read_fence() if getattr(config, "PORTFOLIO_ON", False) else "") + (
+        _copies_read_fence_safe() if _copies_on() else "") + (
         _door_key_fence_safe() if getattr(config, "WORLD_DOOR_ON", False) else "")
 
 
@@ -2221,9 +2224,137 @@ def _book_guard(p):
     is the door's key file."""
     if getattr(config, "PORTFOLIO_ON", False) and _in_book(p):
         raise ValueError(_BOOK_FILE)
+    if _copies_on() and _in_copies(p):  # the copies' folder or the analyst's, should either be inside the house
+        raise ValueError(_COPIES_FILE)
     if getattr(config, "WORLD_DOOR_ON", False) and _is_door_key(p):  # the door's key is the engine's alone
         raise ValueError(_DOOR_KEY_REFUSAL)
     return p
+
+
+# ---- the copies of the book (PORTFOLIO_EXPORT) and the analyst's folder: not read by the friend's code or tools ---
+# The copies (PORTFOLIO_EXPORT_DIR, engine/bookexport.py) and the analyst's folder (PORTFOLIO_ANALYST_DIR, with the
+# analyst on — its names.json may hold amounts; its research and pool pages are read by the engine for the bell) lie
+# outside the book's folder, where the book's own fence does not reach: the friend's code and their own tools are
+# fenced from them the same way, and a file hand or a walk over files never reads one (through a link, or should one
+# be set inside the house). On with the copies, or with the analyst's pages on the bell (PORTFOLIO_DESK_RESEARCH,
+# PORTFOLIO_DESK_POOL). The engine's own reading of the analyst's folder is not the friend's code and is untouched.
+_COPIES_FENCE = ("(refused: that code names the copies of your keeper's investment book, or the analyst's folder — the "
+                 "portfolio tool reads the book, with its numbers worked out; code doesn't)")
+_COPIES_FILE = ("that is in the copies of your keeper's investment book, or the analyst's folder — the portfolio tool "
+                "reads the book, with its numbers worked out")
+
+
+def _copies_on() -> bool:
+    return bool(getattr(config, "PORTFOLIO_ON", False)) and any(
+        bool(getattr(config, k, False)) for k in ("PORTFOLIO_EXPORT", "PORTFOLIO_DESK_RESEARCH", "PORTFOLIO_DESK_POOL"))
+
+
+def _copies_dirs() -> list[str]:
+    """The folders fenced, as configured (raw): the copies' folder while the copies are on, the analyst's while the
+    analyst is on."""
+    out = []
+    for knob, gate in (("PORTFOLIO_EXPORT_DIR", "PORTFOLIO_EXPORT"), ("PORTFOLIO_ANALYST_DIR", "PORTFOLIO_ANALYST")):
+        if not getattr(config, gate, False):
+            continue
+        raw = str(getattr(config, knob, "") or "").strip()
+        if raw:
+            out.append(raw)
+    return out
+
+
+def _in_copies(p) -> bool:
+    """A path in one of the fenced folders (any case, any spelling of the same path, through a link)."""
+    try:
+        import os as _os
+        q = _os.path.normcase(str(Path(p).resolve()))
+        for raw in _copies_dirs():
+            if not Path(raw).is_absolute():
+                continue
+            d = _os.path.normcase(str(Path(raw).resolve())).rstrip("\\/")
+            if q == d or q.startswith(d + _os.sep):
+                return True
+        return False
+    except Exception:  # noqa: BLE001
+        return False  # a path that won't resolve isn't one of them; the usual handling answers for it
+
+
+def _names_copies(code: str) -> bool:
+    """Code that names the copies' folder or the analyst's — its path as configured or as resolved, slashes and case
+    evened. A path built at run time is the read fence's to catch: a fence, not a wall."""
+    if not _copies_on():
+        return False
+    c = str(code or "").replace("\\", "/").lower()
+    while "//" in c:
+        c = c.replace("//", "/")
+    for raw in _copies_dirs():
+        forms = {raw.replace("\\", "/").lower().rstrip("/")}
+        try:
+            if Path(raw).is_absolute():
+                forms.add(str(Path(raw).resolve()).replace("\\", "/").lower().rstrip("/"))
+        except Exception:  # noqa: BLE001
+            pass
+        if any(f and f in c for f in forms):
+            return True
+    return False
+
+
+def _copies_read_fence() -> str:
+    """Reads of the copies' folder and the analyst's from the friend's code raise PermissionError: open, io.open,
+    _io.open, io.FileIO / _io.FileIO, os.open/stat/listdir/scandir. A fence, not a wall — a subprocess or ctypes still
+    get past it."""
+    dirs = []
+    for raw in _copies_dirs():
+        try:
+            if Path(raw).is_absolute():
+                dirs.append(str(Path(raw).resolve()))
+        except Exception:  # noqa: BLE001
+            continue
+    if not dirs:
+        return ""
+    return (
+        "import builtins as _b, io as _io, os as _os\n"
+        f"_CDIRS = [_os.path.normcase(_os.path.realpath(_d)).rstrip('\\\\/') for _d in {dirs!r}]\n"
+        "def _cp(path):\n"
+        "    try:\n"
+        "        p = _os.fsdecode(path)\n"
+        "        p = _os.path.normcase(_os.path.realpath(p if _os.path.isabs(p) else _os.path.join(_os.getcwd(), p)))\n"
+        "    except Exception:\n"
+        "        return\n"
+        "    for _d in _CDIRS:\n"
+        "        if p == _d or p.startswith(_d + _os.sep):\n"
+        "            raise PermissionError(\"the copies of your keeper's book and the analyst's folder are not read by code "
+        "— the portfolio tool reads the book\")\n"
+        "def _cfence(_orig):\n"
+        "    def _w(file=None, *a, **k):\n"
+        "        if isinstance(file, (str, bytes, _os.PathLike)):\n"
+        "            _cp(file)\n"
+        "        return _orig(file, *a, **k) if file is not None else _orig(*a, **k)\n"
+        "    return _w\n"
+        "_b.open = _cfence(_b.open)\n"
+        "open = _b.open\n"
+        "_io.open = _cfence(_io.open)\n"
+        "import _io as _cio\n"
+        "_cio.open = _io.open\n"
+        "class _CFileIO(_cio.FileIO):\n"
+        "    def __init__(self, file, *a, **k):\n"
+        "        if isinstance(file, (str, bytes, _os.PathLike)):\n"
+        "            _cp(file)\n"
+        "        super().__init__(file, *a, **k)\n"
+        "_io.FileIO = _CFileIO\n"
+        "_cio.FileIO = _CFileIO\n"
+        "for _fn in ('listdir', 'scandir', 'stat', 'open'):\n"
+        "    if hasattr(_os, _fn):\n"
+        "        setattr(_os, _fn, _cfence(getattr(_os, _fn)))\n"
+        "del _b, _io, _fn, _cio\n"
+    )
+
+
+def _copies_read_fence_safe() -> str:
+    """Run as one piece, as the door's key fence: a fault in setting it up never breaks the friend's code."""
+    src = _copies_read_fence()
+    if not src:
+        return ""
+    return "try:\n    exec(" + repr(src) + ", globals())\nexcept Exception:\n    pass\n"
 
 
 # ---- the door's key (WORLD_DOOR_ON, engine/worlddoor.py): the engine's alone --------------------------------------
@@ -2255,7 +2386,10 @@ def _is_door_key(p) -> bool:
 
 def _door_key_link(p) -> bool:
     """(WORLD_DOOR_ON) A file a walk came to that resolves to the door's key (through a link or any spelling): never
-    read. Door off: always False — the walks as they were."""
+    read. Door off: always False — the walks as they were. (_copies_on) So is a file in the copies' folder or the
+    analyst's, reached through a link."""
+    if _copies_on() and _in_copies(p):
+        return True
     if not getattr(config, "WORLD_DOOR_ON", False):
         return False
     return _is_door_key(p)
@@ -2370,6 +2504,8 @@ def run_python(code: str) -> str:
     look_at, never a window on the keeper's desktop."""
     if _names_book(code):
         return _BOOK_FENCE
+    if _names_copies(code):
+        return _COPIES_FENCE
     if _names_door_key(code):
         return _DOOR_KEY_FENCE
     before = _pictures_snapshot()
@@ -7365,6 +7501,8 @@ def _run_her_tool(name: str, arguments: dict) -> str:
     try:
         if _names_book(path.read_text(encoding="utf-8", errors="replace")):
             return _BOOK_FENCE
+        if _names_copies(path.read_text(encoding="utf-8", errors="replace")):
+            return _COPIES_FENCE
         if _names_door_key(path.read_text(encoding="utf-8", errors="replace")):
             return _DOOR_KEY_FENCE
     except OSError:
@@ -7406,6 +7544,8 @@ def create_tool(name: str, description: str, code: str, parameters: str = "{}") 
         return "(the code must define run(**kwargs) — that function IS the tool)"
     if _names_book(code):
         return _BOOK_FENCE
+    if _names_copies(code):
+        return _COPIES_FENCE
     if _names_door_key(code):
         return _DOOR_KEY_FENCE
     try:

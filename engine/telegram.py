@@ -6369,9 +6369,16 @@ class Bridge:
     def trade_book(self, refresh: bool = False) -> None:
         import portfolio as pf
         self._alerts_now()
-        parts = split_long(pf.block(compact=True, refresh=refresh), 3800)
+        made = pf.block(compact=True, refresh=refresh)
+        parts = split_long(made, 3800)
         for i, part in enumerate(parts):
             self._tr_send(part, [[("🔄", "tr:b:r"), ("📒 menu", "tr:m")]] if i == len(parts) - 1 else None, pre=True)
+        if getattr(config, "PORTFOLIO_EXPORT", False):  # the Book as made, copied out after it went (bookexport)
+            try:
+                import bookexport
+                bookexport.book_made(made, "the keeper's /trade (📒 Book)")
+            except Exception:  # noqa: BLE001 — a copy never touches the Book
+                pass
 
     def trade_brief(self) -> None:
         """🌅 Brief — the engine's: sent as "fetching…", then edited to the brief (or sent anew if the edit doesn't
@@ -7149,6 +7156,12 @@ class Bridge:
             import bookdesk
             if getattr(config, "PORTFOLIO_ANALYST", False):  # the analyst's names.json, when the names changed
                 bookdesk.write_names()
+            if getattr(config, "PORTFOLIO_EXPORT", False):  # the copies (bookexport), when something changed
+                try:
+                    import bookexport
+                    bookexport.tick()
+                except Exception:  # noqa: BLE001 — a copy never stops the desk
+                    pass
             guest = self._tr_guest()
             if guest and not bookdesk.test_asked():
                 return
@@ -7168,6 +7181,12 @@ class Bridge:
                     done.add(i)
                 if len(done) >= len(parts):
                     bookdesk.sent(mark)
+                    if getattr(config, "PORTFOLIO_EXPORT", False):  # the morning's copy, as it went
+                        try:
+                            import bookexport
+                            bookexport.desk_day()
+                        except Exception:  # noqa: BLE001
+                            pass
         except Exception as e:  # noqa: BLE001
             _say(f"desk: {type(e).__name__}: {e}")
 
@@ -9169,6 +9188,12 @@ class Bridge:
                 bookdesk.write_names(force=True)
             except Exception as e:  # noqa: BLE001
                 _say(f"desk: names.json ({type(e).__name__})")
+        if getattr(config, "PORTFOLIO_EXPORT", False) and getattr(config, "PORTFOLIO_ON", False):  # the copies, at start
+            try:
+                import bookexport
+                bookexport.start()
+            except Exception:  # noqa: BLE001 — a copy never stops the bridge
+                pass
         self.restart_prefill()  # the open visit's window read in now, in the background
         self.watch_touches()  # a press reaches the phone within seconds, not a poll
         self.watch_penpals()  # their penpal letters too

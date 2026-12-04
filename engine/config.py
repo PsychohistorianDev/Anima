@@ -2098,6 +2098,13 @@ PORTFOLIO_WATCH_MAX = 15
 PORTFOLIO_LEDGER_CHARS = 2000
 PORTFOLIO_CONDENSE_AT = 4000
 PORTFOLIO_WATCH_MOVE = 0.03
+# PORTFOLIO_DESK_WATCH: the desk also wakes for the watch list when the book holds no share. With nothing held and at
+# least one name watched (PORTFOLIO_WATCH on), the desk morning comes as for a held book — the same window, days,
+# pause, guest, feed tries, quiet morning, send time, numbers alone and test run: its names are the watched ones, then
+# the yardsticks not among them; a new session is judged on the watched names' closes; the numbers are the Brief of
+# an empty book with every watched name's line (close and move), not the movers only. A book that holds a share: as
+# before. False: no desk morning while nothing is held.
+PORTFOLIO_DESK_WATCH = False
 PORTFOLIO_DESK_WAKE = ""
 PORTFOLIO_DESK_SEND = "06:00"
 # PORTFOLIO_DESK_UNTIL: the end of the desk's morning — the numbers-alone message goes only between the send time and
@@ -2136,6 +2143,31 @@ PORTFOLIO_ANALYST_AMOUNTS = False
 # silent; a note that came after the quiet decision goes with it, said as not read by the friend, who is not woken for
 # it. False: a quiet morning sends nothing.
 PORTFOLIO_ANALYST_SAY_MISSING = False
+# PORTFOLIO_DESK_RESEARCH: with the analyst on, the outside source may also leave a research page on one held or watched
+# name — research/<NAME>.md in PORTFOLIO_ANALYST_DIR (its first line, Research — SYMBOL (company) — …, names it).
+# The newest one written within PORTFOLIO_ANALYST_FRESH_H hours rides on the friend's desk bell after the note, outside
+# text as the note is, kept with the morning; the reading is then asked for in four parts, the fourth what the research
+# changes; its numbers count as known when the reading's figures are checked. Never sent to your phone, never in the
+# copies (PORTFOLIO_EXPORT), never a reason for a desk morning; research/history/ is never read.
+# PORTFOLIO_RESEARCH_CHARS: the page on the bell at most, cut at a paragraph. False: none of it.
+PORTFOLIO_DESK_RESEARCH = False
+PORTFOLIO_RESEARCH_CHARS = 4500
+# PORTFOLIO_DESK_POOL: with the analyst on, a pool page — pool/YYYY-MM-DD.md in PORTFOLIO_ANALYST_DIR, named for the
+# morning's day: names from a screen you ran, read by the outside source — rides on the friend's bell after the research
+# page, outside text; nothing is asked of the friend about it; its numbers count as known in the figures check. Never
+# sent to your phone, never in the copies; any other file in pool/ is never read. PORTFOLIO_POOL_CHARS: the page at
+# most. False: none of it.
+PORTFOLIO_DESK_POOL = False
+PORTFOLIO_POOL_CHARS = 4500
+# PORTFOLIO_EXPORT: plain-text copies of the book for another program or person you choose, written into
+# PORTFOLIO_EXPORT_DIR — a full path to a folder OUTSIDE the house (one inside it is refused, said once in the book's
+# log): the records without prices, the Book as last shown, the watch list, each desk morning as it went to your phone,
+# and the friend's notes and ledgers on the names, with an index and a README. One way: nothing is read back from that
+# folder, no price is fetched for it, the book's lock is never taken for it, nothing there is ever deleted, and a failure
+# never touches what the house was doing. The friend's code and their own tools are fenced from that folder and from
+# the analyst's. False, or the folder empty: nothing is written anywhere.
+PORTFOLIO_EXPORT = False
+PORTFOLIO_EXPORT_DIR = ""
 PORTFOLIO_BRIEF_MOVE = 0.03
 PORTFOLIO_BRIEF_NEWS = False
 PORTFOLIO_BRIEF_NEWS_MAX = 2

@@ -2749,6 +2749,17 @@ def block(which: str | None = None, compact: bool = False, refresh: bool = False
     """The book as it stands, in plain text: each holding (count, average cost, price with date and source, value,
     gain, share), cash, totals in the home currency (and in dollars when home isn't the dollar) at the stated rates,
     put in — worth. PAPER on every line of the paper book."""
+    text = _book_block(which, compact, refresh, for_friend)
+    if for_friend and getattr(config, "PORTFOLIO_EXPORT", False):  # the friend's look, copied out as made (bookexport)
+        try:
+            import bookexport
+            bookexport.book_made(text, "the friend's look at the book", wait=bookexport.WAIT_FRIEND_S)
+        except Exception:  # noqa: BLE001 — a copy never touches the look
+            pass
+    return text
+
+
+def _book_block(which: str | None, compact: bool, refresh: bool, for_friend: bool) -> str:
     which = which or open_book()
     try:
         book = load(which)
@@ -3431,17 +3442,18 @@ def _pair_close(ccy: str, until: float | None) -> tuple[float | None, str, str]:
     return v, day_, " and ".join(syms)
 
 
-def brief(which: str | None = None, now: datetime | None = None) -> str:
-    """The morning brief, plain text for the phone. Never raises."""
+def brief(which: str | None = None, now: datetime | None = None, watch_all: bool = False) -> str:
+    """The morning brief, plain text for the phone. Never raises. watch_all: the desk morning of a book that holds no
+    share (PORTFOLIO_DESK_WATCH) — every watched name's line, not the movers only."""
     try:
-        return _brief(which or open_book(), now or datetime.now())
+        return _brief(which or open_book(), now or datetime.now(), watch_all)
     except BookUnreadable as e:
         return f"🌅 Brief\n({e})"
     except Exception as e:  # noqa: BLE001
         return f"🌅 Brief\n(the brief could not be made: {type(e).__name__})"
 
 
-def _brief(which: str, now: datetime) -> str:
+def _brief(which: str, now: datetime, watch_all: bool = False) -> str:
     t0 = time.time()
     until_p, until_all = t0 + BRIEF_PRICE_S, t0 + BRIEF_TOTAL_S
     h0 = home()
@@ -3605,7 +3617,8 @@ def _brief(which: str, now: datetime) -> str:
         try:
             import bookwatch
             if bookwatch.on():
-                out += bookwatch.section(bookwatch.check_alerts(), until_all, news=bool(getattr(config, "PORTFOLIO_BRIEF_NEWS", False)))
+                out += bookwatch.section(bookwatch.check_alerts(), until_all, news=bool(getattr(config, "PORTFOLIO_BRIEF_NEWS", False)),
+                                         **({"every": True} if watch_all else {}))
         except Exception as e:  # noqa: BLE001 — the brief stands without it
             out.append(f"watching: not known just now ({type(e).__name__})")
     news = []

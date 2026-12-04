@@ -117,6 +117,43 @@ tagged on its own: the first tag after the rename is v0.13.)
   starts; turning it on (or off) changes two tool definitions the friend reads, so the friend's standing prompt reads
   cold once — the first turn after the change reads it again from the tool declarations on (a saved reading is used only up to where they differ). Off or absent: the definitions, `/help`,
   every result and the files written exactly as before, and `text` is a name the two don't take.
+- **Copies of the book, out of the house** (`PORTFOLIO_EXPORT`, off; with `PORTFOLIO_EXPORT_DIR` "" — both needed):
+  plain-text copies for another program or person the keeper chooses, written into a folder OUTSIDE the house (one
+  inside it is refused, said once in the book's log): `records.txt` (each account's shares, average paid and cost, its
+  cash and money put in, the totals and every record — no prices), `book.txt` (the Book as the house last showed it —
+  on `/trade` or in the friend's look — under a line saying when and for whom), `watch.txt` (the list, with the last
+  price the house already had), `desk/YYYY-MM-DD.txt` (each desk morning as it went to the phone, each part with its
+  time; a test run is not a morning), the friend's notes and ledgers on the names with `names/index.txt`, and a
+  `README.txt`. One way: nothing is read back from that folder, no price is fetched for it, the book's lock is never
+  taken for it, nothing there is ever deleted; a file is rewritten only when its text changed (temp + rename, a held
+  file tried again at the next tick), a link or a folder in a file's place is never followed or replaced, and a failure
+  is said once and never touches what the house was doing. Written on the bridge's minute tick, at its start, where a
+  Book is made and when a desk part goes out or a reading is filed. The friend's code and their own tools are fenced
+  from that folder and from the analyst's (`run_python`, a forged tool, a file hand, a walk through a link) — also
+  with the research or pool page on. Off or absent: nothing is written anywhere and nothing else changes.
+- **The desk also wakes for the watch list** (`PORTFOLIO_DESK_WATCH`, off; needs `PORTFOLIO_WATCH`): a book that holds
+  no share had no desk morning at all, though names were watched and the outside source still wrote about them. On,
+  with nothing held and at least one name watched, the desk morning comes as for a held book — the window, the days,
+  the pause, a guest, the feed's tries, the quiet morning, the send time, the numbers alone, the test run: its names
+  are the watched ones, then the yardsticks not among them; a new session is judged on the watched names' fresh
+  closes; the numbers are the Brief of an empty book with every watched name's line (close and move, an index in
+  points), not the movers only. A quiet morning says it was judged "for the watched names"; a test run counts watched
+  names, not holdings. A book that holds a share takes the old path, byte for byte. Off or absent: no desk morning
+  while nothing is held, as before.
+- **The analyst's research page and pool page on the friend's bell** (`PORTFOLIO_DESK_RESEARCH`,
+  `PORTFOLIO_DESK_POOL`, both off; caps `PORTFOLIO_RESEARCH_CHARS`, `PORTFOLIO_POOL_CHARS` 4500; both need the
+  analyst on): besides its dated note the outside source may leave a research page on one name
+  (`research/<NAME>.md` in the analyst's folder — the newest fresh one rides, its name from its first line
+  `Research — <SYMBOL> (…`, else from the file's name, said only when it is a plain symbol) and a pool page
+  (`pool/YYYY-MM-DD.md` for the morning's day: names from a screen the keeper ran, read by the source). Both are found
+  by the note's own tests (settled, fresh, a regular file — never a link, a folder, `research/history/` or
+  `pool/pool.json`), cleaned by its steps (plus newer models' `<|…|>` markers and invisible characters made plain),
+  kept with the morning and shown on the bell after the note as boxed outside text. With a research page the reading
+  is asked for in four parts — the fourth what the research changes for that name — and, when the friend keeps pages
+  on that name, they are told their own page is theirs to bring up to date; nothing is asked about the pool. Numbers
+  from the kept pages count as known in the figures check (so the phone's "check them" line no longer lists them).
+  Never sent to the phone, never in the copies, never a reason for a desk morning. Off, absent or no page: the bell
+  exactly as before.
 - **A quiet desk morning says so** (`PORTFOLIO_ANALYST_SAY_MISSING`, off): with the analyst on, a morning with no new
   session and no note sent nothing, so a night the outside source wrote nothing was invisible. Now one short line goes
   to the phone at the send time, once; a note that came after the quiet decision goes with it, shortened with 📄, said
@@ -572,6 +609,10 @@ tagged on its own: the first tag after the rename is v0.13.)
   the friend or the keeper reads say "they" throughout. No behaviour changes.
 
 ### Fixed
+- **A pathological analyst's note took the desk a long time to clean**: two of the note's line-start rules (an
+  engine-looking line, an italic aside) let their leading space run across blank lines, so a note with many blank or
+  space-only lines was cleaned in quadratic time. They now stay on their own line; the cleaned text is the same
+  (checked against the previous version on 250,000 random notes).
 - **A rate from the feed that isn't one was taken**: the Bank of Israel's answer was used whatever its number, so a zero
   made the Book and the Brief fail (a division by zero), a rate without end from Yahoo made euros count as nothing in a
   dollar home's total, and a rate a hundred times the last (a feed's slip) was counted in the total as it came.

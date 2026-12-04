@@ -12,8 +12,15 @@ The desk's journal: memory/portfolio/desk.jsonl, append-only, under the book's l
 fetched (text + the closes it was made from), the readings with their times, what was sent. A restart reads it again,
 so nothing is sent twice.
 
+(PORTFOLIO_DESK_WATCH) The book holding no share and at least one name watched: the desk morning still comes, for the
+watched names — every rule above as for a held book; see _names().
+
 Figures in a reading that are not in that morning's block are LISTED under it ("check them") — never removed, never
 blocked; the friend's words go out exactly as written.
+
+(PORTFOLIO_DESK_RESEARCH / PORTFOLIO_DESK_POOL) The outside source's research page and pool page ride on the friend's
+bell after the note, kept with the morning — the bell only: not the keeper's phone, not the copies (bookexport), never
+a reason for a desk morning.
 """
 from __future__ import annotations
 
@@ -215,10 +222,11 @@ def _cut(text: str, cap: int, tail: str) -> str:
     return text[:cap].rstrip() + "\n" + tail
 
 
-def clean_note(raw: str) -> str:
+def clean_note(raw: str, cap: int | None = None) -> str:
     """An outside model's words as data: reserved tokens made plain (the engine's defang), a line that imitates an engine
     line made plain ("[engine" → "[ engine"), control characters taken out, capped at PORTFOLIO_ANALYST_CHARS at a
-    paragraph with "(shortened)". Never executed, never read for instructions."""
+    paragraph with "(shortened)". Never executed, never read for instructions. cap: a page's own cap (the research
+    page's, the pool page's) — the same steps."""
     text = str(raw or "").replace("\r\n", "\n").replace("\r", "\n")
     text = _CTRL.sub("", text)
     try:
@@ -226,10 +234,13 @@ def clean_note(raw: str) -> str:
         text = ollama_client.defang(text)[0]
     except Exception:  # noqa: BLE001
         text = text.replace("<", "⟨").replace(">", "⟩")
-    text = re.sub(r"(?im)^(\s*)([\[(［⟦])(\s*)(engine)", lambda m_: f"{m_.group(1)}{m_.group(2)} {m_.group(4)}", text)
-    text = re.sub(r"(?m)^(\s*)\*(\*?\()", lambda m_: f"{m_.group(1)}* {m_.group(2)}", text)  # "*(" / "**(" — the engine's italic asides
+    # the leading space of both stays on its own line: "\s*" would run across blank lines (quadratic on a page of them);
+    # the output is the same
+    text = re.sub(r"(?im)^([^\S\n]*)([\[(［⟦])(\s*)(engine)", lambda m_: f"{m_.group(1)}{m_.group(2)} {m_.group(4)}", text)
+    text = re.sub(r"(?m)^([^\S\n]*)\*(\*?\()", lambda m_: f"{m_.group(1)}* {m_.group(2)}", text)  # "*(" / "**(" — the engine's italic asides
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
-    cap = int(getattr(config, "PORTFOLIO_ANALYST_CHARS", 6000) or 6000)
+    if cap is None:
+        cap = int(getattr(config, "PORTFOLIO_ANALYST_CHARS", 6000) or 6000)
     return _cut(text, cap, "(shortened)")
 
 
@@ -242,8 +253,17 @@ def analyst_note(day: str | None = None, at: datetime | None = None) -> dict | N
     d = _analyst_dir()
     if d is None:
         return None
+    return _dated_page(d, day, at, None)
+
+
+def _fresh_s() -> float:
+    return float(getattr(config, "PORTFOLIO_ANALYST_FRESH_H", 12) or 12) * 3600
+
+
+def _dated_page(d: Path, day: str | None, at: datetime | None, cap: int | None, plain: bool = False) -> dict | None:
+    """The note's way of finding a dated page in folder d — the note's own (cap None), or the pool page's."""
     t = at or now()
-    fresh = float(getattr(config, "PORTFOLIO_ANALYST_FRESH_H", 12) or 12) * 3600
+    fresh = _fresh_s()
     try:
         if day:
             cands = [d / f"{day}.md"]
@@ -251,30 +271,167 @@ def analyst_note(day: str | None = None, at: datetime | None = None) -> dict | N
             cands = sorted((q for q in d.iterdir() if _NOTE_NAME.fullmatch(q.name) and q.name[:10] <= t.date().isoformat()),
                            key=lambda q: q.name, reverse=True)
         for q in cands:
+            got = _page(q, fresh, cap, plain)
+            if got is None:
+                continue
+            return {"text": got[0], "written": datetime.fromtimestamp(got[1].st_mtime).strftime("%H:%M"), "file": q.name}
+    except OSError:
+        return None
+    return None
+
+
+def _page(q: Path, fresh: float, cap: int | None, plain: bool = False) -> tuple[str, os.stat_result] | None:
+    """One outside page by the note's tests: (its cleaned text, its stat), or None. A failure to read it once it is found
+    raises OSError (the caller's, as for the note). plain: a page (research, pool) — _plain() too."""
+    try:
+        st = os.lstat(q)
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return None  # a symlink, a folder, a pipe: not a note
+    age = time.time() - st.st_mtime
+    if not NOTE_SETTLE_S <= age <= fresh:
+        return None  # still being written (under a minute old: the next tick), or not fresh
+    with open(q, "rb") as fh:
+        data = fh.read(2 * 1024 * 1024)
+    if data[:2] in (b"\xff\xfe", b"\xfe\xff"):  # UTF-16 with its BOM (some shells write it by default)
+        raw = data.decode("utf-16", "replace")
+    elif b"\x00" in data:
+        return None  # binary, not a note
+    else:
+        raw = data.decode("utf-8-sig", "replace")
+    text = _plain(clean_note(_plain(raw), cap)) if plain else clean_note(raw, cap)
+    if len(re.sub(r"\W", "", text)) < 20:
+        return None
+    return text, st
+
+
+# ---- the outside source's research page and pool page on the friend's bell (PORTFOLIO_DESK_RESEARCH, _POOL) -------
+# Outside text, as the note is: found by the note's tests, cleaned by its steps, kept with the morning, shown on the
+# friend's bell only. Never sent to the keeper's phone, never copied (bookexport); never a reason for a desk morning.
+# research/history/ and pool/pool.json are not read. A page still being written (under NOTE_SETTLE_S) is not taken: it
+# is not on that morning's bell.
+_RESEARCH_HEAD = re.compile(r"Research\s+[—–-]\s+(\S+)\s+\(")
+_SYMBOL = re.compile(r"[A-Za-z0-9.^=_-]{1,15}")  # the only name the engine says from a page: anything else, no name
+_RESEARCH_FILE = re.compile(r"[A-Za-z0-9._^=-]{1,40}\.[mM][dD]")  # the only file names taken: any other, not there
+# a page's own extra cleaning (the note's path is not touched): the chat markers of newer models ("<|…", "…|>") made
+# plain, and the invisible characters the note's cleaning leaves (U+061C, U+2060–U+2064, U+FFF9–U+FFFB, the tag block
+# U+E0000–U+E007F) taken out
+_INVISIBLE = re.compile("[؜⁠-⁤￹-￻\U000e0000-\U000e007f]")
+
+
+def _plain(text: str) -> str:
+    """Applied before the note's cleaning (so its line-start checks see the plain line) and after it."""
+    return _INVISIBLE.sub("", text).replace("<|", "⟨|").replace("|>", "|⟩")
+
+
+def _page_cap(knob: str) -> int:
+    """A page's cap: a whole number above 0, else 4500."""
+    v = getattr(config, knob, 4500)
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 4500
+
+
+def research_on() -> bool:
+    return bool(getattr(config, "PORTFOLIO_DESK_RESEARCH", False)) and analyst_on()
+
+
+def pool_on() -> bool:
+    return bool(getattr(config, "PORTFOLIO_DESK_POOL", False)) and analyst_on()
+
+
+def _symbol_ok(s) -> str:
+    """A plain symbol, with at least one letter or digit ("..", "-", "^" are not names), as written; else ""."""
+    return s if isinstance(s, str) and _SYMBOL.fullmatch(s) and re.search(r"[A-Za-z0-9]", s) else ""
+
+
+def _research_symbol(text: str, fname: str) -> str:
+    """The name a page is about: line 1's "Research — <SYMBOL> (" when line 1 has that form, else the file's name —
+    either only if it is a plain symbol ("" when not: the page rides without a name)."""
+    m = _RESEARCH_HEAD.match(text.split("\n", 1)[0])
+    return _symbol_ok(m.group(1) if m else fname[:-3])
+
+
+def research_page() -> dict | None:
+    """The research page for a desk morning: a regular *.md file directly in the outside source's research/ folder, by
+    the note's tests; of several, the newest by file time. {"symbol" ("" when none usable), "text", "written", "file"}."""
+    if not research_on():
+        return None
+    d = _analyst_dir()
+    if d is None:
+        return None
+    fresh = _fresh_s()
+    cap = _page_cap("PORTFOLIO_RESEARCH_CHARS")
+    try:
+        cands = []
+        for q in (d / "research").iterdir():
+            if not _RESEARCH_FILE.fullmatch(q.name):
+                continue  # a name the journal could not keep whole (a line separator, undecodable bytes): not there
             try:
                 st = os.lstat(q)
             except OSError:
                 continue
-            if not stat.S_ISREG(st.st_mode):
-                continue  # a symlink, a folder, a pipe: not a note
-            age = time.time() - st.st_mtime
-            if not NOTE_SETTLE_S <= age <= fresh:
-                continue  # still being written (under a minute old: the next tick), or not fresh
-            with open(q, "rb") as fh:
-                data = fh.read(2 * 1024 * 1024)
-            if data[:2] in (b"\xff\xfe", b"\xfe\xff"):  # UTF-16 with its BOM (some shells write it by default)
-                raw = data.decode("utf-16", "replace")
-            elif b"\x00" in data:
-                continue  # binary, not a note
-            else:
-                raw = data.decode("utf-8-sig", "replace")
-            text = clean_note(raw)
-            if len(re.sub(r"\W", "", text)) < 20:
+            if stat.S_ISREG(st.st_mode):  # never history/, a folder or a symlink
+                cands.append((st.st_mtime, q.name, q))
+        for _mt, _nm, q in sorted(cands, reverse=True):
+            got = _page(q, fresh, cap, True)
+            if got is None:
                 continue
-            return {"text": text, "written": datetime.fromtimestamp(st.st_mtime).strftime("%H:%M"), "file": q.name}
+            return {"symbol": _research_symbol(got[0], q.name), "text": got[0],
+                    "written": datetime.fromtimestamp(got[1].st_mtime).strftime("%H:%M"), "file": q.name}
     except OSError:
         return None
     return None
+
+
+def pool_page(day: str | None = None, at: datetime | None = None) -> dict | None:
+    """The pool page for a desk morning: pool/<the morning's day>.md in the outside source's folder, by the note's tests
+    (no day — a test run: the newest dated one that fresh, as the note). {"text", "written", "file"}."""
+    if not pool_on():
+        return None
+    d = _analyst_dir()
+    if d is None:
+        return None
+    return _dated_page(d / "pool", day, at, _page_cap("PORTFOLIO_POOL_CHARS"), True)
+
+
+_PAGE_SAID: set = set()  # the mornings whose page failure was said in the book's log: once a morning
+
+
+def _page_fault(day: str, key: str, e: Exception) -> None:
+    if day in _PAGE_SAID:
+        return
+    _PAGE_SAID.add(day)
+    try:
+        pf._log(f"the analyst's {key} page was not read for the desk morning of {day}: {type(e).__name__}: {e}")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _kept_page(m: dict, key: str) -> dict | None:
+    """A page kept with a morning as the bell can show it: a dict with its text and its time; anything else, none."""
+    page = m.get(key)
+    if not isinstance(page, dict) or not isinstance(page.get("text"), str) or not page.get("text"):
+        return None
+    if not isinstance(page.get("written"), str) or not _HHMM.fullmatch(page["written"]):
+        return None
+    return page
+
+
+def _keeps_pages(sym: str) -> bool:
+    """A name the friend can keep their own pages on now: held or watched (the note's own test)."""
+    try:
+        import bookwatch
+        if not bookwatch.on():
+            return False
+        s = str(sym or "").upper()
+        return bool(s) and s == bookwatch._sym(s) and (s in bookwatch._held() or bookwatch.entry(s) is not None)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _boxed(text: str, end: str) -> list[str]:
+    """A page on the friend's bell as the note is: every line under "│ ", its end said."""
+    return [f"│ {x}" if x else "│" for x in str(text or "").split("\n")] + [end]
 
 
 NOTE_SETTLE_S = 60  # a note modified in the last minute may be half written: taken at a later tick
@@ -321,7 +478,8 @@ def _gap_lines(day: str) -> list[str]:
     morning showed to the latest, and their sum — the day's own move covers only the last session."""
     if not _days()[0]:
         return []
-    ms = [e for e in entries() if e.get("type") == "morning" and not e.get("adhoc") and str(e.get("day")) < day and e.get("held")]
+    ms = [e for e in entries() if e.get("type") == "morning" and not e.get("adhoc") and str(e.get("day")) < day
+          and (e.get("held") or e.get("watch"))]  # a watch-only morning is a desk morning too: what it held, nothing
     if not ms:
         return []
     lm = ms[-1]
@@ -379,9 +537,10 @@ def _held_now() -> dict:
     return out
 
 
-def _no_session(block: str) -> str:
+def _no_session(block: str, watch: bool = False) -> str:
     """A morning that came for the analyst's note alone: no new session since the last desk morning — said, and
-    the day's sum not repeated as if new."""
+    the day's sum not repeated as if new. watch: a watch-only morning (PORTFOLIO_DESK_WATCH), judged on the watched
+    names alone — a yardstick may have had a session the watched names did not, so the sentence speaks of them."""
     out = []
     for line in block.splitlines():
         if line.startswith("the day "):
@@ -389,7 +548,9 @@ def _no_session(block: str) -> str:
             continue
         out.append(line)
         if line == "the book":
-            out.append("(no new session since the last desk morning — the moves below are the last session's, already shown)")
+            out.append("(no new session for the watched names since the last desk morning — their moves below are the last "
+                       "session's, already shown)" if watch else
+                       "(no new session since the last desk morning — the moves below are the last session's, already shown)")
     return "\n".join(out)
 
 
@@ -515,25 +676,77 @@ def set_paused(yes: bool) -> bool:
 
 # ---- the morning -------------------------------------------------------------------------------------------------
 def _symbols() -> list[str]:
+    return _names()[0]
+
+
+def watch_on() -> bool:
+    """PORTFOLIO_DESK_WATCH: a book that holds no share has a desk morning for its watched names."""
+    return bool(getattr(config, "PORTFOLIO_DESK_WATCH", False)) and bool(getattr(config, "PORTFOLIO_WATCH", False))
+
+
+def _watched() -> list[str]:
+    """The watched names, in the list's order ([] when the list is off, empty or can't be read)."""
+    try:
+        import bookwatch
+        if not bookwatch.on():
+            return []
+        return list(dict.fromkeys(str(e.get("symbol")) for e in bookwatch.watching() if e.get("symbol")))
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def _names() -> tuple[list[str], list[str]]:
+    """The morning's names, and the watched names when the morning is a watch-only one ([] when not). Held: the holdings,
+    then the yardsticks not among them. (PORTFOLIO_DESK_WATCH) Nothing held: the watched names, then the yardsticks not
+    among them. Nothing held and nothing watched (or the knob off): none — no desk morning."""
     try:
         rp = pf.replay(pf.load(pf.open_book())["records"])
     except pf.BookUnreadable:
-        return []
+        return [], []
     held = [s for s, h in sorted(rp["positions"].items()) if h["qty"] > 0]
     idx = [s for s in (getattr(config, "PORTFOLIO_INDICES", None) or []) if s not in held]
-    return held + idx if held else []
+    if held:
+        return held + idx, []
+    watch = _watched() if watch_on() else []
+    if not watch:
+        return [], []
+    return watch + [s for s in idx if s not in watch], watch
+
+
+def _last_morning() -> dict:
+    ms = [e for e in entries() if e.get("type") == "morning"
+          and not (_days()[0] and e.get("adhoc"))]  # with desk days: the last DESK morning's, not a reading's "From the desk"
+    return ms[-1] if ms else {}
 
 
 def _last_closes() -> dict:
-    ms = [e for e in entries() if e.get("type") == "morning"
-          and not (_days()[0] and e.get("adhoc"))]  # with desk days: the last DESK morning's, not a reading's "From the desk"
-    return dict(ms[-1].get("closes") or {}) if ms else {}
+    return dict(_last_morning().get("closes") or {})
+
+
+def _new_session(closes: dict, watch: list[str], fresh: list[str] | None = None) -> bool:
+    """A close newer than the last desk morning's. A held morning after a held one: as before. A watch-only morning
+    judges only closes fetched fresh this morning: the watched names' when any has one, else the yardsticks' (a stale
+    close never makes a morning quiet; nothing fresh at all is the dead feed, decided before this). Where a watch-only
+    morning is involved (this one or the last), a name the last morning had no close for is new when its close is dated
+    on or after that morning's own day — a name added, or bought, is not a session by itself."""
+    lm = _last_morning()
+    last = dict(lm.get("closes") or {})
+    if not (watch or lm.get("watch")):
+        return any(str(c) > str(last.get(s, "")) for s, c in closes.items())
+    judged = closes
+    if watch:
+        fresh_ = set(closes if fresh is None else fresh)
+        judged = ({s: c for s, c in closes.items() if s in watch and s in fresh_}
+                  or {s: c for s, c in closes.items() if s in fresh_})
+    lday = str(lm.get("day") or "")
+    return any((str(c) > str(last[s])) if s in last else (str(c) >= lday) for s, c in judged.items())
 
 
 def due(at: datetime | None = None) -> bool:
     """A desk wake to have now: inside the window (the wake time until PORTFOLIO_DESK_UNTIL — the PC may have been off at
-    night), no desk wake yet today, nothing-new not decided, not paused, no guest seated, the book holding something. The
-    numbers may have gone alone already (the bridge): the wake still comes, once."""
+    night), no desk wake yet today, nothing-new not decided, not paused, no guest seated, the book holding something
+    (PORTFOLIO_DESK_WATCH: or, holding no share, a name watched). The numbers may have gone alone already (the bridge):
+    the wake still comes, once."""
     if not on():
         return False
     t = at or now()
@@ -598,7 +811,7 @@ def prepare(at: datetime | None = None, by: str = "heartbeat", force: bool = Fal
     not marked as told; a failure kept as the test's ("test_fail")."""
     t = at or now()
     day = t.date().isoformat()
-    syms = _symbols()
+    syms, watch = _names()
     if not syms:
         if test:
             _test_clear()
@@ -620,30 +833,43 @@ def prepare(at: datetime | None = None, by: str = "heartbeat", force: bool = Fal
         return None
     if test:
         force = True
-    last = _last_closes()
-    new = any(str(c) > str(last.get(s, "")) for s, c in closes.items())
+    new = _new_session(closes, watch, ok)
     note_only = False
     if not new and not force and not adhoc and analyst_on() and analyst_note(day, t):
         new = note_only = True  # a fresh analyst's note is something new: the desk comes, the session already shown is said
     if not new and not force and not adhoc and note_pending(day):
         return None  # a note still being written: the next tick looks again (nothing marked)
     if not new and not force:
-        _append({"type": "quiet", "day": day, "t": time.time(), "by": by})
+        _append(dict({"type": "quiet", "day": day, "t": time.time(), "by": by}, **({"watch": True} if watch else {})))
         return None
-    text = pf.brief(pf.open_book(), t)
-    extra = {}
+    text = pf.brief(pf.open_book(), t, watch_all=True) if watch else pf.brief(pf.open_book(), t)
+    extra = {"watch": True} if watch else {}  # a watch-only morning, so marked
     gap = [] if adhoc else _gap_lines(day)
     if _days()[0] and not adhoc:
         extra["held"] = _held_now()
     if analyst_on() and not adhoc:
         extra["note"] = analyst_note(None if test else day, t)
+    if not adhoc:  # the research page and the pool page, kept with the morning as the note is (none: no key)
+        for key, on_, get in (("research", research_on, lambda: research_page()),
+                              ("pool", pool_on, lambda: pool_page(None if test else day, t))):
+            if not on_():
+                continue
+            try:
+                page = get()
+            except Exception as e:  # noqa: BLE001 — a page that can't be read never touches the morning
+                page = None
+                _page_fault(day, key, e)
+            if page:
+                extra[key] = page
     if test:
         block = _with_gap("\n".join(text.splitlines()[1:]).strip("\n"), gap)
         idx = {str(x) for x in (getattr(config, "PORTFOLIO_INDICES", None) or [])}
         m = {"type": "test_morning", "day": day, "t": time.time(), "at": t.strftime("%H:%M"), "made": t.isoformat(timespec="seconds"),
              "by": by, "block": block, "closes": closes,
-             "counts": {"holdings": len([s for s in ok if s not in idx]), "yardsticks": len([s for s in ok if s in idx]),
-                        "movers": _watch_movers(block)}, **{k: v for k, v in extra.items() if k != "held"}}
+             "counts": dict({"holdings": 0 if watch else len([s for s in ok if s not in idx]),  # watched names aren't holdings
+                             "yardsticks": len([s for s in ok if s in idx]),
+                             "movers": _watch_movers(block)}, **({"watched": len([s for s in ok if s in watch])} if watch else {})),
+             **{k: v for k, v in extra.items() if k not in ("held", "watch")}}
         return m if _append(m) else None
     if getattr(config, "PORTFOLIO_WATCH", False):  # the friend's adds were in this morning's numbers: not said again
         try:
@@ -654,7 +880,7 @@ def prepare(at: datetime | None = None, by: str = "heartbeat", force: bool = Fal
     block = "\n".join(text.splitlines()[1:]).strip("\n")  # the Brief, its header line left to the bell and the message
     block = _with_gap(block, gap)
     if note_only:
-        block = _no_session(block)
+        block = _no_session(block, watch=True) if watch else _no_session(block)
     m = {"type": "morning", "day": day, "t": time.time(), "at": t.strftime("%H:%M"), "made": t.isoformat(timespec="seconds"),
          "by": by, "adhoc": bool(adhoc), "block": block,
          "closes": closes, **extra}
@@ -690,6 +916,13 @@ def bell(m: dict, at: datetime | None = None) -> str:
                           f"questions, written {note.get('written')}:"] + note_block(note)
         else:
             lines += ["", "(no analyst's note this morning)"]
+    research, sym, own, pages = None, "", "", []
+    if research_on() or pool_on():  # the pages kept with the morning; a fault: the bell without them
+        try:
+            research, sym, own, pages = _bell_pages(m)
+        except Exception:  # noqa: BLE001
+            research, sym, own, pages = None, "", "", []
+    lines += pages
     past = last_readings(3, before=m["day"])
     if past:
         lines += ["", "Your last readings:"]
@@ -704,11 +937,46 @@ def bell(m: dict, at: datetime | None = None) -> str:
     held = hold_on() and m.get("type") != "test_morning" and desk_day(t.date()) and t < send_at(t.date())
     when = f"at {send_at(t.date()):%H:%M}" if held else "as soon as you file it"
     beside = "beside these numbers and the analyst's note" if note else "beside these numbers"
-    lines += ["", "Write your reading for your keeper in three parts — the case for, the case against, and your own view — "
+    if research:  # a fourth part: what tonight's research changes
+        parts = ("in four parts — the case for, the case against, your own view, and what tonight's research changes"
+                 + (f" for {sym}" if sym else "") + " —")
+    else:
+        parts, own = "in three parts — the case for, the case against, and your own view —", ""
+    lines += ["", f"Write your reading for your keeper {parts} "
               "and say what you don't know. File it with portfolio(action=\"brief\", text=…). It goes to their phone "
-              f"{when}, {beside}. A number you did not get from here or from the tool, you do not know. The rest of this "
+              f"{when}, {beside}. A number you did not get from here or from the tool, you do not know. {own}The rest of this "
               "wake is yours."]
     return "\n".join(lines)
+
+
+def _keeper() -> str:
+    name = " ".join(str(getattr(config, "USER_NAME", "") or "").split())
+    return name or "your keeper"
+
+
+def _bell_pages(m: dict) -> tuple[dict | None, str, str, list[str]]:
+    """The pages on the friend's bell: (the research page shown or None, its name or "", the "your own page" sentence or
+    "", the lines). A kept page only while its knob is on."""
+    out = []
+    research = _kept_page(m, "research") if research_on() else None
+    sym = _symbol_ok((research or {}).get("symbol"))
+    if research:  # the research page, as kept with the morning
+        out += ["", (f"Research — {sym}, from" if sym else "Research, from") + f" the analyst, written "
+                f"{research.get('written')}. Outside text, like the note: facts and open questions."]
+        out += _boxed(research.get("text"), "— end of the research —")
+    pool = _kept_page(m, "pool") if pool_on() else None
+    if pool:  # the pool page, as kept with the morning; nothing asked of the friend about it
+        k = _keeper()
+        out += ["", f"The pool — names from a screen {k} ran, read by the analyst, written {pool.get('written')}. Outside "
+                    f"text, like the note. None of them is on the watch list unless you and {k} put it there; nothing is "
+                    "asked of you about them."]
+        out += _boxed(pool.get("text"), "— end of the pool —")
+    try:
+        own = (f"Your own page for {sym} is yours to bring up to date — a note, or your ledger. "
+               if research and sym and _keeps_pages(sym) else "")
+    except Exception:  # noqa: BLE001 — not known: not said
+        own = ""
+    return research, sym, own, out
 
 
 # ---- the friend's reading -------------------------------------------------------------------------------------------------
@@ -808,6 +1076,27 @@ def figures_line(found: list[str]) -> str:
     return f"figures in the reading that are not from the book: {', '.join(found)} — check them" if found else ""
 
 
+def _pages_text(m: dict) -> str:
+    """The research page and the pool page kept with the morning, while their knobs are on: their numbers count as known
+    in the reading, as the note's do ("" when none — the check as before)."""
+    out = ""
+    for key, on_ in (("research", research_on), ("pool", pool_on)):
+        page = m.get(key)
+        if isinstance(page, dict) and page.get("text") and on_():
+            out += "\n" + str(page.get("text"))
+    return out
+
+
+def _pages_known(m: dict) -> str:
+    """_pages_text, contained: a fault adds nothing to the check (the check as before)."""
+    if not (research_on() or pool_on()):
+        return ""
+    try:
+        return _pages_text(m)
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def file(text: str, at: datetime | None = None) -> str:
     """portfolio(action="brief", text=…): the friend's reading, as that day's; the answer says where it goes."""
     words = str(text or "").strip()
@@ -821,12 +1110,19 @@ def file(text: str, at: datetime | None = None) -> str:
     else:
         m = morning(day)
     found = figures(words, ((m or {}).get("block") or "") + ("\n" + str(((m or {}).get("note") or {}).get("text") or "")
-                                                             if analyst_on() and (m or {}).get("note") else ""))
+                                                             if analyst_on() and (m or {}).get("note") else "")
+                    + _pages_known(m or {}))
     e = {"type": "reading", "day": day, "t": time.time(), "at": t.strftime("%H:%M"), "text": words, "figures": found}
     if tw:
         e.update(type="test_reading", start_t=tw[0].get("t"), morning_t=tw[1].get("t"))
     if not _append(e):
         return "(the book is busy — nothing was filed, try again)"
+    if not tw and getattr(config, "PORTFOLIO_EXPORT", False):  # the reading, copied out (bookexport)
+        try:
+            import bookexport
+            bookexport.desk_day(day, wait=bookexport.WAIT_FRIEND_S)
+        except Exception:  # noqa: BLE001 — a copy never touches the filing
+            pass
     # the heartbeat can't know whether the bridge is running: one wording, true either way
     return "filed — it goes to your keeper's phone with the numbers" + (f"\n({figures_line(found)})" if found else "")
 
@@ -940,7 +1236,8 @@ def _quiet_line(day: str, d: date, t: datetime, marks: list[dict], head: str) ->
     if any(x.get("what") == "quiet" for x in marks):
         return []
     note = next((e["note"] for e in _of_day(day, "late_note") if e.get("note")), None) or analyst_note(day, t)
-    lines = [head, "a quiet morning — no new session since the last desk morning, so no desk wake."]
+    w = " for the watched names" if any(e.get("watch") for e in _of_day(day, "quiet")) else ""  # what was judged
+    lines = [head, f"a quiet morning — no new session{w} since the last desk morning, so no desk wake."]
     mark = {"what": "quiet"}
     if note:
         if not _of_day(day, "late_note"):
@@ -952,8 +1249,8 @@ def _quiet_line(day: str, d: date, t: datetime, marks: list[dict], head: str) ->
         if cut:
             mark["note_day"] = day
     else:
-        lines[-1] = ("a quiet morning — no new session since the last desk morning and no analyst's note this morning, "
-                     "so no desk wake.")
+        lines[-1] = (f"a quiet morning — no new session{w} since the last desk morning and no analyst's note this "
+                     "morning, so no desk wake.")
     return [("\n".join(lines), mark)]
 
 
@@ -1237,9 +1534,15 @@ def test_outbox(at: datetime | None = None) -> list[tuple[str, dict]]:
         k = e.get("type")
         if k == "test_start" and ("test_start", e.get("t")) not in done:
             c = e.get("counts") or {}
+            if "watched" in c:  # a watch-only test: the watched names fetched, and how many moved
+                k_ = int(c.get("movers") or 0)
+                tail = (f"{_n(int(c.get('watched') or 0), 'watched name', 'watched names')} — "
+                        + ("none a mover" if k_ == 0 else "1 a mover" if k_ == 1 else f"{k_} movers"))
+            else:
+                tail = _n(int(c.get('movers') or 0), 'watched mover', 'watched movers')
             out.append((f"🧪 the desk bell was given at {e.get('at')} (numbers fetched: {_n(int(c.get('holdings') or 0), 'holding', 'holdings')}, "
                         f"{_n(int(c.get('yardsticks') or 0), 'yardstick', 'yardsticks')}, "
-                        f"{_n(int(c.get('movers') or 0), 'watched mover', 'watched movers')})", {"what": "test_start", "key": e.get("t")}))
+                        f"{tail})", {"what": "test_start", "key": e.get("t")}))
         elif k == "test_reading" and ("test_reading", e.get("t")) not in done:
             m = mornings.get(e.get("morning_t")) or {}
             lines = [f"📊 The desk — test run, {e.get('at')}", m.get("block") or "", ""]
