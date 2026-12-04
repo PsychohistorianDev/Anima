@@ -26617,6 +26617,489 @@ for _bk_k, _bk_v in _bk_wsaved.items():
     else:
         setattr(config, _bk_k, _bk_v)
 
+# ---- PORTFOLIO_ACCOUNTS (0.16): broker accounts in one book; PORTFOLIO_PENDING_UNIQUE; TOOL_PLAIN_MISSING ------------
+import hashlib as _ac_hash
+_ac_keys = ("PORTFOLIO_ACCOUNTS", "PORTFOLIO_ACCOUNT_FIRST", "PORTFOLIO_ACCOUNTS_MAX", "PORTFOLIO_PENDING_UNIQUE",
+            "PORTFOLIO_ON", "PORTFOLIO_AUTO_CONVERT", "PORTFOLIO_PAPER", "PORTFOLIO_WATCH", "PORTFOLIO_DESK_WAKE", "PORTFOLIO_ANALYST",
+            "TOOL_PLAIN_MISSING", "TOOL_LAST_PIECE_MIN")
+_ac_saved = {k: getattr(config, k, _bk_MISSING) for k in _ac_keys}
+config.PORTFOLIO_WATCH, config.PORTFOLIO_DESK_WAKE, config.PORTFOLIO_ANALYST = False, "", False
+config.PORTFOLIO_AUTO_CONVERT, config.PORTFOLIO_PAPER = False, True
+config.PORTFOLIO_ACCOUNT_FIRST, config.PORTFOLIO_ACCOUNTS_MAX, config.PORTFOLIO_ON = "first", 6, True
+_ac_h = lambda x: _ac_hash.sha1(_bk_json.dumps(x, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
+
+
+def _ac_fresh(home="USD"):
+    _bk_fresh(home)
+    _bk_pf._RECS.clear()
+
+
+def _ac_norm(t):
+    """Times of day and stamps evened, so two runs compare."""
+    t = _bk_norm(str(t))
+    t = _bk_re.sub(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?", "STAMP", t)
+    return _bk_re.sub(r'"(t|made_at|last_look|at)": [0-9.]+', r'"\1": T', t)
+
+
+def _ac_files():
+    """What the book's folder holds (not the price cache, the backups or the lock's log), evened."""
+    out = {}
+    for p in (sorted(_bk_dir.rglob("*")) if _bk_dir.exists() else []):
+        if p.is_file() and p.name not in ("lock.log", "prices.json") and "backups" not in p.parts:
+            out[p.relative_to(_bk_dir).as_posix()] = _ac_norm(p.read_text(encoding="utf-8"))
+    return out
+
+
+def _ac_story():
+    """One book's day, in the friend's tool and on the phone: what was said, what was shown, what was written."""
+    _ac_fresh("USD")
+    out = [_bk_add("deposit", "USD", price="1000", day="2026-03-02"), _bk_add("buy", "ACME", qty="4", price="41", day="2026-03-03"),
+           _bk_add("sell", "ACME", qty="9", price="42", day="2026-03-04"), _bk_add("dividend", "NORD", price="3", day="2026-03-04"),
+           _bk_pf.block("paper"), _bk_pf.block("paper", compact=True), _bk_pf.history("paper"), tools.portfolio("look"),
+           tools.portfolio("record", kind="buy", symbol="ACME", qty="1", price="41", date="2026-03-05")]
+    b_, ph_ = _bk_bridge()
+    b_.trade_tick()
+    _bk_press(b_, ph_.data("✅ Keep"))
+    _bk_text(b_, "/trade")
+    _bk_press(b_, "tr:r")
+    _bk_press(b_, "tr:k:sell")
+    for w_ in ("ACME", "2", "42.5", "2026-03-06", "0", "taking some"):
+        _bk_text(b_, w_, reply_to=b_._trade["prompt"])
+    _bk_press(b_, ph_.data("✅ Keep"))
+    _bk_text(b_, "/trade ACME")
+    _bk_press(b_, "tr:f")
+    _bk_press(b_, "tr:fc:p:2")
+    _bk_press(b_, "tr:b")
+    out += [(_ac_norm(m_["text"]), m_["markup"]) for m_ in ph_.msgs if not m_["text"].startswith("📒 the book")]
+    return [_ac_norm(x) for x in out], _ac_files()
+
+
+_ac_id = {}
+for _ac_m in ("absent", "off", "on"):
+    if _ac_m == "absent":
+        config.__dict__.pop("PORTFOLIO_ACCOUNTS", None)
+    else:
+        config.PORTFOLIO_ACCOUNTS = _ac_m == "on"
+    _ac_id[_ac_m] = _ac_story()
+config.PORTFOLIO_ACCOUNTS = False
+check("accounts (0.16): off, absent, or on with one account — the book, the history, the friend's look and record, the "
+      "phone's record, Keep, Fix and Book screens, and every file written the same; no list of accounts written",
+      _ac_id["absent"] == _ac_id["off"] == _ac_id["on"] and "paper.json" in _ac_id["on"][1]
+      and not any("accounts" in k for k in _ac_id["on"][1]) and "✓ kept #" in str(_ac_id["on"][0])
+      and "in the first account" not in str(_ac_id["on"][0]),
+      [(k, x) for k, x in zip(_ac_id["on"][0], _ac_id["off"][0]) if k != x][:2] or _ac_id["on"][1].keys())
+_ac_defs = {}
+for _ac_m in ("absent", "off", "on"):
+    if _ac_m == "absent":
+        config.__dict__.pop("PORTFOLIO_ACCOUNTS", None)
+    else:
+        config.PORTFOLIO_ACCOUNTS = _ac_m == "on"
+    config.PORTFOLIO_ON = True
+    _ac_defs[_ac_m] = (_ac_h(tools._portfolio_definition()), tools._accounts_on(), tg.Bridge._accts_on())
+del config.PORTFOLIO_ON
+_ac_off_d = tools._portfolio_definition()["function"]
+config.PORTFOLIO_ON = True
+config.PORTFOLIO_ACCOUNTS = True
+_ac_on_d = tools._portfolio_definition()["function"]
+config.PORTFOLIO_ACCOUNTS = False
+_ac_help = [_bk_sub.run([_bk_sys.executable, "-c",
+                        "import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
+                        "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\n"
+                        "config.PORTFOLIO_ON = True\nif sys.argv[2] != 'absent':\n    config.PORTFOLIO_ACCOUNTS = sys.argv[2] == 'on'\n"
+                        "import tools, telegram\nh = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()\n"
+                        "print(json.dumps([h(telegram.HELP_PHONE), h(tools._portfolio_definition()), tools._BUILTIN_IMPL['portfolio'].__name__,"
+                        " '/trade accounts — your broker accounts' in telegram.HELP_PHONE]))\n",
+                        str(Path(config.ROOT) / "engine"), _ac_m_], capture_output=True, text=True, timeout=180)
+             for _ac_m_ in ("absent", "off", "on")]
+try:
+    _ac_hr = [_bk_json.loads(x.stdout.strip().splitlines()[-1]) for x in _ac_help]
+except Exception:  # noqa: BLE001
+    _ac_hr = [[None, None, None, None]] * 3
+check("accounts (0.16): off or absent — /help and the portfolio tool's definition byte for byte as they were (their "
+      "hashes), the tool the old function; on — the definition gains the account parameter and one sentence, /help one line",
+      _ac_hr[0][:3] == _ac_hr[1][:3] == ["a340a86b54eca67420419514133fcc4da52e2f43", "42dfe6783163cd6d3727cd02752fd7f9e08717c3", "portfolio"]
+      and _ac_hr[0][3] is _ac_hr[1][3] is False and _ac_hr[2][2] == "portfolio_accounts" and _ac_hr[2][3] is True
+      and _ac_defs["absent"][0] == _ac_defs["off"][0] == "42dfe6783163cd6d3727cd02752fd7f9e08717c3" != _ac_defs["on"][0]
+      and _ac_defs["on"][1:] == (True, True) and _ac_defs["off"][1:] == (False, False) and "account" not in _ac_off_d["parameters"]["properties"]
+      and _ac_on_d["parameters"]["properties"]["account"]["description"].startswith("for record: which of your keeper's broker accounts")
+      and "When your keeper has more than one broker account, record names the account it happened in (account); if they "
+          "haven't said which, ask them. history:" in _ac_on_d["description"]
+      and _ac_on_d["description"].replace("When your keeper has more than one broker account, record names the account it "
+                                          "happened in (account); if they haven't said which, ask them. ", "") == _ac_off_d["description"],
+      (_ac_hr, [x.stderr[-300:] for x in _ac_help], _ac_defs))
+
+# on: a book kept before the accounts — read as it is, never rewritten; the first account is every old record's
+config.PORTFOLIO_ACCOUNTS = True
+_ac_fresh("USD")
+_bk_add("deposit", "USD", price="1000", day="2026-03-02")
+_bk_add("buy", "ACME", qty="4", price="40", day="2026-03-03")
+_ac_bytes0 = (_bk_dir / "paper.json").read_bytes()
+_ac_reg0 = _bk_pf.registry("paper")
+_ac_new = _bk_pf.add_account(" Second\u200b  broker ", "paper")
+_ac_bytes1 = (_bk_dir / "paper.json").read_bytes()
+_ac_dup = _bk_pf.add_account("SECOND broker", "paper")
+_ac_bad = [_bk_pf.add_account(x_, "paper")[1] for x_ in ("", "a7", "x" * 21, "<b>")]
+check("accounts (0.16): turned on over a book of records — nothing rewritten; the first account (PORTFOLIO_ACCOUNT_FIRST) "
+      "holds them; adding one writes the book's own list (the PAPER book's for the PAPER book) with a new inner id; a "
+      "name taken (any case), empty, an inner number, too long or two lines is refused",
+      _ac_bytes0 == _ac_bytes1 and _ac_reg0 == [{"id": "a1", "name": "first", "hidden": False, "made": None}]
+      and _ac_new[0]["id"] == "a2" and _ac_new[0]["name"] == "Second broker" and (_bk_dir / "paper-accounts.json").exists()
+      and not (_bk_dir / "accounts.json").exists() and _ac_dup == (None, "there is an account called “Second broker” already")
+      and _ac_bad == ["there is no name in that", "“a7” looks like an account's inner number",
+                      "“xxxxxxxxxxxxxxxxxxxxx” is longer than 20 letters", "a name can't have a line break or < > in it"],
+      (_ac_new, _ac_dup, _ac_bad))
+_bk_pf.rename_account("a2", "Second", "paper")
+_bk_add("deposit", "EUR", price="500", day="2026-03-02", account="a2")
+_bk_add("buy", "ACME", qty="2", price="41", day="2026-03-03", account="a2")
+_bk_add("buy", "NORD", qty="1", price="20", day="2026-03-03")
+_ac_codes = []
+_ac_sell = _bk_add("sell", "ACME", qty="3", price="42", day="2026-03-04", account="a2", codes=_ac_codes)
+_ac_div = _bk_add("dividend", "NORD", price="1", day="2026-03-04", account="a2", codes=_ac_codes)
+_ac_sell_ok = _bk_add("sell", "ACME", qty="3", price="42", day="2026-03-04")
+_ac_rp = _bk_pf.replay(_bk_pf.load("paper")["records"])
+_ac_per = _bk_pf.replay_accounts(_bk_pf.load("paper")["records"])
+_ac_look = _bk_norm(_bk_pf.block("paper"))
+_ac_lookc = _bk_norm(_bk_pf.block("paper", compact=True))
+_ac_hist = _bk_pf.history("paper")
+check("accounts (0.16): each account its own shares and cash — a sell or a dividend is checked in its own account (the "
+      "other's shares never count; the refusal's kind is given), the book's numbers are the accounts' sum: one position per "
+      "share with the combined price paid",
+      _ac_sell[0] is None and "the book held 2 ACME in the Second account" in _ac_sell[1]
+      and _ac_div[0] is None and _ac_div[1].startswith("the Second account never held NORD") and _ac_codes == ["not_held", "never_held"]
+      and _ac_sell_ok[0] is not None and "account" not in _ac_sell_ok[0]
+      and abs(_ac_rp["positions"]["ACME"]["qty"] - 3) < 1e-9 and abs(_ac_rp["positions"]["ACME"]["cost"] - 122) < 1e-6
+      and abs(_ac_per["a2"]["cash"]["USD"] + 82) < 1e-6 and abs(_ac_per["a1"]["cash"]["USD"] - 966) < 1e-6
+      and abs(_ac_rp["cash"]["USD"] - 884) < 1e-6 and abs(_ac_rp["cash"]["EUR"] - 480) < 1e-6,
+      (_ac_sell, _ac_div, _ac_codes, _ac_rp["positions"].get("ACME"), _ac_rp["cash"]))
+check("accounts (0.16): the Book — the total as before, then each account with its shares, what it sold and its cash; the "
+      "cash warnings are each account's own (never decided on the sum); each record line names its account",
+      "PAPER total $" in _ac_look and _ac_look.index("PAPER total $") < _ac_look.index("PAPER the first account:")
+      < _ac_look.index("PAPER the Second account:")
+      and "PAPER ACME: 2 at an average $41.00 (cost $82.00)" in _ac_look.split("the Second account:")[1]
+      and "PAPER ACME: 1 at an average $40.00 (cost $40.00)\nPAPER   worth $43.25  +$3.25 +8.1%\nPAPER   realised $6.00"
+          in _ac_look.split("the first account:")[1].split("the Second account:")[0]
+      and "PAPER cash  -$82.00 · €500.00" in _ac_look
+      and "⚠ dollar cash in the Second account is below zero while it has euros — if money was converted, record the "
+          "conversion (/trade → Record → Convert)" in _ac_look
+      and "⚠ euro cash in the first account is below zero while it has dollars" in _ac_look
+      and "PAPER 🏦 Second\nPAPER ACME  2 @ $41.00" in _ac_lookc
+      and "bought 2 ACME at $41.00 on Mar 3 = $82.00 · in the Second account — by keeper" in _ac_hist
+      and "sold 3 ACME at $42.00 on Mar 4 = $126.00 · in the first account — by keeper" in _ac_hist,
+      _ac_look)
+config.PORTFOLIO_ACCOUNTS = False
+_ac_offlook = _bk_pf.block("paper")
+_ac_offkeep = _bk_pf.add(dict(_bk_pf.load("paper") if False else {"date": "2026-03-04", "kind": "deposit", "symbol": "", "qty": 1.0,
+                                                                   "price": 5.0, "currency": "USD", "fx": None, "fx_source": "",
+                                                                   "fee": 0.0, "why": "", "by": "keeper", "account": "a2"}), "paper")
+config.PORTFOLIO_ACCOUNTS = True
+check("accounts (0.16): turned off over a book with a second account's records — the book is not opened (said), never "
+      "added together; nothing is kept",
+      "the book holds records of more than one broker account" in _ac_offlook and "(PORTFOLIO_ACCOUNTS)" in _ac_offlook
+      and _ac_offkeep[0] is None, (_ac_offlook, _ac_offkeep))
+
+# the split is every account's; the automatic conversion stays inside one account; any home currency
+_ac_fresh("USD")
+_bk_pf.add_account("Second", "paper")
+_bk_add("deposit", "USD", price="1000", day="2026-03-02")
+_bk_add("deposit", "USD", price="1000", day="2026-03-02", account="a2")
+_bk_add("buy", "SPLT", qty="2", price="100", day="2026-03-03")
+_bk_add("buy", "SPLT", qty="3", price="100", day="2026-03-03", account="a2")
+_bk_pf.block("paper")
+_ac_sp = _bk_pf.replay_accounts(_bk_pf.load("paper")["records"])
+_ac_spl = _bk_pf.held_split("SPLT", "paper")
+check("accounts (0.16): a split the feed reports is every account's — each account's shares multiplied, one split record",
+      _ac_sp["a1"]["positions"]["SPLT"]["qty"] == 4 and _ac_sp["a2"]["positions"]["SPLT"]["qty"] == 6
+      and sum(1 for r_ in _bk_pf.load("paper")["records"] if r_["kind"] == "split") == 1
+      and _ac_spl == [("first", 4.0), ("Second", 6.0)], (_ac_sp, _ac_spl))
+config.PORTFOLIO_AUTO_CONVERT = True
+_ac_fresh("EUR")
+_bk_pf._SETTLE_LOOKED[0] = False
+_bk_pf.add_account("Second", "paper")
+_bk_add("deposit", "EUR", price="5000", day="2026-03-02")
+_bk_add("deposit", "EUR", price="100", day="2026-03-02", account="a2")
+_ac_a1 = _bk_add("buy", "ACME", qty="2", price="41", day="2026-03-03", account="a2")
+_ac_a2 = _bk_add("buy", "ACME", qty="10", price="41", day="2026-03-03", account="a2")
+_ac_autos = [r_ for r_ in _bk_pf.load("paper")["records"] if r_.get("auto")]
+_ac_asf = (_bk_pf.shortfall("paper"), _bk_pf.shortfall("paper", "a1"))
+config.PORTFOLIO_AUTO_CONVERT = False
+check("accounts (0.16): the automatic conversion pays a buy from its own account's other cash only — an account that "
+      "can't cover it is left short, never paid from another account; the shortfall is that account's, named",
+      len(_ac_autos) == 1 and _ac_autos[0]["account"] == "a2" and _ac_autos[0]["for"] == _ac_a1[0]["id"]
+      and _ac_autos[0]["currency"] == "EUR" and _ac_a2[0] is not None
+      and _ac_asf[0] == {"cur": "USD", "short": 410.0, "other": "EUR", "have": 24.48, "account": "a2"} and _ac_asf[1] is None
+      and abs(_bk_pf.replay_accounts(_bk_pf.load("paper")["records"])["a1"]["cash"]["EUR"] - 5000) < 1e-6,
+      (_ac_autos, _ac_asf))
+_ac_fresh("GBP")
+_bk_pf.add_account("Second", "paper")
+_bk_add("deposit", "GBP", price="900", day="2026-03-02")
+_bk_add("deposit", "GBP", price="300", day="2026-03-02", account="a2")
+_bk_add("buy", "ACME", qty="2", price="41", day="2026-03-03", account="a2")
+_ac_gsf = _bk_pf.shortfall("paper")
+_ac_glook = _bk_norm(_bk_pf.block("paper"))
+check("accounts (0.16): any home currency — a pound book: the shortfall is the account's own, paid from its pounds; the "
+      "total in pounds, then each account",
+      _ac_gsf == {"cur": "USD", "short": 82.0, "other": "GBP", "have": 300.0, "account": "a2"}
+      and "PAPER total £" in _ac_glook and "PAPER the Second account:" in _ac_glook and "PAPER cash  -$82.00 · £300.00" in _ac_glook
+      and "⚠ dollar cash in the Second account is below zero while it has pounds" in _ac_glook, (_ac_gsf, _ac_glook))
+
+# hidden, never deleted; an unreadable list set aside; a list lost; the practice book adopted with its accounts
+_ac_fresh("USD")
+_bk_pf.add_account("Second", "paper")
+_bk_pf.add_account("Spare", "paper")
+_bk_add("deposit", "USD", price="10", day="2026-03-02", account="a2")
+_ac_hide = (_bk_pf.hide_account("a2", True, "paper"), _bk_pf.hide_account("a3", True, "paper"))
+_ac_hrec, _ = _bk_pf.make_record("deposit", "USD", price="5", day="2026-03-03", which="paper", account="a2")
+_bk_pf.registry("paper")
+_ac_hcodes = []
+_bk_pf.hide_account("a1", True, "paper")
+_ac_hkeep = _bk_pf.add(dict(_ac_hrec, account="a3"), "paper", codes=_ac_hcodes)
+_ac_last = _bk_pf.hide_account("a2", True, "paper")
+_ac_shown = [x_["id"] for x_ in _bk_pf.shown("paper")]
+check("accounts (0.16): only an empty account is hidden (its records stay and still count), one stays shown; a record into "
+      "a hidden account is refused with its kind",
+      _ac_hide[0] == (None, "it isn't empty: $10.00 in cash — only an empty account is hidden") and _ac_hide[1][0]["hidden"] is True
+      and _ac_hkeep == (None, "the Spare account is hidden — nothing was kept") and _ac_hcodes == ["hidden"]
+      and _ac_last == (None, "Second is the only account shown — one must stay") and _ac_shown == ["a2"],
+      (_ac_hide, _ac_hkeep, _ac_hcodes, _ac_last, _ac_shown))
+_ac_fresh("USD")
+_bk_pf.add_account("Second", "paper")
+_bk_add("deposit", "USD", price="10", day="2026-03-02", account="a2")
+(_bk_dir / "paper-accounts.json").write_text(_bk_json.dumps([{"id": "a2", "name": "Twin"}, {"id": "a3", "name": "twin"}]), encoding="utf-8")
+_ac_broken = _bk_pf.block("paper")
+_ac_aside = sorted(x_.name for x_ in _bk_dir.glob("paper-accounts.broken-*.json"))
+_ac_broken2 = _bk_pf.block("paper")
+for _ac_p in _bk_dir.glob("paper-accounts.broken-*.json"):
+    _ac_p.unlink()
+_ac_lost = _bk_norm(_bk_pf.block("paper"))
+_ac_named = _bk_pf.rename_account("a2", "Found", "paper")
+check("accounts (0.16): a list of accounts that can't be taken (two names the same) is set aside, never written over, and "
+      "said; while it is set aside the list stays unreadable; a list lost — the records' account is said and can be named",
+      "the list of accounts could not be read — it was set aside as paper-accounts.broken-" in _ac_broken
+      and len(_ac_aside) == 1 and "it was set aside as paper-accounts.broken-" in _ac_broken2
+      and "PAPER (a2 is named by 1 record but isn't on the list of accounts — 🏦 Accounts gives it a name)" in _ac_lost
+      and _ac_named[0]["name"] == "Found" and _ac_named[0]["old"] == "a2",
+      (_ac_broken, _ac_aside, _ac_lost, _ac_named))
+_ac_fresh("USD")
+_bk_pf.add_account("Second", "paper")
+_bk_add("deposit", "USD", price="10", day="2026-03-02", account="a2")
+config.PORTFOLIO_PAPER = False
+_bk_pf._ADOPT_LOOKED[0] = False
+_bk_pf.open_book()
+_ac_adopted = ((_bk_dir / "accounts.json").exists(), (_bk_dir / "paper-accounts.json").exists(),
+               [x_["name"] for x_ in _bk_pf.registry("real")], _bk_pf.load("real")["records"][0].get("account"))
+config.PORTFOLIO_PAPER = True
+check("accounts (0.16): the practice book adopted as the book — its list of accounts goes with its records",
+      _ac_adopted == (True, False, ["first", "Second"], "a2"), _ac_adopted)
+
+# the friend's record names the account
+_ac_fresh("USD")
+_bk_pf.add_account("Second", "paper")
+_bk_add("deposit", "USD", price="100", day="2026-03-02")
+config.PORTFOLIO_ON = True
+_ac_t = {"none": tools.portfolio_accounts("record", kind="deposit", symbol="USD", price="5", date="2026-03-03"),
+         "case": tools.portfolio_accounts("record", kind="deposit", symbol="USD", price="5", date="2026-03-03", account=" sEcOnD "),
+         "nope": tools.portfolio_accounts("record", kind="deposit", symbol="USD", price="5", date="2026-03-03", account="Third"),
+         "num": tools.portfolio_accounts("record", kind="deposit", symbol="USD", price="5", date="2026-03-03", account=2),
+         "look": tools.portfolio_accounts("look")}
+_ac_pend0 = [x_["rec"].get("account") for x_ in _bk_pf.pending()]
+_ac_hide_w = _bk_pf.hide_account("a2", True, "paper")[1]
+_bk_pf.resolve_pending(_bk_pf.pending()[0]["pid"], keep=False)
+_bk_pf.hide_account("a2", True, "paper")
+_ac_t["hidden"] = tools.portfolio_accounts("record", kind="deposit", symbol="USD", price="5", date="2026-03-03", account="second")
+_ac_t["one"] = tools.portfolio_accounts("record", kind="deposit", symbol="USD", price="5", date="2026-03-03")
+_ac_pend = [x_["rec"].get("account") for x_ in _bk_pf.pending()]
+check("accounts (0.16): the friend's record — with two accounts shown it names the account (asked of the keeper when "
+      "not known; never guessed), by name in any case; an unknown, hidden or non-word account refused with the names; "
+      "with one shown it may be left out; the look shows each account",
+      _ac_t["none"] == ("(bad arguments: record needs account — which of your keeper's broker accounts it happened in: first, "
+                        "Second; if they haven't said which, ask them; nothing was written)")
+      and _ac_t["case"].startswith("written down for your keeper to keep — the PAPER book (practice), not their real one: "
+                                   "deposited $5.00 on Mar 3 · in the Second account.")
+      and _ac_t["nope"].startswith("(bad arguments: “Third” isn't one of your keeper's broker accounts — they are: first, Second;")
+      and _ac_t["num"].startswith("(bad arguments: account is the account's name, in words, and a number came")
+      and "PAPER the first account:" in _ac_t["look"]
+      and _ac_t["hidden"].startswith("(bad arguments: the Second account is hidden — your keeper shows it again on their phone")
+      and _ac_t["one"].startswith("written down for your keeper to keep") and _ac_pend0 == ["a2"] and _ac_pend == [None]
+      and _ac_hide_w == "a record the friend wrote is waiting for your Keep in it — keep or drop it first", (_ac_t, _ac_hide_w))
+
+# the phone: 🏦 Accounts, the account on ➕ Record, the Keep card, another account offered, ✏️ Fix moving a record
+_ac_fresh("USD")
+_bk_add("deposit", "USD", price="1000", day="2026-03-02")
+_bk_add("buy", "ACME", qty="5", price="40", day="2026-03-03")
+_bk_b, _bk_ph = _bk_bridge()
+_bk_text(_bk_b, "/trade")
+_ac_menu = _bk_ph.buttons()
+_bk_text(_bk_b, "/trade accounts")
+_ac_scr = (_bk_ph.msgs[-1]["text"], _bk_ph.buttons())
+_bk_press(_bk_b, "tr:an:p")
+_bk_text(_bk_b, "first", reply_to=_bk_b._trade["prompt"])
+_ac_taken = _bk_ph.msgs[-1]["text"]
+_bk_text(_bk_b, "Second", reply_to=_bk_b._trade["prompt"])
+_ac_added = _bk_ph.msgs[-1]["text"]
+_bk_press(_bk_b, "tr:an:p")
+_bk_text(_bk_b, "Third", reply_to=_bk_b._trade["prompt"])
+_bk_press(_bk_b, "tr:ar:p:a3")
+_bk_text(_bk_b, "Spare", reply_to=_bk_b._trade["prompt"])
+_ac_ren = _bk_ph.msgs[-1]["text"]
+_bk_press(_bk_b, "tr:ah:p:a3")
+_bk_press(_bk_b, "tr:ay:p:a3")
+_ac_hid = _bk_ph.msgs[-1]["text"]
+_bk_press(_bk_b, "tr:r")
+_ac_kind = _bk_ph.buttons()
+_bk_press(_bk_b, "tr:ra:p")
+_ac_flip = _bk_ph.buttons()
+_bk_press(_bk_b, "tr:k:sell")
+for _ac_w in ("ACME", "2", "41", "2026-03-04", "0"):
+    _bk_text(_bk_b, _ac_w, reply_to=_bk_b._trade["prompt"])
+_bk_press(_bk_b, "tr:w:-")
+_ac_else = (_bk_ph.msgs[-1]["text"], _bk_ph.buttons())
+_bk_press(_bk_b, _bk_ph.data("🏦 first"))
+_ac_card1 = (_bk_ph.msgs[-1]["text"], _bk_ph.buttons(), _bk_ph.data("✅ Keep"))
+_bk_press(_bk_b, _bk_ph.data("🏦 first ·"))
+_ac_else2 = _bk_ph.msgs[-1]["text"]
+_bk_press(_bk_b, _bk_ph.data("🏦 first"))
+_ac_card2 = _bk_ph.data("✅ Keep")
+_bk_press(_bk_b, _ac_card1[2])
+_ac_old = _bk_ph.msgs[-1]["text"]
+_bk_press(_bk_b, _ac_card2)
+_ac_kept = _bk_ph.msgs[-1]["text"]
+_ac_last1 = _bk_pf.state().get("last_account")
+_bk_press(_bk_b, "tr:r")
+_bk_press(_bk_b, "tr:ra:p")
+_bk_press(_bk_b, "tr:k:deposit")
+_bk_press(_bk_b, "tr:c:USD")
+for _ac_w in ("50", "2026-03-04", "0"):
+    _bk_text(_bk_b, _ac_w, reply_to=_bk_b._trade["prompt"])
+_bk_press(_bk_b, "tr:w:-")
+_bk_press(_bk_b, _bk_ph.data("✅ Keep"))
+_ac_kept2 = _bk_ph.msgs[-1]["text"]
+_ac_lastacct = _bk_pf.state().get("last_account")
+_bk_press(_bk_b, "tr:r")
+_ac_kind2 = _bk_ph.buttons()
+_bk_press(_bk_b, "tr:x")
+_ac_rid = max(int(r_["id"]) for r_ in _bk_pf.load("paper")["records"])
+_bk_press(_bk_b, "tr:f")
+_ac_fixl = _bk_ph.buttons()
+_bk_press(_bk_b, f"tr:fc:p:{_ac_rid}")
+_ac_fixb = _bk_ph.buttons()
+_bk_press(_bk_b, f"tr:fA:p:{_ac_rid}")
+_ac_mv = (_bk_ph.msgs[-1]["text"], _bk_ph.buttons())
+_bk_press(_bk_b, f"tr:fa:p:{_ac_rid}:a1")
+_ac_moved = _bk_ph.msgs[-1]["text"]
+_bk_text(_bk_b, "/trade ACME")
+_ac_sym = _bk_ph.msgs[-1]["text"]
+check("accounts (0.16): the phone — 🏦 Accounts on /trade; the list with ➕ Add; a name taken asked again; added, renamed, "
+      "an empty one hidden",
+      ["🏦 Accounts"] == [x_ for r_ in _ac_menu for x_ in r_ if x_.startswith("🏦")]
+      and _ac_scr[0] == "PAPER · 🏦 Accounts — 1 shown (at most 6)\nfirst — 1 name held · cash $800.00"
+      and _ac_scr[1] == [["first"], ["➕ Add", "📒 menu"]]
+      and _ac_taken.startswith("PAPER · There is an account called “first” already. Another name?")
+      and _ac_added == "🏦 Second is added — ➕ Record shows the account, and one tap changes it"
+      and _ac_ren == "🏦 Third is now Spare — its records are the same; only the name changed"
+      and _ac_hid == "🙈 Spare is hidden — its records stay", (_ac_menu, _ac_scr, _ac_taken, _ac_added, _ac_ren, _ac_hid))
+check("accounts (0.16): ➕ Record shows the account (two shown: one tap flips it); a sell its account can't cover offers "
+      "the account that can; the Keep card carries its own mark — an older card's Keep is said, not acted on",
+      _ac_kind[-2] == ["🏦 first · tap for Second"] and _ac_flip[-2] == ["🏦 Second · tap for first"]
+      and _ac_else[0].startswith("PAPER · (not possible in the Second account: that sells 2 ACME on Mar 4, but on Mar 4 the "
+                                 "book held 0 ACME in the Second account")
+      and _ac_else[0].endswith("The first account would take it — record it there?") and _ac_else[1][0] == ["🏦 first"]
+      and "sold 2 ACME at $41.00 on Mar 4 = $82.00 · in the first account" in _ac_card1[0]
+      and _ac_card1[1][-1] == ["🏦 first · tap for Second"] and _ac_card1[2] != _ac_card2 and _ac_card1[2].startswith("tr:y:c")
+      and _ac_else2.startswith("PAPER · (not possible in the Second account:")
+      and _ac_old == "(that card is an old one — the record is on the newer card)"
+      and _ac_kept.startswith("PAPER · ✓ kept #3: sold 2 ACME at $41.00 on Mar 4 = $82.00 · in the first account"),
+      (_ac_kind, _ac_flip, _ac_else, _ac_card1, _ac_card2, _ac_else2, _ac_old, _ac_kept))
+check("accounts (0.16): the account last kept is remembered; ✏️ Fix names each record's account and moves a record to "
+      "another, checked as a new record there; /trade <symbol> says how a holding is split",
+      _ac_last1 == {"paper": "a1"} and _ac_lastacct == {"paper": "a2"} and _ac_kind2[-2] == ["🏦 Second · tap for first"]
+      and _ac_kept2.startswith("PAPER · ✓ kept #4: deposited $50.00 on Mar 4 · in the Second account")
+      and any(x_.startswith(f"#{_ac_rid} Second: deposited $50.00") for r_ in _ac_fixl for x_ in r_)
+      and ["fee", "why", "rate"] in _ac_fixb and ["account"] in _ac_fixb
+      and _ac_mv[0] == f"PAPER · #{_ac_rid} is in the Second account — move it to which one?" and _ac_mv[1] == [["first"], ["✖ Cancel"]]
+      and _ac_moved.startswith(f"PAPER · ✓ #{_ac_rid + 1} replaces #{_ac_rid}: deposited $50.00 on Mar 4 · in the first account")
+      and "you hold 3 at an average $40.00" in _ac_sym and _ac_sym.endswith("(in first)"),
+      (_ac_last1, _ac_lastacct, _ac_kept2, _ac_kind2, _ac_fixl, _ac_fixb, _ac_mv, _ac_moved, _ac_sym))
+
+# PORTFOLIO_PENDING_UNIQUE: an id never given twice — an old card's Keep can't keep a newer record
+_ac_pu = {}
+for _ac_m in ("off", "on"):
+    config.PORTFOLIO_PENDING_UNIQUE = _ac_m == "on"
+    _ac_fresh("USD")
+    tools.portfolio("record", kind="deposit", symbol="USD", price="5", date="2026-03-03")
+    _ac_p1 = _bk_pf.pending()[0]["pid"]
+    _ac_r1 = _bk_pf.resolve_pending(_ac_p1, keep=False)
+    tools.portfolio("record", kind="deposit", symbol="USD", price="7", date="2026-03-03")
+    _ac_p2 = _bk_pf.pending()[0]["pid"]
+    _ac_pu[_ac_m] = (_ac_p1, _ac_p2, _bk_pf.resolve_pending(_ac_p1, keep=True), _bk_pf.state().get("pending_last"))
+config.PORTFOLIO_PENDING_UNIQUE = False
+check("pending ids (0.16): PORTFOLIO_PENDING_UNIQUE off — the ids start again once none is waiting (as before); on — a "
+      "new id (a counter in state.json), and the old card's Keep keeps nothing and says so",
+      _ac_pu["off"][:2] == (1, 1) and _ac_pu["off"][2].startswith("PAPER · ✓ kept #1: deposited $7.00") and _ac_pu["off"][3] is None
+      and _ac_pu["on"][:2] == (1, 2) and _ac_pu["on"][2] == "(that record isn't waiting any more — nothing was kept)"
+      and _ac_pu["on"][3] == 2, _ac_pu)
+
+# TOOL_PLAIN_MISSING: a call without what the tool needs, said plainly
+_ac_pl = {}
+for _ac_m in ("off", "on"):
+    config.TOOL_PLAIN_MISSING = _ac_m == "on"
+    tools._LAST_PIECE[:] = ["", 0.0]
+    tools.write_creation("poems/plain-ac.md", "a first line")
+    _ac_pl[_ac_m] = (tools.dispatch("append_creation", {"content": "x" * 12, "about": "more"}),
+                     tools.dispatch("edit_creation", {"path": " ", "old_text": "a", "new_text": "b"}),
+                     tools.dispatch("append_creation", {"path": "poems/plain-ac.md", "content": "y", "colour": "red"}))
+config.TOOL_PLAIN_MISSING = True
+_bk_pp.turn_guest = "Wren"
+_ac_plg = tools.dispatch("append_creation", {"content": "z"})
+_bk_pp.turn_guest = ""
+tools.move_creation("poems/plain-ac.md", "poems/plain-ac2.md")
+_ac_plm = tools.dispatch("append_creation", {"content": "z"})
+tools.delete_creation("poems/plain-ac2.md")
+_ac_pld = tools.dispatch("append_creation", {"content": "z"})
+config.TOOL_PLAIN_MISSING = False
+_ac_hm = _bk_dt.fromtimestamp(tools._LAST_PIECE[1]).strftime("%H:%M") if tools._LAST_PIECE[1] else ""
+check("plain answer (0.16): TOOL_PLAIN_MISSING off — Python's own sentence, as before; on — what the tool needs, what "
+      "arrived (names and sizes, never the words), the piece last written to (not while a guest is here; it follows a "
+      "move, and is forgotten with a delete); an unknown name listed with what the tool takes; nothing runs",
+      _ac_pl["off"][0].startswith("(bad arguments for append_creation:") and "positional argument" in _ac_pl["off"][0]
+      and _ac_pl["on"][0] == ("(bad arguments for append_creation: it needs `path`, and the call came without it. What "
+                              "arrived: content (12 characters), about (4 characters). Nothing was done — call it again "
+                              f"with `path` in it. The piece you last wrote to, at {_ac_hm}: creations/poems/plain-ac.md)")
+      and _ac_pl["on"][1].startswith("(bad arguments for edit_creation: it needs `path`, and the call came with it empty.")
+      and _ac_pl["on"][2] == ("(bad arguments for append_creation: it doesn't take `colour`. It takes: path, content, about "
+                              "(about can be left out). What arrived: path (17 characters), content (1 character), colour "
+                              "(3 characters). Nothing was done.)")
+      and "The piece you last wrote" not in _ac_plg and _ac_plm.endswith(": creations/poems/plain-ac2.md)")
+      and "The piece you last wrote" not in _ac_pld and "xxxx" not in _ac_pl["on"][0]
+      and (config.CREATIONS_DIR / "poems" / "plain-ac.md").exists() is False,
+      (_ac_pl, _ac_plg, _ac_plm, _ac_pld))
+
+_ac_cfg = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
+_ac_src = "\n".join(_bk_inspect.getsource(f_) for f_ in (
+    tools.portfolio_accounts, tools._portfolio, tools._args_plain, tools._guest_seated, tools._piece_mark, tools._piece_moved,
+    tg.Bridge.trade_accounts, tg.Bridge.trade_account, tg.Bridge._acct_callback, tg.Bridge._acct_answer, tg.Bridge._acct_row,
+    tg.Bridge._keep_rows, tg.Bridge._rec_elsewhere, tg.Bridge._rec_account, tg.Bridge._fix_acct, tg.Bridge._fix_acct_btn,
+    tg.Bridge._moved_auto, tg.Bridge._fix_account, tg.Bridge._let_go, tg.Bridge._convert_offer, tg.Bridge._cv_body))
+_ac_src += _ac_cfg.split("PORTFOLIO_AUTO_CONVERT = False", 1)[1].split("PORTFOLIO_INDICES = []", 1)[0]
+_ac_src += _ac_cfg.split("CHAT_FAIL_LOG = True", 1)[1].split("TOOL_LAST_PIECE_MIN = 90", 1)[0]
+_ac_src += "\n".join(str(_gm_panel._HELP.get(k)) for k in _ac_keys[:4] + _ac_keys[-2:])
+check("accounts (0.16): the knobs ship off (PORTFOLIO_ACCOUNTS, PORTFOLIO_PENDING_UNIQUE, TOOL_PLAIN_MISSING), the first "
+      "account's name \"first\", at most 6, 90 minutes; on the panel (Their days, Talking) with help; the new lines name "
+      "no one, carry no date and call no one by a gendered pronoun",
+      all(_bk_re.search(rf"^{k} = {v}$", _ac_cfg, _bk_re.M) for k, v in (
+          ("PORTFOLIO_ACCOUNTS", "False"), ("PORTFOLIO_ACCOUNT_FIRST", '"first"'), ("PORTFOLIO_ACCOUNTS_MAX", "6"),
+          ("PORTFOLIO_PENDING_UNIQUE", "False"), ("TOOL_PLAIN_MISSING", "False"), ("TOOL_LAST_PIECE_MIN", "90")))
+      and all(k in _gm_panel.TABS["Their days"] and _gm_panel._HELP.get(k) for k in _ac_keys[:4])
+      and all(k in _gm_panel.TABS["Talking"] and _gm_panel._HELP.get(k) for k in _ac_keys[-2:])
+      and not _bk_re.search(r"\b(she|her|hers|he|his|him)\b", _ac_src, _bk_re.I) and not _bk_re.search(r"\(1[012]-\d\d", _ac_src),
+      _bk_re.findall(r".{30}\b(?:she|her|hers|he|his|him)\b.{30}", _ac_src, _bk_re.I)[:3])
+config.PORTFOLIO_ON = False
+for _bk_k, _bk_v in _ac_saved.items():
+    if _bk_v is _bk_MISSING:
+        if hasattr(config, _bk_k):
+            delattr(config, _bk_k)
+    else:
+        setattr(config, _bk_k, _bk_v)
+
 # ---- on: the tool list and /help in a fresh process; the knobs; the words ------------------------------------------
 _bk_on = _bk_sub.run([_bk_sys.executable, "-c",
                       "import sys, json, tempfile\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\nimport config\n"

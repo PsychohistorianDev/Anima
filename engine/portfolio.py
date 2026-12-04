@@ -10,6 +10,8 @@ Everything lives in memory/portfolio/ and nowhere else:
     prices.json    the price cache      pending.json records the friend wrote, waiting for the keeper's ✅ Keep
     state.json     which book is open, what the friend last saw            backups/   one dated copy of a book a day it changed
     seated.json    who is seated at each door (the book is closed while a guest is)       .lock   the house lock
+    accounts.json  the broker accounts of the book (PORTFOLIO_ACCOUNTS; paper-accounts.json the PAPER book's) —
+                   written only when the keeper first adds, renames or hides one
 
 A book is {"records": [...], "next_id": n}. Records are never deleted: a correction is a new record that `replaces`
 the old one, which is `struck`. Each record: id, date (the trade's day), kind (buy, sell, deposit, withdraw, dividend,
@@ -17,7 +19,9 @@ fee, split), symbol, qty, price, currency (a three-letter code in its main unit 
 stored), fx (units of the home currency, PORTFOLIO_HOME_CURRENCY, per one unit of fx_ccy that day: the record's own
 currency, or the dollar for a record in the home currency when home is not the dollar), fx_ccy, fx_home, fx_source,
 fee, why (the keeper's words), by ("keeper", "friend", "engine"), recorded_at. For deposit, withdraw, dividend and fee
-the money is in `price` (qty is 1); for a split, `qty` is the ratio (2.0 for 2-for-1).
+the money is in `price` (qty is 1); for a split, `qty` is the ratio (2.0 for 2-for-1). With PORTFOLIO_ACCOUNTS a record
+of any account but the first carries `account` (the account's inner id, "a2", "a3" …); a record without one is the
+first account's, so a book kept before the accounts were on is read as it is, never rewritten.
 
 Prices: Yahoo's chart feed (no key; unofficial, and it may stop), the last completed daily close with its date; a
 quote in a minor unit (pence, agorot, cents) is turned into its main unit, said. A rate: the home currency's official
@@ -474,6 +478,12 @@ def adopt() -> str:
                 _log("adoption: the book couldn't be written — nothing was moved")
                 return ""
             os.replace(f, f.with_name(f"paper.adopted-{datetime.now():%Y%m%d-%H%M%S}.json"))
+            pa, ra = folder() / ACCOUNTS["paper"], folder() / ACCOUNTS["real"]
+            if pa.exists() and not ra.exists():  # the practice book's broker accounts go with its records
+                try:
+                    os.replace(pa, ra)
+                except OSError as e:
+                    _log(f"adoption: the practice book's list of accounts couldn't be carried over ({type(e).__name__})")
             items = pending()
             if any(x.get("book") == "paper" for x in items):
                 for x in items:
@@ -485,6 +495,9 @@ def adopt() -> str:
             if "paper" in ids:
                 ids["real"] = ids["paper"]
             s_["last_id"] = ids
+            la = s_.get("last_account")
+            if isinstance(la, dict) and "paper" in la:
+                la["real"] = la["paper"]
             s_["open"] = "real"
             s_["adopted"] = {"n": len(d["records"]), "at": time.time(), "phone": False, "friend": False}
             s_.pop("adopt_problem", None)
@@ -611,6 +624,21 @@ def load(which: str | None = None) -> dict:
             if bad:
                 raise BookUnreadable(f"the book is unreadable: record #{r.get('id')} has {bad} — nothing was changed; "
                                      "no totals until it is mended")
+        if accounts_on():  # a record's account is an account's inner id
+            for r in d["records"]:
+                a = r.get("account")
+                if a not in (None, "") and not (isinstance(a, str) and _ACCT_ID.fullmatch(a)):
+                    raise BookUnreadable(f"the book is unreadable: record #{r.get('id')} has account {a!r} — nothing "
+                                         "was changed; no totals until it is mended")
+        else:  # the accounts off: a book with another account's records is not opened — never added together
+            r = next((r for r in d["records"] if r.get("account") not in (None, "", FIRST)), None)
+            if r is not None and not (isinstance(r.get("account"), str) and _ACCT_ID.fullmatch(r["account"])):
+                raise BookUnreadable(f"the book is unreadable: record #{r.get('id')} has account {r.get('account')!r} "
+                                     "— nothing was changed; no totals until it is mended")
+            if r is not None:
+                raise BookUnreadable(f"the book holds records of more than one broker account (#{r.get('id')} is in "
+                                     "another one) and the accounts are off (PORTFOLIO_ACCOUNTS) — the book is not "
+                                     "opened rather than adding them together; nothing was changed")
         d.setdefault("next_id", 1 + max((int(r["id"]) for r in d["records"]), default=0))
         return d
 
@@ -638,6 +666,487 @@ def _save_locked(which: str, book: dict) -> bool:
     except Exception:  # noqa: BLE001
         pass
     return True
+
+
+# ---- PORTFOLIO_ACCOUNTS: broker accounts in one book ---------------------------------------------------------------
+# accounts.json: [{id, name, hidden, made}] — ids "a1", "a2", … never reused; the first, "a1", is there even with no
+# file (PORTFOLIO_ACCOUNT_FIRST its name until the keeper renames it). A record carries "account": "<id>"; one without
+# it is the first account's — records from before are never rewritten, and a record of the first account is written
+# without it, so a one-account book stays as it was. Each account has its own shares and cash; the book's total is
+# their sum. Renaming changes this list only; an account is never deleted — an empty one can be hidden. Nothing moves
+# between accounts: money or shares that did are a withdrawal from one and a deposit into the other. Written like the
+# book: under the lock, temp + rename; a list that can't be read is set aside under the lock and said, never written
+# over. The PAPER book has its own list (paper-accounts.json).
+#
+# Two rules, one helper each:
+#   counted(which) — what is SHOWN. An account counts when it is on the list and not hidden, or when any live record is
+#     in it (an account the list lacks included). Two or more (multi()): every record line names its account, the Book
+#     and the friend's look show each one, and the cash warnings are each account's — never decided on the sum. A hidden
+#     account no live record is in doesn't count: one added by mistake and hidden leaves everything as it was.
+#   shown(which) — where a record can GO: on the list and not hidden. Two or more: the friend must name the account,
+#     and ➕ Record shows the account button.
+FIRST = "a1"
+ACCOUNT_NAME_MAX = 20
+ACCOUNTS = {"paper": "paper-accounts.json", "real": "accounts.json"}
+_ACCT_ID = re.compile(r"a[1-9]\d{0,5}")
+
+
+class AccountsUnreadable(Exception):
+    pass
+
+
+def accounts_on() -> bool:
+    """PORTFOLIO_ACCOUNTS: the book holds several broker accounts (off by default)."""
+    return bool(getattr(config, "PORTFOLIO_ACCOUNTS", False))
+
+
+def acct_of(r: dict) -> str:
+    """The account a record belongs to: its own, or the first."""
+    a = r.get("account") if isinstance(r, dict) else None
+    return str(a) if a else FIRST
+
+
+def _acct_key(a: str) -> int:
+    return int(a[1:]) if _ACCT_ID.fullmatch(a) else 10 ** 9
+
+
+def _which_now() -> str:
+    """The open book, read without settling or adopting anything."""
+    if not paper_on():
+        return "real"
+    b = str(state().get("open") or "paper")
+    return b if b in BOOKS else "paper"
+
+
+_FIRST_SAID = [""]
+
+
+def first_name_problem() -> str:
+    """Why PORTFOLIO_ACCOUNT_FIRST can't be the first account's name ("" — it can): held to the names' own rule. Said
+    once in the book's log."""
+    raw = getattr(config, "PORTFOLIO_ACCOUNT_FIRST", "first")
+    nm = clean_name(raw) if isinstance(raw, str) else ""
+    why = _name_bad(nm) if isinstance(raw, str) else "it isn't a name in words"
+    if why and _FIRST_SAID[0] != why:
+        _FIRST_SAID[0] = why
+        _log(f"PORTFOLIO_ACCOUNT_FIRST can't be a name ({why}) — the first account is called “first”")
+    return why
+
+
+def _first_default() -> dict:
+    nm = "first" if first_name_problem() else clean_name(getattr(config, "PORTFOLIO_ACCOUNT_FIRST", "first"))
+    return {"id": FIRST, "name": nm or "first", "hidden": False, "made": None}
+
+
+def accounts_cap() -> int:
+    """PORTFOLIO_ACCOUNTS_MAX: accounts shown at most (the Book stays one screen)."""
+    try:
+        return max(1, int(getattr(config, "PORTFOLIO_ACCOUNTS_MAX", 6) or 6))
+    except (TypeError, ValueError):
+        return 6
+
+
+_INVISIBLE = re.compile(r"[­͏؜᠎​-‏ -‮⁠-⁤⁦-⁩﻿]")
+
+
+def clean_name(s) -> str:
+    """A name as kept: the invisible and direction marks out, spaces evened."""
+    return " ".join(_INVISIBLE.sub("", str(s or "")).split())
+
+
+def norm_name(s) -> str:
+    """A name as compared: the invisible marks out, Unicode-evened (NFKC — a full-width "Ｆｉｒｓｔ" is "First"),
+    case-blind, spaces collapsed."""
+    import unicodedata
+    return " ".join(unicodedata.normalize("NFKC", _INVISIBLE.sub("", str(s or ""))).casefold().split())
+
+
+def _name_bad(nm: str) -> str:
+    """What is wrong with a name's shape ("" — nothing): empty, too long, a line break or < >, an inner number."""
+    if not nm.strip():
+        return "there is no name in that"
+    if any(c in nm for c in "<>") or any(ord(c) < 32 or 0x7f <= ord(c) < 0xa0 for c in nm):
+        return "a name can't have a line break or < > in it"
+    if len(nm) > ACCOUNT_NAME_MAX:
+        return f"“{nm}” is longer than {ACCOUNT_NAME_MAX} letters"
+    if _ACCT_ID.fullmatch(norm_name(nm)):
+        return f"“{nm}” looks like an account's inner number"
+    return ""
+
+
+def _reg_problem(raw: str) -> str:
+    """Why a list of accounts as written can't be taken ("" — it can): its shape, a name, "hidden", two the same."""
+    try:
+        d = json.loads(raw)
+    except ValueError:
+        return "it isn't readable"
+    if not isinstance(d, list):
+        return "it isn't a list of accounts"
+    seen_ids, seen_names = set(), set()
+    for x in d:
+        if not isinstance(x, dict) or not isinstance(x.get("id"), str) or not _ACCT_ID.fullmatch(x["id"]):
+            return "an entry has no account id"
+        if not isinstance(x.get("name"), str) or _name_bad(x["name"]):
+            return f"{x['id']} has no usable name"
+        if x.get("hidden") is not None and not isinstance(x["hidden"], bool):  # null or missing: not hidden
+            return f"{x['id']}'s hidden isn't true or false"
+        if x["id"] in seen_ids:
+            return f"{x['id']} is there twice"
+        if norm_name(x["name"]) in seen_names:
+            return f"two accounts are called “{x['name']}”"
+        seen_ids.add(x["id"])
+        seen_names.add(norm_name(x["name"]))
+    return ""
+
+
+def _set_aside(f: Path, stem: str) -> str | None:
+    """Under the lock: the unreadable list set aside under a name of its own — what was done, in words; None when it
+    was mended meanwhile (read it again)."""
+    try:
+        with _locked():
+            if not f.exists():
+                b = sorted(folder().glob(f"{stem}.broken-*.json"))
+                return f"it was set aside as {b[-1].name}" if b else None
+            try:
+                if not _reg_problem(f.read_text(encoding="utf-8-sig")):
+                    return None
+            except OSError:
+                pass
+            base = f"{stem}.broken-{datetime.now():%Y%m%d-%H%M%S}"
+            aside, n = f.with_name(base + ".json"), 1
+            while aside.exists():
+                n += 1
+                aside = f.with_name(f"{base}-{n}.json")
+            try:
+                os.replace(f, aside)
+            except OSError as e:
+                _log(f"the list of accounts could not be read, nor set aside ({type(e).__name__})")
+                return f"it could not be set aside ({type(e).__name__}) — it was left where it is"
+            _log(f"the list of accounts could not be read — set aside as {aside.name}")
+            return f"it was set aside as {aside.name}"
+    except BookBusy:
+        return "the book was busy, so it was left where it is — it is looked at again next time"
+
+
+def registry(which: str | None = None) -> list[dict]:
+    """The accounts of a book, the first always among them: [{id, name, hidden, made}]. AccountsUnreadable when the list
+    can't be read — a file that isn't a list of accounts as they must be (two names the same, a name too long or with a
+    line break, a hidden that isn't true or false…) is set aside (accounts.broken-<stamp>.json), never written over;
+    while one is set aside and none is in its place, the list stays unreadable."""
+    which = which if which in BOOKS else _which_now()
+    name = ACCOUNTS[which]
+    stem = name[:-5]
+    f = folder() / name
+    for _try in range(2):
+        if not f.exists():
+            broken = sorted(folder().glob(f"{stem}.broken-*.json"))
+            if broken:
+                raise AccountsUnreadable(f"the list of accounts could not be read — it was set aside as "
+                                         f"{broken[-1].name}; nothing was written in its place (it needs a look by hand)")
+            return [_first_default()]
+        try:
+            raw = f.read_text(encoding="utf-8-sig")  # a byte-order mark is not a fault
+        except OSError as e:
+            raise AccountsUnreadable(f"the list of accounts could not be read just now ({type(e).__name__}) — nothing "
+                                     "was moved; it is tried again next time") from None
+        why = _reg_problem(raw)
+        if not why:
+            d = json.loads(raw)
+            out = [{"id": x["id"], "name": " ".join(x["name"].split()), "hidden": bool(x.get("hidden")),
+                    "made": x.get("made")} for x in d]
+            if not any(x["id"] == FIRST for x in out):
+                fd = _first_default()
+                if any(norm_name(x["name"]) == norm_name(fd["name"]) for x in out):  # a look-alike of another's name
+                    fd["name"] = "first"
+                out.insert(0, fd)
+            return out
+        said = _set_aside(f, stem)
+        if said is not None:
+            raise AccountsUnreadable(f"the list of accounts could not be read ({why}) — {said}; nothing was written "
+                                     "over it (it needs a look by hand)")
+    raise AccountsUnreadable("the list of accounts could not be read just now — it is tried again next time")
+
+
+def shown(which: str | None = None) -> list[dict]:
+    """Where a record can go: the accounts on the list and not hidden (the second rule above)."""
+    return [x for x in registry(which) if not x["hidden"]]
+
+
+_RECS: dict = {}
+
+
+def _records_now(which: str | None = None) -> list[dict]:
+    """The book's records as they are on disk (read again only when the file changed); [] when it can't be read."""
+    which = which if which in BOOKS else _which_now()
+    f = folder() / BOOKS[which]
+    try:
+        st = f.stat()
+        key = (str(f), st.st_mtime_ns, st.st_size, st.st_ino)
+    except OSError:
+        return []
+    if _RECS.get("key") != key:
+        try:
+            recs = load(which)["records"]
+        except BookUnreadable:
+            recs = []
+        _RECS.clear()
+        _RECS.update(key=key, recs=recs)
+    return _RECS["recs"]
+
+
+def _live_accounts(records: list[dict]) -> list[str]:
+    """The accounts with a live record (a split is every account's, so it names none), by their number."""
+    return sorted({acct_of(r) for r in records if not r.get("struck") and r.get("kind") != "split"}, key=_acct_key)
+
+
+def counted(which: str | None = None, records: list | None = None) -> list[str]:
+    """What is shown (the first rule above): the accounts on the list and not hidden, and every account a live record
+    is in — the list's order, then any the list lacks. AccountsUnreadable when the list can't be read."""
+    ids = [x["id"] for x in registry(which) if not x["hidden"]]
+    for a in _live_accounts(records if records is not None else _records_now(which)):
+        if a not in ids:
+            ids.append(a)
+    return ids
+
+
+def multi(which: str | None = None, records: list | None = None) -> bool:
+    """Two or more accounts counted (the first rule above). AccountsUnreadable when the list can't be read."""
+    return accounts_on() and len(counted(which, records)) >= 2
+
+
+def unlisted(which: str | None = None, records: list | None = None) -> dict[str, int]:
+    """Accounts records are in that the list lacks (it was lost, or written by hand): {id: how many records}."""
+    have = {x["id"] for x in registry(which)}
+    out: dict[str, int] = {}
+    for r in (records if records is not None else _records_now(which)):
+        a = acct_of(r)
+        if r.get("kind") != "split" and a not in have:
+            out[a] = out.get(a, 0) + 1
+    return dict(sorted(out.items(), key=lambda kv: _acct_key(kv[0])))
+
+
+def account_name(aid: str, which: str | None = None, reg: list | None = None) -> str:
+    try:
+        reg = reg if reg is not None else registry(which)
+    except AccountsUnreadable:
+        reg = []
+    return next((x["name"] for x in reg if x["id"] == aid), aid)
+
+
+def find_account(text, which: str | None = None, reg: list | None = None) -> dict | None:
+    """An account by its name (Unicode-evened, any letter case, spaces evened) or its id; None when none is called
+    that."""
+    t = norm_name(text)
+    if not t:
+        return None
+    reg = reg if reg is not None else registry(which)
+    return next((x for x in reg if x["id"] == t), None) or next((x for x in reg if norm_name(x["name"]) == t), None)
+
+
+def _in_acct(r: dict, which: str | None = None) -> str:
+    """" in the <name> account" — with two or more accounts counted; "" with one, or the knob off."""
+    if not accounts_on():
+        return ""
+    try:
+        if not multi(which):
+            return ""
+        return f" in the {account_name(acct_of(r), which)} account"
+    except AccountsUnreadable:
+        return f" in account {acct_of(r)}" if acct_of(r) != FIRST else ""
+
+
+def _where(r: dict) -> str:
+    """The record line's account: " · in the <name> account" with two or more accounts (not a split — it is every
+    account's)."""
+    if not accounts_on() or r.get("kind") == "split":
+        return ""
+    w = _in_acct(r)
+    return f" ·{w}" if w else ""
+
+
+def last_account(which: str | None = None) -> str:
+    """The account the keeper's last record went into, while it is shown; else the first one shown."""
+    which = which if which in BOOKS else _which_now()
+    vis = shown(which)
+    la = state().get("last_account")
+    last = la.get(which) if isinstance(la, dict) else None
+    return last if isinstance(last, str) and any(x["id"] == last for x in vis) else (vis[0]["id"] if vis else FIRST)
+
+
+def set_last_account(which: str, aid: str) -> None:
+    """Remembered in state.json — only while there is a choice (two or more accounts shown)."""
+    try:
+        if len(shown(which)) < 2:
+            return
+    except AccountsUnreadable:
+        return
+    try:
+        with _locked():
+            if not state_readable():  # a state that can't be read is never written over
+                return
+            s = state()
+            la = s.get("last_account") if isinstance(s.get("last_account"), dict) else {}
+            if la.get(which) != aid:
+                la[which] = aid
+                s["last_account"] = la
+                _write("state.json", s)
+    except BookBusy:
+        pass
+
+
+def name_problem(name: str, reg: list[dict], except_id: str = "") -> str:
+    """Why a name can't be an account's — one plain clause ("" — it can)."""
+    bad = _name_bad(name)
+    if bad:
+        return bad
+    same = next((x for x in reg if x["id"] != except_id and norm_name(x["name"]) == norm_name(name)), None)
+    if same:
+        return f"there is an account called “{same['name']}” already" + (" (hidden)" if same["hidden"] else "")
+    return ""
+
+
+def add_account(name: str, which: str | None = None) -> tuple[dict | None, str]:
+    """A new account at the end of the list: (account, "") or (None, why). Its id is one never used before — in the list
+    or in any record."""
+    which = which if which in BOOKS else _which_now()
+    nm = clean_name(name)
+    try:
+        with _locked():
+            try:
+                reg = registry(which)
+                book = load(which)
+            except (AccountsUnreadable, BookUnreadable) as e:
+                return None, str(e)
+            if len([x for x in reg if not x["hidden"]]) >= accounts_cap():
+                return None, (f"there are {accounts_cap()} accounts shown already — the most the book keeps; nothing "
+                              "was added")
+            no = name_problem(nm, reg)
+            if no:
+                return None, no
+            used = [int(x["id"][1:]) for x in reg] + [int(acct_of(r)[1:]) for r in book["records"]
+                                                       if _ACCT_ID.fullmatch(acct_of(r))]
+            acc = {"id": f"a{max(used, default=1) + 1}", "name": nm, "hidden": False,
+                   "made": datetime.now().isoformat(timespec="seconds")}
+            if not _write(ACCOUNTS[which], reg + [acc]):
+                return None, "the list of accounts couldn't be written — nothing was added"
+            return acc, ""
+    except BookBusy as e:
+        return None, str(e).replace("nothing was kept", "nothing was added")
+
+
+def rename_account(aid: str, name: str, which: str | None = None) -> tuple[dict | None, str]:
+    """A new name for an account — the list only; every record keeps the account's id. An account records are in that
+    the list lacks is written into the list with its name."""
+    which = which if which in BOOKS else _which_now()
+    nm = clean_name(name)
+    try:
+        with _locked():
+            try:
+                reg = registry(which)
+                lost = unlisted(which, load(which)["records"])
+            except (AccountsUnreadable, BookUnreadable) as e:
+                return None, str(e)
+            acc = next((x for x in reg if x["id"] == aid), None)
+            if acc is None and aid not in lost:
+                return None, "that account isn't on the list"
+            no = name_problem(nm, reg, except_id=aid)
+            if no:
+                return None, no
+            if acc is None:
+                acc = {"id": aid, "name": aid, "hidden": False, "made": datetime.now().isoformat(timespec="seconds")}
+                reg.append(acc)
+            old = acc["name"]
+            acc["name"] = nm
+            if not _write(ACCOUNTS[which], reg):
+                return None, "the list of accounts couldn't be written — nothing changed"
+            return dict(acc, old=old), ""
+    except BookBusy as e:
+        return None, str(e).replace("nothing was kept", "nothing changed")
+
+
+def _holds(rp: dict | None) -> list[str]:
+    """What an account holds, in words: shares, cash, cash below zero."""
+    if not rp:
+        return []
+    out = [f"{h['qty']:g} {s_}" for s_, h in sorted(rp["positions"].items()) if abs(h["qty"]) > 1e-9]
+    out += [f"{money(v, c)} in cash" for c, v in rp["cash"].items() if v > 0.005]
+    out += [f"its {cur_word(c)} cash below zero ({money(v, c)})" for c, v in rp["cash"].items() if v < -0.005]
+    return out
+
+
+def hide_account(aid: str, hide: bool = True, which: str | None = None) -> tuple[dict | None, str]:
+    """Hide an account that holds nothing (no shares, no cash either way, no record of the friend's waiting for it), or
+    show it again. Never deleted: its records stay and still count."""
+    which = which if which in BOOKS else _which_now()
+    try:
+        with _locked():
+            try:
+                reg = registry(which)
+            except AccountsUnreadable as e:
+                return None, str(e)
+            acc = next((x for x in reg if x["id"] == aid), None)
+            if acc is None:
+                return None, "that account isn't on the list"
+            if not hide:
+                if not acc["hidden"]:
+                    return None, f"{acc['name']} is shown already"
+                if len([x for x in reg if not x["hidden"]]) >= accounts_cap():
+                    return None, f"there are {accounts_cap()} accounts shown already — the most the book keeps"
+            else:
+                if acc["hidden"]:
+                    return None, f"{acc['name']} is hidden already"
+                if len([x for x in reg if not x["hidden"]]) <= 1:
+                    return None, f"{acc['name']} is the only account shown — one must stay"
+                try:
+                    has = _holds(replay_accounts(load(which)["records"]).get(aid))
+                except BookUnreadable as e:
+                    return None, str(e)
+                if has:
+                    return None, f"it isn't empty: {', '.join(has)} — only an empty account is hidden"
+                if any(acct_of(x.get("rec") or {}) == aid and (not paper_on() or (x.get("book") or "paper") == which)
+                       for x in pending()):
+                    return None, "a record the friend wrote is waiting for your Keep in it — keep or drop it first"
+            acc["hidden"] = bool(hide)
+            if not _write(ACCOUNTS[which], reg):
+                return None, "the list of accounts couldn't be written — nothing changed"
+            return acc, ""
+    except BookBusy as e:
+        return None, str(e).replace("nothing was kept", "nothing changed")
+
+
+def held_split(symbol: str, which: str | None = None) -> list[tuple[str, float]]:
+    """With two or more accounts: the accounts holding a share and how many each — [(name, qty)]; [] with one
+    account, or none held."""
+    if not accounts_on():
+        return []
+    which = which if which in BOOKS else _which_now()
+    try:
+        recs = load(which)["records"]
+        if not multi(which, recs):
+            return []
+        reg = registry(which)
+    except (BookUnreadable, AccountsUnreadable):
+        return []
+    s_ = str(symbol or "").upper()
+    return [(account_name(a, reg=reg), rp["positions"][s_]["qty"]) for a, rp in replay_accounts(recs).items()
+            if s_ in rp["positions"] and rp["positions"][s_]["qty"] > 1e-9]
+
+
+def account_summary(which: str | None = None) -> list[dict]:
+    """For the accounts screen: each account on the list, then any records are in that the list lacks ("unlisted",
+    with how many records) — with how many names each holds and its cash ({..., "names", "cash"})."""
+    which = which if which in BOOKS else _which_now()
+    reg = registry(which)
+    recs = load(which)["records"]
+    per = replay_accounts(recs)
+    rows = [dict(x, unlisted=False) for x in reg] + [{"id": a, "name": a, "hidden": False, "made": None, "unlisted": True,
+                                                     "records": n} for a, n in unlisted(which, recs).items()]
+    out = []
+    for x in rows:
+        rp = per.get(x["id"]) or {"positions": {}, "cash": {}}
+        out.append(dict(x, names=sum(1 for h in rp["positions"].values() if h["qty"] > 1e-9),
+                        cash=[(c, v) for c, v in rp["cash"].items() if abs(v) > 1e-9]))
+    return out
 
 
 # ---- numbers -----------------------------------------------------------------------------------------------------
@@ -1132,8 +1641,11 @@ def _ref_ccy(cur: str) -> str:
 
 # ---- the record --------------------------------------------------------------------------------------------------
 def make_record(kind: str, symbol: str = "", qty=None, price=None, day=None, fee=None, why: str = "",
-                currency: str | None = None, fx=None, by: str = "keeper", which: str | None = None) -> tuple[dict | None, str]:
-    """A record checked against the book and the feed — (record, "") or (None, the plain reason). Nothing written."""
+                currency: str | None = None, fx=None, by: str = "keeper", which: str | None = None,
+                account: str | None = None, codes: list | None = None) -> tuple[dict | None, str]:
+    """A record checked against the book and the feed — (record, "") or (None, the plain reason). Nothing written.
+    account: the account's inner id (PORTFOLIO_ACCOUNTS) — the first one's is not written on the record. codes: a list
+    that gets the refusal's kind — one of ACCOUNT_REFUSALS when it is about the account itself."""
     kind = str(kind or "").strip().lower()
     kind = {"withdrawal": "withdraw", "div": "dividend", "bought": "buy", "sold": "sell"}.get(kind, kind)
     if kind not in KINDS or kind == "split":
@@ -1148,6 +1660,9 @@ def make_record(kind: str, symbol: str = "", qty=None, price=None, day=None, fee
         return None, f"the fee “{fee}” isn't a number"
     rec = {"date": d.isoformat(), "kind": kind, "symbol": "", "qty": 1.0, "price": None, "currency": "",
            "fx": None, "fx_source": "", "fee": round(f, 6), "why": " ".join(str(why or "").split())[:200], "by": by}
+    no = _acct_onto(rec, account, which)
+    if no:
+        return None, no
     if kind in ("deposit", "withdraw", "fee"):
         cur = currency_of(currency or symbol)
         if not cur:
@@ -1179,6 +1694,8 @@ def make_record(kind: str, symbol: str = "", qty=None, price=None, day=None, fee
             except BookUnreadable as e:
                 return None, str(e)
             if no:
+                if codes is not None:
+                    codes.append("never_held")
                 return None, no
         else:
             n = num(qty)
@@ -1199,6 +1716,8 @@ def make_record(kind: str, symbol: str = "", qty=None, price=None, day=None, fee
                 except BookUnreadable as e:
                     return None, str(e)
                 if no:
+                    if codes is not None:
+                        codes.append("not_held")
                     return None, no
     ref = _ref_ccy(rec["currency"])
     if fx not in (None, ""):
@@ -1234,10 +1753,10 @@ def conv_shown(from_ccy: str, to_ccy: str, per: float) -> tuple[float, str]:
 
 
 def make_convert(from_ccy: str, from_amt, to_ccy: str, to_amt, day=None, fee=None, fee_ccy: str | None = None,
-                 why: str = "", by: str = "keeper") -> tuple[dict | None, str]:
+                 why: str = "", by: str = "keeper", account: str | None = None) -> tuple[dict | None, str]:
     """A conversion: from_amt of one currency's cash became to_amt of another's (what the broker really gave). Its
     rate is to_amt/from_amt; one more than CONVERT_BAND times away from the fetched rate for the pair is refused as a
-    typo (no fetched rate: not checked). Nothing written."""
+    typo (no fetched rate: not checked). Nothing written. With PORTFOLIO_ACCOUNTS: inside one account."""
     fc, tc = currency_of(from_ccy), currency_of(to_ccy)
     if not fc or not tc:
         return None, "a conversion is between two currencies — give each by its three-letter code"
@@ -1265,43 +1784,78 @@ def make_convert(from_ccy: str, from_amt, to_ccy: str, to_amt, day=None, fee=Non
         shown, label = conv_shown(fc, tc, per)
         now_, _ = conv_shown(fc, tc, known["per"])
         return None, f"that is a rate of {shown:.4f} {label}, and today's is {now_:.4f} — check the two amounts"
-    return {"date": d.isoformat(), "kind": "convert", "symbol": "", "qty": 1.0, "price": round(a, 6), "currency": fc,
-            "to_amount": round(b, 6), "to_currency": tc, "fx": round(per, 6), "fx_source": "the conversion itself",
-            "fee": round(f, 6), "fee_currency": fcc, "why": " ".join(str(why or "").split())[:200], "by": by}, ""
+    rec = {"date": d.isoformat(), "kind": "convert", "symbol": "", "qty": 1.0, "price": round(a, 6), "currency": fc,
+           "to_amount": round(b, 6), "to_currency": tc, "fx": round(per, 6), "fx_source": "the conversion itself",
+           "fee": round(f, 6), "fee_currency": fcc, "why": " ".join(str(why or "").split())[:200], "by": by}
+    no = _acct_onto(rec, account)
+    return (None, no) if no else (rec, "")
+
+
+def _acct_onto(rec: dict, account, which: str | None = None) -> str:
+    """The account written on a new record — not for the first one, and nothing with the accounts off. A refusal's
+    words, or ""."""
+    if account in (None, "") or not accounts_on():
+        return ""
+    try:
+        reg = registry(which)
+    except AccountsUnreadable as e:
+        return str(e)
+    if not any(x["id"] == str(account) for x in reg):
+        return f"there is no account {account}"
+    if str(account) != FIRST:
+        rec["account"] = str(account)
+    return ""
 
 
 def _div_fits(records: list[dict], rec: dict) -> str:
-    """A dividend comes from a holding: refused when the symbol was never held on or before its date."""
+    """A dividend comes from a holding: refused when the symbol was never held on or before its date. With
+    PORTFOLIO_ACCOUNTS: held in the dividend's own account."""
+    if accounts_on():
+        records = _of_account(records, acct_of(rec))
     if any(r.get("kind") == "buy" and r.get("symbol") == rec["symbol"] and str(r.get("date")) <= rec["date"]
            for r in live(records)):
         return ""
-    return (f"the book never held {rec['symbol']} on or before {_day(rec['date'])}, so a dividend from it can't be "
-            "counted — if the money came in, record it as a deposit")
+    w = _in_acct(rec)
+    return (f"{w[4:] if w else 'the book'} never held {rec['symbol']} on or before {_day(rec['date'])}, so a "
+            "dividend from it can't be counted — if the money came in, record it as a deposit")
+
+
+def _of_account(records: list[dict], aid: str) -> list[dict]:
+    """One account's records, and every split (a split is every account's)."""
+    return [r for r in records if r.get("kind") == "split" or acct_of(r) == aid]
 
 
 def timeline_error(records: list[dict]) -> str:
     """The first record at which a holding goes below zero, in the book's order (date; within a day buys, deposits
     and splits before sells and withdrawals; then the record's place) — "" when none. A record marked "_cand" is the
-    one being checked, and is named as "that"."""
-    held: dict[str, float] = {}
+    one being checked, and is named as "that". With PORTFOLIO_ACCOUNTS a holding is an account's: (account, symbol);
+    a split multiplies it in every account."""
+    held: dict = {}
+    per = accounts_on()
     for r in live(records):
         s = r.get("symbol") or ""
+        key = (acct_of(r), s) if per else s
         try:
             q = float(r.get("qty") or 0)
         except (TypeError, ValueError):
             continue
         if r.get("kind") == "buy":
-            held[s] = held.get(s, 0.0) + q
+            held[key] = held.get(key, 0.0) + q
         elif r.get("kind") == "split" and q > 0:
-            held[s] = held.get(s, 0.0) * q
+            if per:
+                for k_ in [k_ for k_ in held if k_[1] == s]:
+                    held[k_] *= q
+            else:
+                held[s] = held.get(s, 0.0) * q
         elif r.get("kind") == "sell":
-            if q > held.get(s, 0.0) + 1e-9:
+            if q > held.get(key, 0.0) + 1e-9:
+                w = _in_acct(r) if per else ""
                 if r.get("_cand"):
-                    return (f"it would sell {q:g} {s} on {_day(r.get('date'))}, and only {held.get(s, 0.0):g} "
+                    return (f"it would sell {q:g} {s} on {_day(r.get('date'))}{w}, and only {held.get(key, 0.0):g} "
                             "would be held then")
-                return (f"#{r['id']} sold {q:g} {s} on {_day(r.get('date'))} — only {held.get(s, 0.0):g} would "
+                return (f"#{r['id']} sold {q:g} {s} on {_day(r.get('date'))}{w} — only {held.get(key, 0.0):g} would "
                         "have been held then")
-            held[s] = held.get(s, 0.0) - q
+            held[key] = held.get(key, 0.0) - q
     return ""
 
 
@@ -1312,6 +1866,8 @@ def _sell_fits(records: list[dict], rec: dict) -> str:
     """A new sell against the book: what was held on its date, and every later sell still covered. "" when it fits."""
     held = 0.0
     s = rec["symbol"]
+    if accounts_on():  # what ITS account held — another account's shares don't count
+        records = _of_account(records, acct_of(rec))
     for r in live(records):  # a new sell comes last on its day: every buy that day counts before it
         if str(r.get("date")) > rec["date"]:
             break
@@ -1327,7 +1883,7 @@ def _sell_fits(records: list[dict], rec: dict) -> str:
         later = [r for r in live(records) if r.get("symbol") == s and r.get("kind") == "buy" and str(r.get("date")) > rec["date"]]
         first = f"; the first buy is {_day(later[0]['date'])}" if later and held <= 1e-9 else ""
         return (f"that sells {rec['qty']:g} {s} on {_day(rec['date'])}, but on {_day(rec['date'])} the book held "
-                f"{held:g} {s}{first} — a sell can't be more than is held")
+                f"{held:g} {s}{_in_acct(rec)}{first} — a sell can't be more than is held")
     after = timeline_error(records + [dict(rec, id=_NEW_ID, _cand=True)])
     if after:
         return f"that sell would leave a later one short: {after}"
@@ -1339,8 +1895,9 @@ def _fx_ccy(r: dict) -> str:
     return str(r.get("fx_ccy") or _ref_ccy(r.get("currency") or "USD") or "USD")
 
 
-def record_line(r: dict) -> str:
-    """The record read back in one line."""
+def record_line(r: dict, acct: bool = True) -> str:
+    """The record read back in one line. With two or more accounts it says the record's account (acct=False: not —
+    the caller says it)."""
     k, cur = r.get("kind"), r.get("currency") or ""
     when = _day(r.get("date"))
     fee = f" + fee {money(float(r['fee']), cur)}" if float(r.get("fee") or 0) else ""
@@ -1358,25 +1915,37 @@ def record_line(r: dict) -> str:
         shown, label = conv_shown(cur, tc, b / a if a and b else 0.0)
         fee = f" + fee {money(float(r['fee']), r.get('fee_currency') or cur)}" if float(r.get("fee") or 0) else ""
         auto = f" — automatic, for #{r['for']}" if r.get("auto") and r.get("for") else ""
-        return f"converted {money(a, cur)} to {money(b, tc)} (at {shown:.4f} {label}) on {when}{fee}{auto}" + why
+        return (f"converted {money(a, cur)} to {money(b, tc)} (at {shown:.4f} {label}) on {when}{fee}{auto}"
+                + (_where(r) if acct else "") + why)
     else:
         s = {"deposit": "deposited", "withdraw": "withdrew", "fee": "a fee of"}[k] + f" {money(float(r['price']), cur)} on {when}{fee}"
     if r.get("fx"):
         s += f" (rate {float(r['fx']):.4f} {sym(str(r.get('fx_home') or home()))}/{sym(_fx_ccy(r))})"
-    return s + why
+    return s + (_where(r) if acct else "") + why
 
 
-def add(rec: dict, which: str | None = None) -> tuple[dict | None, str]:
+def add(rec: dict, which: str | None = None, codes: list | None = None) -> tuple[dict | None, str]:
     """Into the book: (the record as kept, "") or (None, why). Read fresh under the lock — an unreadable book refuses;
-    a sell the book can't cover, or a dividend from a symbol never held, refuses; a busy book refuses."""
+    a sell the book can't cover, or a dividend from a symbol never held, refuses; a busy book refuses. codes: a list
+    that gets the refusal's kind (one of ACCOUNT_REFUSALS, or "other")."""
     which = which or open_book()
     if not isinstance(rec, dict) or which not in BOOKS:
         return None, "no record to keep"
     try:
         with _locked():
-            return _add_locked(rec, which)
+            got, no = _add_locked(rec, which)
+            if got is None and codes is not None:  # the refusal's kind: the same checks asked again, in the lock
+                try:
+                    codes.append(_keep_check(load(which), rec, which)[1] or "other")
+                except BookUnreadable:
+                    codes.append("other")
+            return got, no
     except BookBusy as e:
         return None, str(e)
+
+
+# the refusals that are about the account itself — another account may take the record
+ACCOUNT_REFUSALS = ("not_held", "never_held", "hidden")
 
 
 def _add_locked(rec: dict, which: str) -> tuple[dict | None, str]:
@@ -1384,16 +1953,11 @@ def _add_locked(rec: dict, which: str) -> tuple[dict | None, str]:
         book = load(which)
     except BookUnreadable as e:
         return None, str(e)
+    no, _code = _keep_check(book, rec, which)
+    if no:
+        return None, no
     r = dict(rec)
     r.pop("_cand", None)
-    if r.get("kind") == "sell":
-        no = _sell_fits(book["records"], r)
-        if no:
-            return None, no
-    if r.get("kind") == "dividend" and r.get("by") != "engine":
-        no = _div_fits(book["records"], r)
-        if no:
-            return None, no
     r["id"] = int(book.get("next_id") or 1)
     r["recorded_at"] = datetime.now().isoformat(timespec="seconds")
     book["records"].append(r)
@@ -1403,6 +1967,41 @@ def _add_locked(rec: dict, which: str) -> tuple[dict | None, str]:
     if not _save_locked(which, book):
         return None, "the book couldn't be written — nothing was kept"
     return r, ""
+
+
+def check_keep(rec: dict, which: str | None = None) -> str:
+    """Would the book keep this record now? "" — yes; else the reason. Nothing written."""
+    try:
+        return _keep_check(load(which or _which_now()), rec, which or _which_now())[0]
+    except BookUnreadable as e:
+        return str(e)
+
+
+def _keep_check(book: dict, rec: dict, which: str) -> tuple[str, str]:
+    """The checks a record meets as it is kept: ("", "") or (the reason, its kind)."""
+    r = dict(rec)
+    r.pop("_cand", None)
+    if not accounts_on() and r.get("account") not in (None, "", FIRST):  # the same rule load() keeps
+        return ("this record is in another broker account, and the accounts are off (PORTFOLIO_ACCOUNTS) — "
+                "nothing was kept"), "other"
+    if accounts_on() and r.get("kind") != "split" and r.get("by") != "engine" and (folder() / ACCOUNTS[which]).exists():
+        try:  # a new record goes into an account that is on the list and shown
+            acc = next((x for x in registry(which) if x["id"] == acct_of(r)), None)
+        except AccountsUnreadable as e:
+            return str(e), "other"
+        if acc is None:
+            return f"there is no account {acct_of(r)} — nothing was kept", "other"
+        if acc["hidden"]:
+            return f"the {acc['name']} account is hidden — nothing was kept", "hidden"
+    if r.get("kind") == "sell":
+        no = _sell_fits(book["records"], r)
+        if no:
+            return no, "not_held"
+    if r.get("kind") == "dividend" and r.get("by") != "engine":
+        no = _div_fits(book["records"], r)
+        if no:
+            return no, "never_held"
+    return "", ""
 
 
 # ---- PORTFOLIO_AUTO_CONVERT: the book converts by itself -----------------------------------------------------------
@@ -1453,7 +2052,8 @@ def _auto_settle(book: dict, r: dict) -> dict | None:
         return None
     if any(x.get("auto") and x.get("for") == r["id"] and not x.get("struck") for x in book["records"]):
         return None
-    cash = replay(book["records"])["cash"]
+    # with the accounts on: inside the record's own account — another account's money is never drawn on
+    cash = replay(_of_account(book["records"], acct_of(r)) if accounts_on() else book["records"])["cash"]
     if cash.get(cur, 0.0) >= -1e-9:
         return None
     short = round(min(-cash[cur], _cost(r)), 2)
@@ -1472,6 +2072,8 @@ def _auto_settle(book: dict, r: dict) -> dict | None:
              "to_amount": short, "to_currency": cur, "fx": round(short / pay, 6), "fx_source": "the record's own rate",
              "fee": 0.0, "fee_currency": other, "why": "", "by": "engine", "auto": True, "for": r["id"],
              "id": int(book.get("next_id") or 1), "recorded_at": datetime.now().isoformat(timespec="seconds")}
+        if accounts_on() and acct_of(r) != FIRST:
+            c["account"] = acct_of(r)
         book["records"].append(c)
         book["next_id"] = c["id"] + 1
         return c
@@ -1609,29 +2211,51 @@ def correct(rid: int, field: str, value, which: str | None = None) -> tuple[dict
     if old.get("struck"):
         return None, f"#{rid} is struck — nothing to correct"
     key = {"date": "day", "rate": "fx", "amount": "price", "sent": "price", "arrived": "to", "from": "price"}.get(field, field)
+    acct = acct_of(old) if accounts_on() else None
+    more = ("account",) if accounts_on() else ()
+    if key == "account" and accounts_on():  # a record moved to another account — checked as a new record there
+        try:
+            to = find_account(value, which, registry(which))
+        except AccountsUnreadable as e:
+            return None, str(e)
+        if old.get("auto"):
+            return None, (f"#{rid} is the book's own conversion for #{old.get('for')} — move #{old.get('for')} and its "
+                          "conversion follows")
+        if old.get("kind") == "split":
+            return None, f"#{rid} is a split — it is every account's"
+        if to is None:
+            return None, f"there is no account “{value}”"
+        if to["hidden"]:
+            return None, f"the {to['name']} account is hidden — show it again first"
+        if to["id"] == acct:
+            return None, f"#{rid} is in the {to['name']} account already — nothing changed"
+        acct = to["id"]
     if old["kind"] == "convert":
-        if key not in ("price", "to", "day", "fee", "why"):
+        if key not in ("price", "to", "day", "fee", "why") + more:
             return None, f"“{field}” isn't a field of a conversion that can be corrected (sent, arrived, date, fee, why)"
         c = {"price": old.get("price"), "to": old.get("to_amount"), "day": old.get("date"), "fee": old.get("fee"),
              "why": old.get("why")}
-        c[key] = value
+        if key != "account":
+            c[key] = value
         rec, why = make_convert(old.get("currency"), c["price"], old.get("to_currency"), c["to"], c["day"], c["fee"],
-                                old.get("fee_currency"), c["why"] or "", by="keeper" if old.get("auto") else old.get("by", "keeper"))
+                                old.get("fee_currency"), c["why"] or "", by="keeper" if old.get("auto") else old.get("by", "keeper"),
+                                **({"account": acct} if accounts_on() else {}))
         if rec is None:
             return None, why
         return _replace(rid, old, rec, which)
-    if key not in ("qty", "price", "day", "fee", "why", "fx"):
+    if key not in ("qty", "price", "day", "fee", "why", "fx") + more:
         return None, f"“{field}” isn't a field that can be corrected"
     args = {"symbol": old.get("symbol") or old.get("currency"), "qty": old.get("qty"), "price": old.get("price"),
             "day": old.get("date"), "fee": old.get("fee"), "why": old.get("why"), "currency": old.get("currency"),
             "fx": old.get("fx")}
-    args[key] = value
+    if key != "account":
+        args[key] = value
     if key == "day" and old.get("fx_source") != "given":
         args["fx"] = None  # the new day's own rate
     kind = old["kind"]
     rec, why = make_record("buy" if kind == "sell" else kind, args["symbol"] or "", args["qty"],
                            args["price"], args["day"], args["fee"], args["why"] or "", args["currency"], args["fx"],
-                           by=old.get("by", "keeper"), which=which)
+                           by=old.get("by", "keeper"), which=which, **({"account": acct} if accounts_on() else {}))
     if rec is None:
         return None, why
     rec["kind"] = kind
@@ -1700,7 +2324,71 @@ def live(records: list[dict]) -> list[dict]:
 def replay(records: list[dict]) -> dict:
     """Positions, cash per currency, net put in (in the home currency, at each record's rate), realised gains,
     dividends — from the records not struck, in date order. Never raises on a record that doesn't add up (it is
-    counted as it is)."""
+    counted as it is). With PORTFOLIO_ACCOUNTS and records in more than one account: the SUM of each account's own
+    replay (average cost and realised gains are an account's) — one position per share, as the desk, the watch list,
+    the analyst and the brief see it."""
+    if accounts_on():
+        groups = _groups(records)
+        if len(groups) > 1:
+            return _summed([_replay_one(g) for g in groups.values()])
+    return _replay_one(records)
+
+
+def _groups(records: list[dict]) -> dict[str, list[dict]]:
+    """The records by account, in the accounts' order (the first first); a split goes to every account with a record
+    of its symbol (to the first when none has one)."""
+    groups: dict[str, list[dict]] = {}
+    for r in records:
+        if r.get("kind") != "split":
+            groups.setdefault(acct_of(r), []).append(r)
+    for r in records:
+        if r.get("kind") == "split":
+            hit = [g for g in groups.values() if any(x.get("symbol") == r.get("symbol") for x in g)]
+            for g in hit or [groups.setdefault(FIRST, [])]:
+                g.append(r)
+    return dict(sorted(groups.items(), key=lambda kv: _acct_key(kv[0])))
+
+
+def replay_accounts(records: list[dict]) -> dict[str, dict]:
+    """Each account's own replay: {account id: replay}. The accounts off: the whole book as the first's."""
+    if not accounts_on():
+        return {FIRST: _replay_one(records)}
+    return {a: _replay_one(g) for a, g in _groups(records).items()}
+
+
+def _summed(parts: list[dict]) -> dict:
+    """The accounts' replays added up: shares, cost, realised, dividends, cash per currency, money put in."""
+    h = home()
+    pos: dict[str, dict] = {}
+    cash = {"USD": 0.0, h: 0.0}
+    put = {"USD": 0.0, h: 0.0}
+    put_home, unknown = 0.0, False
+    for p in parts:
+        for s_, hd in p["positions"].items():
+            t = pos.get(s_)
+            if t is None:
+                pos[s_] = dict(hd)
+                continue
+            for k in ("qty", "cost", "realised", "dividends"):
+                t[k] += hd[k]
+            if hd.get("first") and (not t.get("first") or str(hd["first"]) < str(t["first"])):
+                t["first"] = hd["first"]
+        for c, v in p["cash"].items():
+            cash[c] = cash.get(c, 0.0) + v
+        for c, v in p["put"].items():
+            put[c] = put.get(c, 0.0) + v
+        put_home += p["put_home"]
+        unknown = unknown or p["put_unknown_fx"]
+    for hd in pos.values():
+        if abs(hd["qty"]) < 1e-9:
+            hd["qty"] = 0.0
+            hd["cost"] = 0.0
+        if abs(hd["realised"]) < 1e-6:
+            hd["realised"] = 0.0
+    return {"positions": pos, "cash": cash, "put": put, "put_home": put_home, "put_unknown_fx": unknown}
+
+
+def _replay_one(records: list[dict]) -> dict:
     h = home()
     pos: dict[str, dict] = {}
     cash = {"USD": 0.0, h: 0.0}
@@ -1765,35 +2453,51 @@ def replay(records: list[dict]) -> dict:
 
 
 # ---- a conversion offered after a buy -----------------------------------------------------------------------------
-def shortfall(which: str) -> dict | None:
+def shortfall(which: str, account: str | None = None) -> dict | None:
     """After a buy: a currency's cash below zero while another has cash — {"cur", "short", "other", "have"} (the
-    other: the home currency when it has cash, else the one with the most); None otherwise."""
+    other: the home currency when it has cash, else the one with the most); None otherwise. With PORTFOLIO_ACCOUNTS:
+    per account — one account's shortfall is filled from its own other cash only; account: that account's alone; the
+    dict names an account other than the first ("account")."""
     try:
-        cash = replay(load(which)["records"])["cash"]
+        records = load(which)["records"]
     except BookUnreadable:
         return None
-    for cur, v in cash.items():
-        if v < -1e-9:
-            have = {c: w for c, w in cash.items() if c != cur and w > 1e-9}
-            if have:
-                other = home() if home() in have else max(have, key=lambda c: have[c])
-                return {"cur": cur, "short": round(-v, 2), "other": other, "have": round(have[other], 2)}
+    if not accounts_on():
+        per = {FIRST: replay(records)}
+    else:
+        per = replay_accounts(records)
+        if account is not None:  # the account of the record just kept — never another one's
+            per = {a: v for a, v in per.items() if a == str(account or FIRST)}
+    for aid, rp in per.items():
+        cash = rp["cash"]
+        for cur, v in cash.items():
+            if v < -1e-9:
+                have = {c: w for c, w in cash.items() if c != cur and w > 1e-9}
+                if have:
+                    other = home() if home() in have else max(have, key=lambda c: have[c])
+                    return dict({"cur": cur, "short": round(-v, 2), "other": other, "have": round(have[other], 2)},
+                                **({"account": aid} if aid != FIRST else {}))
     return None
 
 
-def convert_present(which: str, from_ccy: str, from_amt, to_ccy: str, to_amt, day) -> tuple[dict | None, str, float]:
+def convert_present(which: str, from_ccy: str, from_amt, to_ccy: str, to_amt, day,
+                    account: str | None = None) -> tuple[dict | None, str, float]:
     """The one-tap convert, under the lock: the PRESENT shortfall of the currency it fills is read again. ("gone")
     when that cash is no longer below zero; ("changed", present shortfall) when it is another amount than the button
-    said — nothing kept then; else the conversion kept ("kept")."""
+    said — nothing kept then; else the conversion kept ("kept"). With PORTFOLIO_ACCOUNTS: the account's own cash."""
     tc = currency_of(to_ccy)
     want = float(num(to_amt) or 0)
-    rec, no = make_convert(from_ccy, from_amt, tc, to_amt, day, by="keeper")  # the feed asked before the lock
+    rec, no = make_convert(from_ccy, from_amt, tc, to_amt, day, by="keeper",  # the feed asked before the lock
+                           **({"account": account} if accounts_on() else {}))
     try:
         with _locked():
             try:
-                cash = replay(load(which)["records"])["cash"]
+                records = load(which)["records"]
             except BookUnreadable as e:
                 return None, str(e), 0.0
+            if accounts_on():
+                records = _of_account(records, str(account or FIRST))
+            cash = replay(records)["cash"]
             v = cash.get(tc, 0.0)
             if v >= -1e-9:
                 return None, "gone", 0.0
@@ -1823,9 +2527,10 @@ def live_offer(which: str, mid: int | None = None) -> int:
         return 0
 
 
-def offer_once(which: str, cur: str, short: float) -> bool:
-    """True the first time this shortfall (book, currency, amount) is offered; it is never offered twice."""
-    key = f"{which}:{cur}:{short:.2f}"
+def offer_once(which: str, cur: str, short: float, account: str | None = None) -> bool:
+    """True the first time this shortfall (book, currency, amount; an account other than the first) is offered; it is
+    never offered twice."""
+    key = f"{which}:{cur}:{short:.2f}" + (f":{account}" if account and account != FIRST else "")
     try:
         with _locked():
             s = state()
@@ -1882,10 +2587,24 @@ def block(which: str | None = None, compact: bool = False, refresh: bool = False
         return f"({e})"
     tag = "PAPER " if which == "paper" else ""
     # this look's own time for fetching, passed down — a slow feed never holds a look much longer
-    return _block(which, book, tag, compact, refresh, time.time() + LOOK_BUDGET_S, for_friend)
+    if not accounts_on():
+        return _block(which, book, tag, compact, refresh, time.time() + LOOK_BUDGET_S, for_friend)
+    # PORTFOLIO_ACCOUNTS: the book's block as it was (the total), then each account that holds something, with its
+    # shares and its cash. One account: the block alone, as before.
+    keep: dict = {}
+    text = _block(which, book, tag, compact, refresh, time.time() + LOOK_BUDGET_S, for_friend, keep)
+    try:
+        recs = keep["book"]["records"]
+        more = _account_lines(registry(which), keep, compact) if multi(which, recs) else []
+        for aid, n in unlisted(which, recs).items():  # an account the records name and the list lacks: said
+            more.append(f"({aid} is named by {n} record{'s' if n != 1 else ''} but isn't on the list of accounts — "
+                        + ("your keeper can name it on their phone)" if for_friend else "🏦 Accounts gives it a name)"))
+    except AccountsUnreadable as e:
+        return text + "\n" + tag + f"({e})"
+    return text + "".join("\n" + tag + ln for ln in more)
 
 
-def _block(which, book, tag, compact, refresh, until=None, for_friend=False) -> str:
+def _block(which, book, tag, compact, refresh, until=None, for_friend=False, keep=None) -> str:
     h = home()
     quotes = {}
     rp = replay(book["records"])
@@ -2003,7 +2722,21 @@ def _block(which, book, tag, compact, refresh, until=None, for_friend=False) -> 
             lines.append(f"{s_}: sold out — realised {money(hd['realised'], hd['currency'])}")
     cash_bits = [money(v, cur) for cur, v in rp["cash"].items() if abs(v) > 1e-9]
     lines.append("cash  " + (" · ".join(cash_bits) if cash_bits else "none"))
-    for cur, v in rp["cash"].items():
+    per_acct = _cash_by_account(which, book) if accounts_on() else None
+    if per_acct is not None:  # two or more accounts: each account's own cash decides, never the sum
+        for _aid, nm, cash_a in per_acct:
+            for cur, v in cash_a.items():
+                if v < -1e-9:
+                    other = [c for c, w in cash_a.items() if c != cur and w > 1e-9]
+                    if other:
+                        lines.append(f"  ⚠ {cur_word(cur)} cash in the {nm} account is below zero while it has "
+                                     f"{cur_word(other[0], True)} — if money was converted, record the conversion "
+                                     + ("(your keeper records a conversion on their phone)" if for_friend
+                                        else "(/trade → Record → Convert)"))
+                    else:
+                        lines.append(f"  {cur} below zero in the {nm} account: more was bought than deposited — a deposit "
+                                     "may be missing")
+    for cur, v in (rp["cash"].items() if per_acct is None else ()):
         if v < -1e-9:
             other = [c for c, w in rp["cash"].items() if c != cur and w > 1e-9]
             if other:  # the broker may have converted: say so, and how to record it
@@ -2049,7 +2782,63 @@ def _block(which, book, tag, compact, refresh, until=None, for_friend=False) -> 
             lines.append(f"put in {put} — worth {money(whole, h)}" if fx_ok else f"put in {put}")
     if not book["records"]:
         lines.append("(nothing recorded yet)")
+    if keep is not None:  # what the accounts' part needs: the book as it now stands, its prices
+        keep.update(book=book, quotes=quotes)
     return "\n".join(tag + ln for ln in lines)
+
+
+def _cash_by_account(which: str, book: dict) -> list | None:
+    """With two or more accounts counted: [(id, name, its cash)] — the cash warnings are decided on these; None with
+    one (the book's own cash decides, as before). A list that can't be read: the accounts the records are in, by their
+    ids."""
+    try:
+        if not multi(which, book["records"]):
+            return None
+        reg = registry(which)
+    except AccountsUnreadable:
+        if len(_live_accounts(book["records"])) < 2:
+            return None
+        reg = []
+    return [(a, account_name(a, reg=reg), rp_["cash"]) for a, rp_ in replay_accounts(book["records"]).items()]
+
+
+def _account_lines(reg: list[dict], keep: dict, compact: bool) -> list[str]:
+    """Under the total: each account that holds something — its shares (how many, the price paid, what they are worth
+    now, the gain), what it sold, and its cash. An empty account is left out."""
+    per = replay_accounts(keep["book"]["records"])
+    quotes = keep.get("quotes") or {}
+    names = {x["id"]: x["name"] for x in reg}
+    order = [x["id"] for x in reg]
+    out: list[str] = []
+    for aid, rp in sorted(per.items(), key=lambda kv: (order + [kv[0]]).index(kv[0])):
+        held = [(s_, hd) for s_, hd in sorted(rp["positions"].items()) if hd["qty"] > 1e-9]
+        cash = [(c, v) for c, v in rp["cash"].items() if abs(v) > 1e-9]
+        if not held and not cash:
+            continue
+        name = names.get(aid, aid)
+        out += ["", f"🏦 {name}" if compact else f"the {name} account:"]
+        for s_, hd in held:
+            cur = hd["currency"]
+            avg = hd["cost"] / hd["qty"]
+            out.append(f"{s_}  {hd['qty']:g} @ {money(avg, cur)}" if compact
+                       else f"{s_}: {hd['qty']:g} at an average {money(avg, cur)} (cost {money(hd['cost'], cur)})")
+            q = quotes.get(s_) or {}
+            p = price_of(q) if q.get("ok") else None
+            if p is None:
+                out.append(f"  no price — {q.get('error') or 'not known'}")
+            else:
+                v = hd["qty"] * p
+                gain = v - hd["cost"]
+                pct = (gain / hd["cost"] * 100) if hd["cost"] else 0.0
+                sign = "+" if gain >= 0 else "-"
+                out.append(f"  {money(v, cur)} {sign}{money(abs(gain), cur)} {sign}{abs(pct):.1f}%" if compact
+                           else f"  worth {money(v, cur)}  {sign}{money(abs(gain), cur)} {sign}{abs(pct):.1f}%")
+            if abs(hd["realised"]) > 1e-9:  # what this account sold of it, gained or lost
+                out.append(f"  realised {money(hd['realised'], cur)}")
+        out += [f"{s_}: sold out — realised {money(hd['realised'], hd['currency'])}" for s_, hd in sorted(rp["positions"].items())
+                if abs(hd["qty"]) < 1e-9 and abs(hd["realised"]) > 1e-9]
+        out.append("cash  " + (" · ".join(money(v, c) for c, v in cash) if cash else "none"))
+    return out
 
 
 def history(which: str | None = None, n: int = 30, before: int | None = None) -> str:
@@ -2086,12 +2875,28 @@ def _save_pending(items: list[dict]) -> bool:
     return _write("pending.json", items)
 
 
+def pending_unique() -> bool:
+    """PORTFOLIO_PENDING_UNIQUE: the friend's records get ids never given before (a counter in state.json)."""
+    return bool(getattr(config, "PORTFOLIO_PENDING_UNIQUE", False))
+
+
 def add_pending(rec: dict, which: str) -> dict | None:
-    """The friend's record, waiting for the keeper's Keep. None when it couldn't be written (a busy book included)."""
+    """The friend's record, waiting for the keeper's Keep. None when it couldn't be written (a busy book included; with
+    PORTFOLIO_PENDING_UNIQUE, a state.json that can't be read — its counter is never written over)."""
     try:
         with _locked():
             items = pending()
             pid = max((int(x.get("pid") or 0) for x in items), default=0) + 1
+            if pending_unique():  # an id is never given twice: an old card's Keep can't keep a newer record
+                if not state_readable():
+                    return None
+                s_ = state()
+                last = s_.get("pending_last")
+                ok_ = isinstance(last, int) and not isinstance(last, bool) and 0 <= last < 10 ** 9  # a sane counter only
+                pid = max(pid, (last if ok_ else 0) + 1)
+                s_["pending_last"] = pid
+                if not _write("state.json", s_):
+                    return None
             x = {"pid": pid, "book": which, "rec": rec, "made_at": time.time(), "told": False}
             items.append(x)
             return x if _save_pending(items) else None
@@ -2139,7 +2944,8 @@ def resolve_pending(pid: int, keep: bool) -> str:
             items = pending()
             x = next((i for i in items if int(i.get("pid") or 0) == int(pid)), None)
             if x is None:
-                return "(that record isn't waiting any more)"
+                return ("(that record isn't waiting any more — nothing was kept)" if pending_unique()
+                        else "(that record isn't waiting any more)")
             items = [i for i in items if i is not x]
             if keep:
                 bk = (x.get("book") or "paper") if paper_on() else "real"

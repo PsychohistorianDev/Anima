@@ -198,6 +198,8 @@ if getattr(config, "PORTFOLIO_ON", False):
     HELP_PHONE += ("/trade — your investment book, with buttons: 📒 Book, ➕ Record, ✏️ Fix, 🧪 Paper / 💼 Real; "
                    "/trade <symbol> — one holding and its price; /trade unseat — mend the book's guest seat; /book — the book\n")
     HELP_PHONE += "/brief — the morning brief: the book's day, the yardsticks, the rates (and headlines, if on)\n"
+    if getattr(config, "PORTFOLIO_ACCOUNTS", False):  # the keeper's broker accounts in one book
+        HELP_PHONE += "/trade accounts — your broker accounts: add one, rename one, hide an empty one\n"
     if getattr(config, "PORTFOLIO_WATCH", False):  # the watch list
         HELP_PHONE += ("/watch — the watch list: the names you and " + chat.friend_name() + " are considering, their facts, "
                        "the notes; alerts at the close\n")
@@ -5417,7 +5419,7 @@ class Bridge:
             news = pf.settle_news("phone")
             if news:
                 self._tr_send(f"({news})")
-            self._tr_send("📒 the book", [[("📒 Book", "tr:b"), ("➕ Record", "tr:r")], [("✏️ Fix", "tr:f")],
+            self._tr_send("📒 the book", [[("📒 Book", "tr:b"), ("➕ Record", "tr:r")], [("✏️ Fix", "tr:f")] + self._acct_btn(),
                                          [("🌅 Brief", f"tr:bf:{self._tr_b(pf.open_book())}")] + self._watch_btn()])
             return
         paper = pf.open_book() == "paper"
@@ -5427,7 +5429,7 @@ class Bridge:
                       [[("📒 Book", "tr:b"), ("➕ Record", "tr:r")],
                        [("✏️ Fix", "tr:f"), ("🧪 Paper ✓" if paper else "🧪 Paper", "tr:o:paper"),
                         ("💼 Real ✓" if not paper else "💼 Real", "tr:o:real")],
-                       [("🌅 Brief", f"tr:bf:{self._tr_b(pf.open_book())}")] + self._watch_btn()])
+                       [("🌅 Brief", f"tr:bf:{self._tr_b(pf.open_book())}")] + self._watch_btn() + self._acct_btn()])
 
     # ---- PORTFOLIO_WATCH: 👁 Watch — the names the keeper and the friend are considering ------------------------------
     @staticmethod
@@ -5582,6 +5584,284 @@ class Bridge:
             got, no = bookwatch.drop(sym)
             self._tr_send(f"✖ {sym} is off the watch list — kept in the record, marked dropped" if got else f"(not dropped: {no})")
 
+    # ---- PORTFOLIO_ACCOUNTS: 🏦 Accounts — the keeper's broker accounts in one book ------------------------------------
+    # The list; add one (a short name), rename one, hide an empty one — never deleted. ➕ Record shows the account last
+    # used; one tap changes it. No button here ends or takes over a flow but Add and Rename (they ask for a name), and
+    # those say what they let go.
+    @staticmethod
+    def _accts_on() -> bool:
+        return bool(getattr(config, "PORTFOLIO_ACCOUNTS", False)) and bool(getattr(config, "PORTFOLIO_ON", False))
+
+    def _acct_btn(self) -> list:
+        import portfolio as pf
+        return [("🏦 Accounts", f"tr:ac:{self._tr_b(pf.open_book())}")] if self._accts_on() else []
+
+    @staticmethod
+    def _acct_said(x: dict) -> str:
+        import portfolio as pf
+        if x["hidden"]:
+            return "hidden"
+        bits = [f"not on the list ({x['records']} record{'s' if x['records'] != 1 else ''})"] if x.get("unlisted") else []
+        if x["names"]:
+            bits.append(f"{x['names']} name{'s' if x['names'] != 1 else ''} held")
+        if x["cash"]:
+            bits.append("cash " + " · ".join(pf.money(v, c) for c, v in x["cash"]))
+        return " · ".join(bits) if bits else "nothing in it"
+
+    @staticmethod
+    def _let_go(flow) -> str:
+        """What a new question lets go, in true words ("" — nothing was open)."""
+        if not flow:
+            return ""
+        if flow.get("fix"):
+            return "(the correction you were making is let go — nothing changed)"
+        if flow.get("w"):
+            return "(the watch list's question is let go — nothing changed)"
+        if flow.get("acct"):
+            return "(the account's name you were giving is let go — nothing changed)"
+        return "(the record you were making is let go — nothing was kept)"
+
+    def trade_accounts(self) -> None:
+        """The list: each account, what it holds; a button each, ➕ Add."""
+        import portfolio as pf
+        which = pf.open_book()
+        b = self._tr_b(which)
+        try:
+            acs = pf.account_summary(which)
+        except (pf.AccountsUnreadable, pf.BookUnreadable) as e:
+            self._tr_send(f"({e})")
+            return
+        n_shown = len([x for x in acs if not x["hidden"] and not x.get("unlisted")])
+        n_hidden = len([x for x in acs if x["hidden"]])
+        n_lost = len([x for x in acs if x.get("unlisted")])
+        lines = [f"{self._tr_paper(which)}🏦 Accounts — {n_shown} shown (at most {pf.accounts_cap()})"
+                 + (f", {n_hidden} hidden" if n_hidden else "") + (f", {n_lost} not on the list" if n_lost else "")]
+        lines += [f"{x['name']} — {self._acct_said(x)}" for x in acs]
+        bad_first = pf.first_name_problem()
+        if bad_first and acs and acs[0]["id"] == pf.FIRST and acs[0]["name"] == "first":  # the knob's name, refused
+            lines.append(f"(PORTFOLIO_ACCOUNT_FIRST can't be a name — {bad_first}; the first account is called “first” "
+                         "until you rename it)")
+        rows, row = [], []
+        for x in acs:
+            row.append((x["name"], f"tr:aa:{b}:{x['id']}"))
+            if len(row) == 3:
+                rows.append(row)
+                row = []
+        if row:
+            rows.append(row)
+        rows.append([("➕ Add", f"tr:an:{b}"), ("📒 menu", "tr:m")])
+        self._tr_send("\n".join(lines), rows)
+
+    def trade_account(self, aid: str) -> None:
+        """One account: what it holds; ✏️ Rename, 🙈 Hide (or 👁 Show again); one the list lacks: ✏️ Name it."""
+        import portfolio as pf
+        which = pf.open_book()
+        b = self._tr_b(which)
+        try:
+            x = next((x for x in pf.account_summary(which) if x["id"] == aid), None)
+        except (pf.AccountsUnreadable, pf.BookUnreadable) as e:
+            self._tr_send(f"({e})")
+            return
+        if x is None:
+            self._tr_send("(that account isn't on the list)")
+            return
+        if x.get("unlisted"):
+            rows = [[("✏️ Name it", f"tr:ar:{b}:{aid}")], [("← accounts", f"tr:ac:{b}")]]
+        else:
+            rows = [[("✏️ Rename", f"tr:ar:{b}:{aid}"),
+                     ("👁 Show again", f"tr:av:{b}:{aid}") if x["hidden"] else ("🙈 Hide", f"tr:ah:{b}:{aid}")],
+                    [("← accounts", f"tr:ac:{b}")]]
+        self._tr_send(f"{self._tr_paper(which)}🏦 {x['name']} — {self._acct_said(x)}", rows)
+
+    def _acct_callback(self, k: str, d: list, flow) -> None:
+        """🏦 Accounts' buttons (the book tag already checked and taken out of d)."""
+        import portfolio as pf
+        which = pf.open_book()
+        b = self._tr_b(which)
+        aid = d[2] if len(d) > 2 else ""
+        try:
+            reg = pf.registry(which)
+            lost = pf.unlisted(which) if k == "ar" else {}
+        except pf.AccountsUnreadable as e:
+            self._tr_send(f"({e})")
+            return
+        acc = next((x for x in reg if x["id"] == aid), None)
+        if k == "ac":
+            self.trade_accounts()
+        elif k == "aa" and aid:
+            self.trade_account(aid)
+        elif k == "an":
+            if len([x for x in reg if not x["hidden"]]) >= pf.accounts_cap():
+                self._tr_send(f"(there are {pf.accounts_cap()} accounts shown already — the most the book keeps; nothing "
+                              "was added)")
+                return
+            if self._let_go(flow):
+                self._tr_send(self._let_go(flow))
+            self._trade = {"began": time.time(), "t": time.time(), "prompt": 0, "book": which, "acct": "add"}
+            self._trade_ask(self._trade, "🏦 Add — the new account's name? A short one, like the broker's. Reply to this "
+                                         "message (“cancel” stops it)")
+        elif k == "ar" and acc is None and aid in lost:  # an account the records name and the list lacks
+            if self._let_go(flow):
+                self._tr_send(self._let_go(flow))
+            self._trade = {"began": time.time(), "t": time.time(), "prompt": 0, "book": which, "acct": "rename", "id": aid}
+            self._trade_ask(self._trade, f"🏦 {aid} — {lost[aid]} record{'s name' if lost[aid] != 1 else ' names'} it, the list "
+                                         "doesn't. Its name? Reply to this message (“cancel” stops it)")
+        elif acc is None:
+            self._tr_send("(that account isn't on the list)")
+        elif k == "ar":
+            if self._let_go(flow):
+                self._tr_send(self._let_go(flow))
+            self._trade = {"began": time.time(), "t": time.time(), "prompt": 0, "book": which, "acct": "rename", "id": aid}
+            self._trade_ask(self._trade, f"🏦 Rename {acc['name']} — the new name? Reply to this message (“cancel” stops it)")
+        elif k == "ah":  # its own cancel (tr:cl — "left as it is"): no other flow is touched
+            self._tr_send(f"Hide {acc['name']}? Its records stay in the history and still count; ➕ Record won't offer it, "
+                          "and 👁 Show again brings it back.",
+                          [[("🙈 Yes, hide it", f"tr:ay:{b}:{aid}")], [("✖ Cancel", f"tr:cl:{b}")]])
+        elif k == "ay":
+            if flow and not (flow.get("fix") or flow.get("w") or flow.get("acct")) and flow.get("account") == aid:
+                self._tr_send("(not hidden: the record you are making is in it — keep or cancel it first)")
+                return
+            got, no = pf.hide_account(aid, True, which)
+            self._tr_send(f"🙈 {got['name']} is hidden — its records stay" if got else f"(not hidden: {no})")
+        elif k == "av":
+            got, no = pf.hide_account(aid, False, which)
+            self._tr_send(f"👁 {got['name']} is shown again" if got else f"(not shown: {no})")
+
+    def _acct_answer(self, flow: dict, text: str) -> None:
+        """A reply to the accounts' own prompt: a new account's name, or an account's new name."""
+        import portfolio as pf
+        which = flow.get("book") or pf.open_book()
+        nm = " ".join(text.split())
+        try:
+            reg = pf.registry(which)
+        except pf.AccountsUnreadable as e:
+            self._trade = None
+            self._tr_send(f"({e})")
+            return
+        no = pf.name_problem(nm, reg, except_id=flow.get("id") or "")
+        if no:
+            self._trade_ask(flow, f"{no[0].upper() + no[1:]}. Another name? Reply to this message (“cancel” stops it)")
+            return
+        self._trade = None
+        if flow["acct"] == "add":
+            got, no = pf.add_account(nm, which)
+            self._tr_send(f"🏦 {got['name']} is added — ➕ Record shows the account, and one tap changes it"
+                          if got else f"(not added: {no})")
+        else:
+            got, no = pf.rename_account(flow["id"], nm, which)
+            self._tr_send(f"🏦 {got['old']} is now {got['name']} — its records are the same; only the name changed"
+                          if got else f"(not renamed: {no})")
+
+    def _acct_row(self, flow: dict, tok: str = "") -> list:
+        """The record screen's account button — with two or more accounts shown; [] otherwise (the screen as before)."""
+        if not self._accts_on():
+            return []
+        import portfolio as pf
+        try:
+            vis = pf.shown(flow.get("book"))
+        except pf.AccountsUnreadable:
+            return []
+        if len(vis) < 2:
+            return []
+        cur = next((x for x in vis if x["id"] == flow.get("account")), vis[0])
+        b = self._tr_b(flow.get("book") or pf.open_book())
+        if len(vis) == 2:
+            lab = f"🏦 {cur['name']} · tap for {next(x for x in vis if x['id'] != cur['id'])['name']}"
+        else:
+            lab = f"🏦 {cur['name']} · change"
+        return [[(lab[:60], f"tr:ra:{b}" + (f":{tok}" if tok else ""))]]
+
+    def _keep_rows(self, flow: dict) -> list:
+        """The Keep card's buttons; with two or more accounts shown, the account button under them, and all three carry
+        the card's own mark — a tap on an older card is said, never acted on. One account: as before."""
+        row = self._acct_row(flow)
+        if not row:
+            flow.pop("card", None)
+            return [[("✅ Keep", "tr:y"), self._TR_CANCEL]]
+        self._card_n = getattr(self, "_card_n", 0) + 1
+        tok = flow["card"] = f"c{self._card_n}"
+        return [[("✅ Keep", f"tr:y:{tok}"), ("✖ Cancel", f"tr:x:{tok}")]] + self._acct_row(flow, tok)
+
+    def _rec_kind(self, flow: dict) -> None:
+        self._trade_ask(flow, "➕ Record — what kind?",
+                        [[("Buy", "tr:k:buy"), ("Sell", "tr:k:sell"), ("Dividend", "tr:k:dividend")],
+                         [("Deposit", "tr:k:deposit"), ("Withdraw", "tr:k:withdraw"), ("💱 Convert", "tr:k:convert")]]
+                        + self._acct_row(flow) + [[self._TR_CANCEL]])
+
+    def _rec_elsewhere(self, flow: dict, no: str, codes: list | None = None) -> bool:
+        """A record refused in the flow's account FOR THAT ACCOUNT (a sell or dividend it can't cover, or it is hidden —
+        the book's own code, never the words) that another shown account would take — made and checked there: said, and
+        the switch offered, the keeper's answers kept. False otherwise (the flow goes on as before)."""
+        import portfolio as pf
+        if not self._accts_on() or flow.get("kind") == "convert" or not codes or codes[-1] not in pf.ACCOUNT_REFUSALS:
+            return False
+        try:
+            vis = pf.shown(flow.get("book"))
+        except pf.AccountsUnreadable:
+            return False
+        if len(vis) < 2:
+            return False
+        fine = []
+        for x in vis:
+            if x["id"] == flow.get("account"):
+                continue
+            rec, _no = pf.make_record(flow["kind"], flow.get("symbol") or flow.get("currency") or "", flow.get("qty", 1),
+                                      flow.get("price"), flow.get("date"), flow.get("fee") or 0, flow.get("why") or "",
+                                      currency=flow.get("currency"), by="keeper", which=flow.get("book"), account=x["id"])
+            if rec is not None and not pf.check_keep(rec, flow.get("book")):
+                fine.append(x)
+        if not fine:
+            return False
+        flow.pop("rec", None)
+        b = self._tr_b(flow.get("book") or pf.open_book())
+        here = pf.account_name(flow.get("account") or pf.FIRST, flow.get("book"))
+        ask = (f"(not possible in the {here} account: {no})\n"
+               + (f"The {fine[0]['name']} account would take it — record it there?" if len(fine) == 1
+                  else "These accounts would take it — record it in one?"))
+        self._trade_ask(flow, ask, [[(f"🏦 {x['name']}", f"tr:rc:{b}:{x['id']}") for x in fine[:3]], [self._TR_CANCEL]])
+        return True
+
+    def _rec_account(self, flow: dict, k: str, d: list) -> None:
+        """🏦 on the record screen: two accounts — the other one; three or more — the list (rc: the one chosen). The
+        flow's question is asked again with it; a record already made is made again."""
+        import portfolio as pf
+        try:
+            reg = pf.registry(flow.get("book"))
+        except pf.AccountsUnreadable as e:
+            self._tr_send(f"({e})")
+            return
+        vis = [x for x in reg if not x["hidden"]]
+        if len(vis) < 2:
+            self._tr_send("(there is one account shown now — nothing to change)")
+            return
+        b = self._tr_b(flow.get("book") or pf.open_book())
+        if k == "ra" and len(vis) > 2:
+            rows, row = [], []
+            for x in vis:
+                row.append((("✓ " if x["id"] == flow.get("account") else "") + x["name"], f"tr:rc:{b}:{x['id']}"))
+                if len(row) == 2:
+                    rows.append(row)
+                    row = []
+            self._tr_send("🏦 Which account?", rows + ([row] if row else []))
+            return
+        if k == "ra":
+            flow["account"] = next(x["id"] for x in vis if x["id"] != flow.get("account"))
+        else:
+            x = next((x for x in reg if x["id"] == (d[2] if len(d) > 2 else "")), None)
+            if x is None:
+                self._tr_send("(that account isn't on the list)")
+                return
+            if x["hidden"]:
+                self._tr_send(f"(the {x['name']} account is hidden — 👁 Show again under 🏦 Accounts brings it back)")
+                return
+            flow["account"] = x["id"]
+        flow["t"] = time.time()
+        if "kind" not in flow:
+            self._rec_kind(flow)
+        else:
+            flow.pop("rec", None)
+            self._trade_next(flow)
+
     def trade_book(self, refresh: bool = False) -> None:
         import portfolio as pf
         self._alerts_now()
@@ -5687,6 +5967,8 @@ class Bridge:
             elif arg.lower() in ("cancel", "stop"):
                 self._trade = None
                 self._tr_send("(nothing is being recorded now)")
+            elif self._accts_on() and arg.lower() == "accounts":
+                self.trade_accounts()
             else:
                 self.trade_symbol(arg)
             return True
@@ -5719,8 +6001,11 @@ class Bridge:
                 cur = h["currency"]
                 avg = h["cost"] / h["qty"]
                 v = h["qty"] * float(pf.price_of(q) or 0)
+                split = pf.held_split(q["symbol"]) if self._accts_on() else []  # two or more accounts
                 lines.append(f"{self._tr_paper()}you hold {h['qty']:g} at an average {pf.money(avg, cur)} — worth "
-                             f"{pf.money(v, cur)}, {'+' if v >= h['cost'] else '-'}{pf.money(abs(v - h['cost']), cur)}")
+                             f"{pf.money(v, cur)}, {'+' if v >= h['cost'] else '-'}{pf.money(abs(v - h['cost']), cur)}"
+                             + (f" ({' · '.join(f'{n} {q_:g}' for n, q_ in split)})" if len(split) > 1
+                                else f" (in {split[0][0]})" if split else ""))
             else:
                 lines.append(f"{self._tr_paper()}not held in this book")
                 if self._watch_on():  # a watched name: its view
@@ -5782,15 +6067,19 @@ class Bridge:
         elif flow.get("why") is None:
             self._trade_ask(flow, "Why, in one line? Reply to this message, or skip", [[("skip", "tr:w:-")], [self._TR_CANCEL]])
         else:
+            codes: list = []  # the refusal's kind, as the book knows it
             rec, no = pf.make_record(k, flow.get("symbol") or flow.get("currency") or "", flow.get("qty", 1),
                                      flow.get("price"), flow.get("date"), flow.get("fee") or 0, flow.get("why") or "",
-                                     currency=flow.get("currency"), by="keeper", which=flow.get("book"))
+                                     currency=flow.get("currency"), by="keeper", which=flow.get("book"),
+                                     **({"account": flow.get("account"), "codes": codes} if self._accts_on() else {}))
+            if rec is None and self._rec_elsewhere(flow, no, codes):  # another account would take it: offered
+                return
             if rec is None:
                 self._trade = None
                 self._tr_send(f"(not possible: {no} — nothing was kept; /trade starts again)")
                 return
             flow["rec"] = rec
-            self._trade_ask(flow, f"{pf.record_line(rec)}\nKeep it?", [[("✅ Keep", "tr:y"), self._TR_CANCEL]])
+            self._trade_ask(flow, f"{pf.record_line(rec)}\nKeep it?", self._keep_rows(flow))
 
     def _tr_cur_rows(self, tag: str, leave_out: str = "") -> list:
         import portfolio as pf
@@ -5826,13 +6115,14 @@ class Bridge:
         elif flow.get("date") is None:
             self._trade_ask(flow, "When? Tap one, or reply with a date (YYYY-MM-DD)", self._tr_day_rows(flow))
         else:
-            rec, no = pf.make_convert(fc, flow["price"], tc, flow["to_amt"], flow["date"], by="keeper")
+            rec, no = pf.make_convert(fc, flow["price"], tc, flow["to_amt"], flow["date"], by="keeper",
+                                      **({"account": flow.get("account")} if self._accts_on() else {}))
             if rec is None:
                 self._trade = None
                 self._tr_send(f"(not possible: {no} — nothing was kept; /trade starts again)")
                 return
             flow["rec"] = rec
-            self._trade_ask(flow, f"{pf.record_line(rec)}\nKeep it?", [[("✅ Keep", "tr:y"), self._TR_CANCEL]])
+            self._trade_ask(flow, f"{pf.record_line(rec)}\nKeep it?", self._keep_rows(flow))
 
     def _convert_offer(self, which: str, got: dict | None) -> None:
         """After a kept buy leaves one currency's cash below zero while another has cash: one message, the engine's —
@@ -5842,8 +6132,10 @@ class Bridge:
         try:
             if not got or got.get("kind") != "buy" or pf.auto_on():  # the book converts by itself: no question
                 return
-            sf = pf.shortfall(which)
-            if not sf or sf["cur"] != got.get("currency") or not pf.offer_once(which, sf["cur"], sf["short"]):
+            # with the accounts on: the kept record's own account — never another account's shortfall
+            sf = pf.shortfall(which, pf.acct_of(got)) if self._accts_on() else pf.shortfall(which)
+            if not sf or sf["cur"] != got.get("currency") or not pf.offer_once(which, sf["cur"], sf["short"],
+                                                                                **({"account": sf.get("account")} if sf.get("account") else {})):
                 return
             text, rows = self._cv_body(which, sf, got["date"])
             mid = self._tr_send(text, rows)
@@ -5865,16 +6157,101 @@ class Bridge:
         r = pf.pair_rate(other, cur)
         b = self._tr_b(which)
         rows = []
+        ac = f":{sf['account']}" if sf.get("account") and sf.get("account") != pf.FIRST else ""  # its account
         if r.get("ok") and r["per"] > 0:
             need = round(sf["short"] / r["per"], 2)
             shown, _ = pf.conv_shown(other, cur, r["per"])
             rows.append([(f"💱 Convert {pf.money(need, other)} → {pf.money(sf['short'], cur)} (today's rate "
-                          f"{shown:.4f})", f"tr:cv:{b}:{other}:{cur}:{need:.2f}:{sf['short']:.2f}:{day}")])
-        rows.append([("✍️ I'll type what was converted", f"tr:ct:{b}:{other}:{cur}:{sf['short']:.2f}")])
+                          f"{shown:.4f})", f"tr:cv:{b}:{other}:{cur}:{need:.2f}:{sf['short']:.2f}:{day}{ac}")])
+        rows.append([("✍️ I'll type what was converted", f"tr:ct:{b}:{other}:{cur}:{sf['short']:.2f}{ac}")])
         rows.append([("Leave it", f"tr:cl:{b}")])
         w = pf.cur_word(cur)
-        return (f"{self._tr_paper(which)}{w[:1].upper() + w[1:]} cash is now -{pf.money(sf['short'], cur)}, and there are "
+        wa = pf._in_acct({"account": sf.get("account")}) if pf.accounts_on() else ""
+        return (f"{self._tr_paper(which)}{w[:1].upper() + w[1:]} cash{wa} is now -{pf.money(sf['short'], cur)}, and there are "
                 f"{pf.money(sf['have'], other)}. Did the broker convert {pf.cur_word(other, True)} for this?", rows)
+
+    def _fix_acct(self, r: dict) -> str:
+        """A Fix button's account, first (the label is cut at 60): "<name>: " — with two or more accounts."""
+        import portfolio as pf
+        if not self._accts_on() or r.get("kind") == "split":
+            return ""
+        try:
+            return f"{pf.account_name(pf.acct_of(r))}: " if pf.multi() else ""
+        except pf.AccountsUnreadable:
+            return ""
+
+    def _fix_acct_btn(self, b: str, rid: str) -> list:
+        """✏️ Correct's "account" — with two or more accounts; never for a split, a struck record or the book's own
+        conversion."""
+        import portfolio as pf
+        try:
+            if not (self._accts_on() and pf.multi()):
+                return []
+            r = next((x for x in pf.load()["records"] if int(x["id"]) == int(rid)), None)
+        except (pf.AccountsUnreadable, pf.BookUnreadable, ValueError):
+            return []
+        if r is None or r.get("kind") == "split" or r.get("struck") or r.get("auto"):
+            return []
+        return [("account", f"tr:fA:{b}:{rid}")]
+
+    def _moved_auto(self, got: dict, old_auto: dict | None, from_acct: str = "") -> str:
+        """After a record moved: its old automatic conversion struck (its number), the new one (its number) or why none
+        — and the account it left, if that is now short."""
+        import portfolio as pf
+        also = f" (its automatic conversion #{old_auto['id']} struck with it)" if old_auto else ""
+        try:
+            per = pf.replay_accounts(pf.load()["records"])
+        except pf.BookUnreadable:
+            return also
+        new_auto = pf.auto_for(pf.open_book(), got["id"])
+        to = pf.account_name(pf.acct_of(got))
+        if new_auto:
+            also += f" (the new automatic conversion is #{new_auto['id']})"
+        elif pf.auto_on() and got.get("kind") in ("buy", "fee", "withdraw"):
+            cash = (per.get(pf.acct_of(got)) or {}).get("cash") or {}
+            cur = got.get("currency") or ""
+            if cash.get(cur, 0.0) >= -0.005:
+                if old_auto:
+                    also += f" — none was needed in the {to} account: its {pf.cur_word(cur)} cash covers it"
+            else:
+                have = [(c, v) for c, v in cash.items() if c != cur and v > 0.005]
+                also += (f" — nothing was converted in the {to} account: "
+                         + (f"its other cash ({', '.join(pf.money(v, c) for c, v in have)}) doesn't cover it at the "
+                            "record's rate" if have else "it has no other cash to pay from")
+                         + f" (its {pf.cur_word(cur)} cash is now {pf.money(cash[cur], cur)})")
+        if from_acct and from_acct != pf.acct_of(got):  # the account it left
+            for c, v in ((per.get(from_acct) or {}).get("cash") or {}).items():
+                if v < -0.005:
+                    also += f" — the {pf.account_name(from_acct)} account's {pf.cur_word(c)} cash is now {pf.money(v, c)}"
+        return also
+
+    def _fix_account(self, rid: int) -> None:
+        """Which account a record moves to: the others shown, a button each."""
+        import portfolio as pf
+        which = pf.open_book()
+        b = self._tr_b(which)
+        try:
+            r = next((x for x in pf.load(which)["records"] if int(x["id"]) == rid), None)
+            vis = pf.shown(which)
+        except (pf.BookUnreadable, pf.AccountsUnreadable) as e:
+            self._tr_send(f"({e})")
+            return
+        if r is None:
+            self._tr_send(f"(no record #{rid})")
+            return
+        if r.get("kind") == "split" or r.get("struck") or r.get("auto"):  # said, not offered
+            self._tr_send(f"(#{rid} is a split — it is every account's)" if r.get("kind") == "split" else
+                          f"(#{rid} is struck — nothing to move)" if r.get("struck") else
+                          f"(#{rid} is the book's own conversion for #{r.get('for')} — move #{r.get('for')} and its "
+                          "conversion follows)")
+            return
+        others = [x for x in vis if x["id"] != pf.acct_of(r)]
+        if not others:
+            self._tr_send("(there is no other account shown to move it to)")
+            return
+        rows = [[(x["name"], f"tr:fa:{b}:{rid}:{x['id']}")] for x in others]
+        self._tr_send(f"{self._tr_paper()}#{rid} is in the {pf.account_name(pf.acct_of(r))} account — move it to which one?",
+                      rows + [[("✖ Cancel", f"tr:cl:{b}")]])  # its own cancel: no other flow is touched
 
     @staticmethod
     def _tr_is_convert(rid: int) -> bool:
@@ -5908,6 +6285,9 @@ class Bridge:
         import portfolio as pf
         if flow.get("w"):  # the watch list's flows
             self._watch_answer(flow, text)
+            return
+        if flow.get("acct"):  # an account's name
+            self._acct_answer(flow, text)
             return
         from datetime import date
         if flow.get("fix"):  # a correction's new value — in the flow's own book
@@ -6014,14 +6394,16 @@ class Bridge:
         d = str(cq.get("data") or "").split(":")
         k = d[1] if len(d) > 1 else ""
         flow = getattr(self, "_trade", None)
+        acct_keys = ("ac", "aa", "an", "ar", "ah", "ay", "av", "ra", "rc", "fA", "fa")  # PORTFOLIO_ACCOUNTS' buttons
         if not pf.paper_on() and (k in ("o", "oy") or (k in ("fi", "fs", "fy", "fc", "ff", "cv", "ct", "cl", "s", "bf",
                                                                  "wl", "wa", "wn", "wA", "wB", "wU", "wC", "wd", "wy", "wk", "ws")
-                                                         and len(d) > 2 and d[2] == "p")):
+                                                         + acct_keys and len(d) > 2 and d[2] == "p")):
             self._tr_send("(the practice book is gone — this is the book now; open /trade again)")  # a stale button
             return
         if k in ("fi", "fs", "fy", "fc", "ff", "cv", "ct", "cl", "bf", "wl", "wa", "wn", "wA", "wB", "wU", "wC", "wd", "wy", "wk",
-                 "ws"):  # a button carries its book: tr:<k>:<p|r>:…
-            if len(d) < (3 if k in ("cl", "bf", "wl", "wa", "wk", "ws") else 4) or d[2] != self._tr_b(pf.open_book()):
+                 "ws") + acct_keys:  # a button carries its book: tr:<k>:<p|r>:…
+            if len(d) < (3 if k in ("cl", "bf", "wl", "wa", "wk", "ws", "ac", "an", "ra") else 4) \
+                    or d[2] != self._tr_b(pf.open_book()):
                 self._tr_send("(that button is from the other book — nothing was done)")
                 return
             d = d[:2] + d[3:]
@@ -6029,6 +6411,29 @@ class Bridge:
             self._tr_send("(the watch list is off — PORTFOLIO_WATCH)")
         elif k in ("wl", "wa", "wn", "wA", "wB", "wU", "wC", "wd", "wy", "wk", "ws"):
             self._watch_callback(k, d, flow)
+        elif k in acct_keys and not self._accts_on():
+            self._tr_send("(the accounts are off — PORTFOLIO_ACCOUNTS)")
+        elif k in ("ac", "aa", "an", "ar", "ah", "ay", "av"):
+            self._acct_callback(k, d, flow)
+        elif k in ("ra", "rc"):
+            if k == "ra" and len(d) > 2 and flow and d[2] != flow.get("card"):  # an old card's account button
+                self._tr_send("(that card is an old one — the record is on the newer card)")
+            elif flow and not flow.get("fix") and not flow.get("w") and not flow.get("acct"):
+                self._rec_account(flow, k, d)
+            else:
+                self._tr_send("(that record isn't being made any more — ➕ Record starts one)")
+        elif k == "fA" and len(d) > 2:
+            self._fix_account(int(d[2]))
+        elif k == "fa" and len(d) > 3:
+            old_auto = pf.auto_for(pf.open_book(), int(d[2]))
+            try:
+                from_ = next((pf.acct_of(r) for r in pf.load()["records"] if int(r["id"]) == int(d[2])), "")
+            except pf.BookUnreadable:
+                from_ = ""
+            got, no = pf.correct(int(d[2]), "account", d[3])
+            self._tr_send(f"{self._tr_paper()}✓ #{got['id']} replaces #{d[2]}: {pf.record_line(got)}"
+                          f"{pf.paid_clause(pf.auto_for(pf.open_book(), got['id']))}{self._moved_auto(got, old_auto, from_)}"
+                          if got else f"(not corrected: {no})")
         elif k == "bf":
             self.trade_brief()
         elif k == "dn" and getattr(config, "PORTFOLIO_ANALYST", False):  # the analyst's note, whole, once per tap
@@ -6039,19 +6444,25 @@ class Bridge:
             self.trade_book(refresh=len(d) > 2)
         elif k == "r":
             if flow:
-                self._tr_send("(the record you were making is let go — a new one begins)")
+                self._tr_send("(the account's name you were giving is let go — a new record begins)" if flow.get("acct")
+                              else "(the record you were making is let go — a new one begins)")
             self._trade = {"began": time.time(), "t": time.time(), "prompt": 0, "book": pf.open_book()}
-            self._trade_ask(self._trade, "➕ Record — what kind?",
-                            [[("Buy", "tr:k:buy"), ("Sell", "tr:k:sell"), ("Dividend", "tr:k:dividend")],
-                             [("Deposit", "tr:k:deposit"), ("Withdraw", "tr:k:withdraw"), ("💱 Convert", "tr:k:convert")],
-                             [self._TR_CANCEL]])
+            if self._accts_on():  # the account last used; with two or more shown, a button changes it
+                try:
+                    self._trade["account"] = pf.last_account(self._trade["book"])
+                except pf.AccountsUnreadable as e:
+                    self._trade = None
+                    self._tr_send(f"({e})")
+                    return
+            self._rec_kind(self._trade)
         elif k == "cv" and len(d) > 6:  # convert exactly the shortfall, dated as the buy
             which = pf.open_book()
-            got, how, short = pf.convert_present(which, d[2], d[4], d[3], d[5], d[6])  # the PRESENT shortfall, under the lock
+            got, how, short = pf.convert_present(which, d[2], d[4], d[3], d[5], d[6],  # the PRESENT shortfall, under the lock
+                                                 **({"account": d[7] if len(d) > 7 else None} if self._accts_on() else {}))
             if how == "gone":
                 self._tr_send("(the shortfall is no longer there — nothing was kept)")
             elif how == "changed":  # never a different amount than the button said: the message shows the new one first
-                sf = pf.shortfall(which)
+                sf = pf.shortfall(which, d[7] if len(d) > 7 else pf.FIRST) if self._accts_on() else pf.shortfall(which)
                 mid = int(msg.get("message_id") or 0)
                 if not sf:
                     self._tr_send("(the shortfall is no longer there — nothing was kept)")
@@ -6073,6 +6484,8 @@ class Bridge:
                 self._tr_send("(the record you were making is let go — a new one begins)")
             self._trade = {"began": time.time(), "t": time.time(), "prompt": 0, "book": pf.open_book(), "kind": "convert",
                            "currency": d[2], "to_currency": d[3], "to_amt": float(d[4])}
+            if len(d) > 5:  # the shortfall's account
+                self._trade["account"] = d[5]
             self._convert_next(self._trade)
         elif k == "cl":
             self._tr_send("(left as it is)")
@@ -6080,10 +6493,12 @@ class Bridge:
             flow["t"] = time.time()
             flow["to_amt"] = flow["rate_amt"]
             self._convert_next(flow)
+        elif k == "x" and len(d) > 2 and (not flow or d[2] != flow.get("card")):  # an old card's Cancel
+            self._tr_send("(that card is an old one — the record is on the newer card)")
         elif k == "x":
             self._trade = None
             self._tr_send("(cancelled — nothing was kept)")
-        elif k in ("k", "c", "c2", "s", "p", "d", "e", "w", "y") and flow and not flow.get("fix"):
+        elif k in ("k", "c", "c2", "s", "p", "d", "e", "w", "y") and flow and not flow.get("fix") and not flow.get("acct"):
             flow["t"] = time.time()
             if k == "k" and len(d) > 2 and "kind" not in flow:
                 flow["kind"] = d[2]
@@ -6107,8 +6522,16 @@ class Bridge:
             elif k == "w":
                 flow["why"] = ""
             elif k == "y" and flow.get("rec"):
-                got, no = pf.add(flow["rec"], flow.get("book"))  # into the book it began in
+                if (len(d) > 2 or flow.get("card")) and (len(d) < 3 or d[2] != flow.get("card")):  # an old card
+                    self._tr_send("(that card is an old one — the record is on the newer card)")
+                    return
+                codes: list = []
+                got, no = pf.add(flow["rec"], flow.get("book"), **({"codes": codes} if self._accts_on() else {}))
                 self._trade = None
+                if got is None and self._rec_elsewhere(flow, no, codes):  # refused here, another account would take it
+                    return
+                if got and self._accts_on():  # remembered for the next record
+                    pf.set_last_account(flow.get("book") or pf.open_book(), pf.acct_of(got))
                 self._tr_send(f"{self._tr_paper(flow.get('book'))}✓ kept #{got['id']}: {pf.record_line(got)}"
                               f"{pf.paid_clause(pf.auto_for(flow.get('book') or pf.open_book(), got['id']))}"
                               f"{self._watch_bought(got)}" if got
@@ -6147,7 +6570,8 @@ class Bridge:
                 self._tr_send(self._tr_paper() + "(nothing recorded yet)")
                 return
             b = self._tr_b(pf.open_book())
-            rows = [[((f"#{r['id']}{' ✂' if r.get('struck') else ''} " + pf.record_line(r))[:60], f"tr:fi:{b}:{r['id']}")] for r in rs]
+            rows = [[((f"#{r['id']}{' ✂' if r.get('struck') else ''} " + self._fix_acct(r) + pf.record_line(r, acct=False))[:60],
+                      f"tr:fi:{b}:{r['id']}")] for r in rs]
             self._tr_send(self._tr_paper() + "✏️ Fix — which record?", rows + [[self._TR_CANCEL]])
         elif k == "fi" and len(d) > 2:
             b = self._tr_b(pf.open_book())
@@ -6179,13 +6603,13 @@ class Bridge:
             b = self._tr_b(pf.open_book())
             self._tr_send(f"{self._tr_paper()}Correct which part of #{d[2]}?",
                           [[("sent", f"tr:ff:{b}:{d[2]}:sent"), ("arrived", f"tr:ff:{b}:{d[2]}:arrived"),
-                            ("date", f"tr:ff:{b}:{d[2]}:date")], [self._TR_CANCEL]])
+                            ("date", f"tr:ff:{b}:{d[2]}:date")] + self._fix_acct_btn(b, d[2]), [self._TR_CANCEL]])
         elif k == "fc" and len(d) > 2:
             b = self._tr_b(pf.open_book())
             self._tr_send(f"{self._tr_paper()}Correct which field of #{d[2]}?",
                           [[("qty", f"tr:ff:{b}:{d[2]}:qty"), ("price", f"tr:ff:{b}:{d[2]}:price"), ("date", f"tr:ff:{b}:{d[2]}:date")],
-                           [("fee", f"tr:ff:{b}:{d[2]}:fee"), ("why", f"tr:ff:{b}:{d[2]}:why"), ("rate", f"tr:ff:{b}:{d[2]}:rate")],
-                           [self._TR_CANCEL]])
+                           [("fee", f"tr:ff:{b}:{d[2]}:fee"), ("why", f"tr:ff:{b}:{d[2]}:why"), ("rate", f"tr:ff:{b}:{d[2]}:rate")]]
+                          + ([self._fix_acct_btn(b, d[2])] if self._fix_acct_btn(b, d[2]) else []) + [[self._TR_CANCEL]])
         elif k == "ff" and len(d) > 3:
             self._trade = {"began": time.time(), "t": time.time(), "fix": int(d[2]), "field": d[3], "prompt": 0,
                            "book": pf.open_book()}

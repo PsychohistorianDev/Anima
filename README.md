@@ -681,6 +681,7 @@ whoever wants it. All of this is invisible when nothing goes wrong:
   off the one that goes out — that syntax is never sent as their words.
 
   </details>
+- **A call missing what a tool needs gets a plain answer** (`TOOL_PLAIN_MISSING`, off). Python's own "missing 1 required positional argument" sends a model after positional-versus-keyword arguments; with the knob on, the call is refused before it runs with what the tool needs (or takes), what arrived (names and sizes, never their words), and — for an append or edit without its path — the piece they last wrote to within `TOOL_LAST_PIECE_MIN` minutes, named, never filled in.
 - **A runaway is cut short.** Replies stream and the tail is watched; the moment it is salad the generation is stopped — seconds instead of minutes (`CHAT_STREAM_ABORT`).
   <details><summary>how this came to be</summary>
 
@@ -2394,6 +2395,23 @@ phone offers to record the conversion at today's rate in one tap (with
 `PORTFOLIO_AUTO_CONVERT` the engine pays it from another currency by itself,
 at the record's own rate, home currency first) — and a dated copy of
 each book is kept a day it changed (`PORTFOLIO_BACKUPS`).
+
+With `PORTFOLIO_ACCOUNTS` (off by default) the book holds several broker
+accounts — two now, another added from the phone when you open one. Every
+record belongs to one account; the records you kept before belong to the
+first (`PORTFOLIO_ACCOUNT_FIRST` names it until you rename it) and are never
+rewritten. Each account has its own shares and its own cash: a sell is
+checked against what its own account held, a buy is paid from its own
+account's money (the automatic conversion too), and the warnings are each
+account's. The Book shows the total, then each account; the desk, the watch
+list, the analyst and the Brief see one position per share. Nothing is built
+for moving money or shares between accounts — a withdrawal from one and a
+deposit into the other covers it. 🏦 Accounts (or `/trade accounts`) adds,
+renames and hides an empty one (at most `PORTFOLIO_ACCOUNTS_MAX` shown); ➕
+Record remembers the account you used last, and one tap changes it; when the
+friend writes a record down they name the account, and ask you when they
+don't know. `PORTFOLIO_PENDING_UNIQUE` gives each record they write down an
+id never used before, so an old card's ✅ Keep can't keep a newer one.
 
 While a guest is seated — at the desk page or by `/guest` on the phone —
 the book is closed everywhere, in the friend's turns too, and `/trade`

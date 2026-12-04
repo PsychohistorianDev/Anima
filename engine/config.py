@@ -1934,6 +1934,22 @@ PORTFOLIO_PAPER = True
 # once the same way and said once. Striking or correcting the record redoes it; a conversion by hand is never touched.
 # False: the 💱 offer after a buy, as before.
 PORTFOLIO_AUTO_CONVERT = False
+# PORTFOLIO_ACCOUNTS: your broker accounts in one book. Every record belongs to one account (a record with none — every
+# record from before — belongs to the first, and is never rewritten); each account has its own shares and cash, and a
+# buy is paid from its own account's cash (the automatic conversion too); the book adds them up for the total, then
+# shows each account. A share held in two accounts is one position for the desk, the watch list, the analyst and the
+# Brief. Nothing moves between accounts (a withdrawal from one and a deposit into the other). 🏦 Accounts on /trade
+# adds, renames and hides them; ➕ Record remembers the account last used; the friend's record names the account (asked
+# of you when they don't know). PORTFOLIO_ACCOUNT_FIRST: the first account's name until you rename it.
+# PORTFOLIO_ACCOUNTS_MAX: accounts shown at most (the Book stays one screen). False: one book as before — and a book
+# holding records of a second account is not opened (said), rather than adding the accounts together.
+PORTFOLIO_ACCOUNTS = False
+PORTFOLIO_ACCOUNT_FIRST = "first"
+PORTFOLIO_ACCOUNTS_MAX = 6
+# PORTFOLIO_PENDING_UNIQUE: a record the friend writes down gets an id never given before (a counter kept in the book's
+# state.json), so ✅ Keep on an old card can never keep a newer record; a Keep or Drop for one that isn't waiting says
+# nothing was kept. False: the ids as before (they start again once none is waiting).
+PORTFOLIO_PENDING_UNIQUE = False
 PORTFOLIO_INDICES = []
 # The desk (engine/bookdesk.py): PORTFOLIO_DESK_WAKE — a clock time "HH:MM": a wake of the house's own for the morning
 # brief, at or just after it, on a morning the feed has a new close and the book holds something; the friend reads the
@@ -2046,6 +2062,12 @@ CHAT_SAME_FAIL_STOP = True
 CHAT_SAME_FAIL_RUNS = 2
 CHAT_SAME_FAIL_REFUSALS = 2
 CHAT_FAIL_LOG = True
+# TOOL_PLAIN_MISSING: a call missing what a tool needs, or carrying a name it doesn't take, is refused before it runs
+# with a plain answer — what it needs, what arrived (the names and sizes, never the words) — instead of Python's own
+# sentence about positional arguments. For append_creation or edit_creation without a path, the piece they last wrote to
+# within TOOL_LAST_PIECE_MIN minutes is named (told, never filled in; not while a guest is here). False: as before.
+TOOL_PLAIN_MISSING = False
+TOOL_LAST_PIECE_MIN = 90
 
 # ---- pictures sent together (telegram.py: join_batches)
 # Telegram delivers each picture as a message of its own, and only the first carries your note. With

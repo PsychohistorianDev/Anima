@@ -96,7 +96,7 @@ TABS: dict[str, list[str]] = {
                 "CHAT_COLD_RESCUE", "RUNAWAY_KEEP_CHARS", "AFTERGLOW", "REFLECT_AFTER_MIN", "WARM_PREFIX", "REROLLS_KEPT", "BRAIN_KEEP_ALIVE",
                 "BRAIN_REST_AFTER_VISIT", "BRAIN_REST_AFTER_WAKE", "BRAIN_REST_CLOSES_DOOR", "BRAIN_KEEP_VISIT_READING", "BRAIN_KEEP_VISIT_HOURS", "BRAIN_KEEP_OLD_IF_NO_ROOM", "PARLOR_GUEST_NAMED", "GUEST_VIEW_LINE",
                "CHAT_DO_NOTHING", "CALL_TAIL_RUN", "CALL_TAIL_RUN_ONLY", "CHAT_SAME_FAIL_STOP", "CHAT_SAME_FAIL_RUNS",
-               "CHAT_SAME_FAIL_REFUSALS", "CHAT_FAIL_LOG"],
+               "CHAT_SAME_FAIL_REFUSALS", "CHAT_FAIL_LOG", "TOOL_PLAIN_MISSING", "TOOL_LAST_PIECE_MIN"],
     "Phone": ["TELEGRAM_SHOW_THINKING", "TELEGRAM_SHOW_TOOLS", "TELEGRAM_SHOW_TOKENS", "TELEGRAM_TOKENS_SINCE_LAST", "TELEGRAM_SPLIT_WAIT_S",
               "TELEGRAM_BATCH_PHOTOS", "TELEGRAM_BATCH_GAP_S", "TELEGRAM_BATCH_WAIT_S", "TELEGRAM_BATCH_MAX", "TELEGRAM_TEXT_DIR",
               "JOURNAL_FEED", "JOURNAL_FEED_PACE_S", "BOOKS_COMMAND", "BOOKS_FINISHED_NOTICE",
@@ -124,6 +124,7 @@ TABS: dict[str, list[str]] = {
                    "ADVENTURES_ON", "ADVENTURE_DIR", "ADVENTURE_STATE_CHARS", "ADVENTURE_STATE_WARN", "ADVENTURE_INVENTORY_CHARS", "ADVENTURE_RECAP_ON_OPEN", "ADVENTURE_FOLD_AT",
                    "WORLD_TRIPS_ON", "WORLD_TRIP_NAME", "WORLD_TRIP_DIR", "WORLD_TRIP_PAGE", "WORLD_TRIP_PAGE_CHARS", "WORLD_TRIP_PAGE_WARN", "WORLD_TRIP_PAGE_TARGET", "WORLD_TRIP_ACTIONS", "WORLD_TRIP_COPY_LINES", "WORLD_TRIP_JOURNAL_POINTER", "WORLD_TRIP_FOLD_AT", "WORLD_TRIP_RULES", "WORLD_TRIP_HINTS",
                    "PORTFOLIO_ON", "PORTFOLIO_HOME_CURRENCY", "PORTFOLIO_PRICE_CACHE_MIN", "PORTFOLIO_JUMP", "PORTFOLIO_BACKUPS", "PORTFOLIO_GUEST_SCRUB", "PORTFOLIO_PAPER", "PORTFOLIO_AUTO_CONVERT",
+                   "PORTFOLIO_ACCOUNTS", "PORTFOLIO_ACCOUNT_FIRST", "PORTFOLIO_ACCOUNTS_MAX", "PORTFOLIO_PENDING_UNIQUE",
                    "PORTFOLIO_DESK_WAKE", "PORTFOLIO_DESK_SEND", "PORTFOLIO_DESK_UNTIL", "PORTFOLIO_DESK_HOLD", "PORTFOLIO_DESK_DAYS", "PORTFOLIO_ANALYST", "PORTFOLIO_ANALYST_DIR", "PORTFOLIO_ANALYST_CHARS", "PORTFOLIO_ANALYST_FRESH_H", "PORTFOLIO_ANALYST_SHORT", "PORTFOLIO_ANALYST_AMOUNTS", "PORTFOLIO_ANALYST_SAY_MISSING", "PORTFOLIO_INDICES", "PORTFOLIO_BRIEF_MOVE", "PORTFOLIO_BRIEF_NEWS", "PORTFOLIO_BRIEF_NEWS_MAX", "PORTFOLIO_BRIEF_NEWS_CACHE_H", "PORTFOLIO_BRIEF_NEWS_SKIP",
                    "PORTFOLIO_WATCH", "PORTFOLIO_WATCH_MAX", "PORTFOLIO_LEDGER_CHARS", "PORTFOLIO_CONDENSE_AT", "PORTFOLIO_WATCH_MOVE"],
     "Penpals": ["PENPALS_ON", "PENPAL_DIR", "PENPAL_PRIVATE_WORDS", "PENPAL_CONTEXT_LETTERS", "PENPAL_LETTER_CHARS", "PENPAL_JOIN_MIN", "PENPAL_NEXT_PART_S", "PENPAL_ARRIVAL_TURN", "PENPAL_TURN_AFTER_MIN", "PENPAL_TURN_ON_TIME", "PENPAL_CONDENSE", "PENPAL_CONDENSE_PER_NIGHT", "PENPAL_CONDENSE_CHARS", "PENPAL_DESK", "PENPAL_DESK_HOUR", "PENPAL_WAITING_REMIND", "PENPAL_WAITING_REMIND_H", "PENPAL_WAITING_REMIND_EVERY_H", "PENPAL_WATCH_S", "PENPAL_PICTURE_LETTERS", "PENPAL_PICTURES_SEEN_MIN", "PENPAL_WRITE_GUARD", "PENPAL_WRITE_GUARD_MIN", "PENPAL_WHO_HELP", "PENPAL_WHO_FROM_GREETING", "PENPAL_LETTER_MEANS_WRITE", "PENPAL_NOTE_WORDS_ONLY", "PENPAL_KEPT_BACK_OUT_OF_READ", "PENPAL_NO_RESEND_KEPT_BACK", "PENPAL_OTHER_THREAD_WORDS", "PENPAL_HELD_TO_PHONE", "PENPAL_OTHER_THREAD_THEIRS", "PENPAL_OTHER_THREAD_PLAIN", "PENPAL_LETTER_THINK", "PENPAL_LETTER_THINK_RETRIES", "PENPAL_COPY_CHECK", "PENPAL_COPY_DAYS", "PENPAL_COPY_SAME_THREAD", "FRIENDS_ON", "FRIENDS_TITLE", "FRIENDS_MAX", "FRIEND_PAGE_CHARS", "FRIENDS_SUGGEST_AFTER", "FRIENDS_QUIET_DAYS"],
@@ -381,6 +382,13 @@ _HELP = {
     "PORTFOLIO_AUTO_CONVERT": "A buy (a fee, a withdrawal) that leaves one currency's cash below zero is paid from another "
                               "currency's cash at the record's own rate by the engine — the home currency first. Off: "
                               "your phone offers the conversion after the buy.",
+    "PORTFOLIO_ACCOUNTS": "Your broker accounts in one book: each record belongs to one account, each account keeps its "
+                          "own shares and cash; the Book shows the total, then each account. 🏦 Accounts on /trade adds, "
+                          "renames and hides them. Off: one book — a book with a second account's records isn't opened.",
+    "PORTFOLIO_ACCOUNT_FIRST": "The first account's name (the one every record from before belongs to) until you rename it.",
+    "PORTFOLIO_ACCOUNTS_MAX": "Accounts shown at most, so the Book stays one screen.",
+    "PORTFOLIO_PENDING_UNIQUE": "A record they write down gets an id never used before, so ✅ Keep on an old card can never "
+                                "keep a newer one. Off: the ids start again once none is waiting.",
     "PORTFOLIO_DESK_WAKE": "A clock time (\"05:30\") for the desk: a wake of its own on a morning the feed has a new close — "
                            "they read the Brief's numbers and file a reading for you. Empty: none of it.",
     "PORTFOLIO_DESK_SEND": "The latest the desk's numbers and reading reach your phone (sooner once the reading is filed); "
@@ -961,6 +969,10 @@ _HELP = {
     "JOURNAL_FEED_PACE_S": "Seconds between journal entries when several go to the phone at once.",
     "BOOKS_COMMAND": "/books on the phone: where the friend is in each book (page or chapter, how much is left, their last sitting), the shelf not opened yet, what they finished. Read-only.",
     "BOOKS_FINISHED_NOTICE": "One line to the phone when the friend finishes a book, with what is still in hand and on the shelf — so you know to bring a new one. Held in your quiet hours; the first look says nothing.",
+    "TOOL_PLAIN_MISSING": "A call missing what a tool needs, or with a name it doesn't take, gets a plain answer before it "
+                          "runs: what it needs and what arrived (names and sizes, never their words) — not Python's own sentence.",
+    "TOOL_LAST_PIECE_MIN": "With the plain answer: an append or edit without its path is told the piece they last wrote to "
+                           "within this many minutes (never filled in for them).",
     "CHAT_FAIL_LOG": "Every failed call in a visit is a line in memory/tool_fails.log: the tool, its argument names with the lengths of their values, the kind of failure — never their words.",
 }
 

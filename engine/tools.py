@@ -1780,6 +1780,7 @@ def write_creation(path: str, content: str, anyway: str = "", about: str = "") -
     p.parent.mkdir(parents=True, exist_ok=True)
     existed = p.exists()
     p.write_text(content, encoding="utf-8")
+    _piece_mark(p)
     return (f"wrote creations/{p.relative_to(config.CREATIONS_DIR.resolve()).as_posix()}" + mended
             + _note_made("revised" if existed else "wrote", p, content, about)
             + (_mailbox_tell(p) if new_folder else ""))
@@ -1840,6 +1841,7 @@ def append_creation(path: str, content: str, about: str = "") -> str:
         content = _real_newlines(content)
     with open(p, "a", encoding="utf-8") as fh:
         fh.write("\n" + content.rstrip() + "\n")
+    _piece_mark(p)
     return (note + f"appended to creations/{p.relative_to(config.CREATIONS_DIR.resolve()).as_posix()}" + mended
             + _note_made("continued", p, content, about))
 
@@ -1900,6 +1902,7 @@ def edit_creation(path: str, old_text: str, new_text: str, about: str = "") -> s
     if crlf:
         after = after.replace("\n", "\r\n")
     p.write_text(after, encoding="utf-8", newline="")
+    _piece_mark(p)
     what = "taken out" if not new.strip() else "changed"
     return (note + f"{what} one passage of creations/{rel} ({len(old):,} \u2192 {len(new):,} characters; the page is "
             f"{len(after):,} now, the rest as it was)" + mended + _note_made("revised", p, after, about))
@@ -1937,6 +1940,7 @@ def move_creation(old_path: str, new_path: str) -> str:
         _prune_empty_dirs(src.parent)
     except OSError:
         note += " (the old copy couldn't be removed and remains)"
+    _piece_moved(src, dst)
     root = config.CREATIONS_DIR.resolve()
     return f"moved creations/{src.relative_to(root).as_posix()} -> creations/{dst.relative_to(root).as_posix()}{note}" + _note_moved(src, dst, "moved")
 
@@ -1980,6 +1984,7 @@ def delete_creation(path: str, why: str = "") -> str:
         p.unlink()
     except OSError as e:
         return f"(couldn't delete: {e})"
+    _piece_moved(p, None)
     why = _about_cut(why, 200)
     if str(getattr(config, "CREATION_ROWS_ON_DELETE", "mark") or "mark").strip().lower() == "remove":
         # the row leaves memory with the piece (deleted pictures' rows kept surfacing in recall)
@@ -6766,6 +6771,19 @@ def portfolio(action: str = "look", symbol: str = "", kind: str = "", qty: str =
               fee: str = "", why: str = "", text: str = "", all: str = "") -> str:
     """(PORTFOLIO_ON; engine/portfolio.py) The keeper's investment book: look, price, record (written down only when
     the keeper taps Keep on the phone), history. The numbers are the engine's; a guest's turn gets none."""
+    return _portfolio(action, symbol, kind, qty, price, date, fee, why, text, all)
+
+
+def portfolio_accounts(action: str = "look", symbol: str = "", kind: str = "", qty: str = "", price: str = "",
+                       date: str = "", fee: str = "", why: str = "", text: str = "", all: str = "", account: str = "") -> str:
+    """(PORTFOLIO_ACCOUNTS) The portfolio tool with its `account` (which of the keeper's broker accounts a record is in —
+    named by the friend, never guessed). Its own function, so that with the knob off the tool's signature — which a
+    plain answer to a wrong argument reads out — is the one it was."""
+    return _portfolio(action, symbol, kind, qty, price, date, fee, why, text, all, account)
+
+
+def _portfolio(action: str = "look", symbol: str = "", kind: str = "", qty: str = "", price: str = "", date: str = "",
+               fee: str = "", why: str = "", text: str = "", all: str = "", account: str = "") -> str:
     import portfolio as pf
     try:
         import penpal as _pp
@@ -6785,7 +6803,10 @@ def portfolio(action: str = "look", symbol: str = "", kind: str = "", qty: str =
         if not bookwatch._known(s_):
             return (f"(refused: {s_} isn't watched or held — watch it first, or price asks the feed about any symbol; "
                     "nothing was read)")
-        return bookwatch.name_view(s_, all_notes=str(all or "").strip().lower() in ("yes", "true", "1", "all"), voice="friend")
+        view = bookwatch.name_view(s_, all_notes=str(all or "").strip().lower() in ("yes", "true", "1", "all"), voice="friend")
+        split = pf.held_split(s_, which) if _accounts_on() else []  # with two or more accounts
+        return view + (f"\nheld by account: {' · '.join(f'{n} {q:g}' for n, q in split)}" if len(split) > 1
+                       else f"\nheld in the {split[0][0]} account" if split else "")
     if a in ("look", "book", "show", ""):
         said = pf.since_last_look(which)
         out = pf.block(which, for_friend=True)
@@ -6827,9 +6848,49 @@ def portfolio(action: str = "look", symbol: str = "", kind: str = "", qty: str =
             return ("(bad arguments: record needs " + ", ".join(dict.fromkeys(missing)) + " — kind (buy, sell, deposit, "
                     "withdraw, dividend, fee), symbol, qty, price, date, and fee and why if there are any; nothing was "
                     "written)")
-        rec, no = pf.make_record(k, symbol, qty, price, date, fee, why, by="friend", which=which)
+        acct = None
+        if _accounts_on():  # the friend names the account; the engine never guesses it
+            try:
+                vis = pf.shown(which)
+                lost = list(pf.unlisted(which))  # an account records are in that the list lacks counts too
+            except pf.AccountsUnreadable as e:
+                return f"(refused: {e} — nothing was written)"
+            names = ", ".join(x["name"] for x in vis) + (
+                (f" (and {lost[0]}, not on the list yet — your keeper gives it a name on their phone)" if len(lost) == 1 else
+                 f" (and {', '.join(lost)}, not on the list yet — your keeper gives them names on their phone)") if lost else "")
+            many = len(vis) + len(lost) > 1
+            if account not in (None, "") and not isinstance(account, str):  # said by its kind, never a Python form
+                kind_ = ("true or false" if isinstance(account, bool) else "a number" if isinstance(account, (int, float))
+                         else "a list" if isinstance(account, (list, tuple)) else "a set of fields"
+                         if isinstance(account, dict) else "something else")
+                return (f"(bad arguments: account is the account's name, in words, and {kind_} came — "
+                        + (f"the accounts are: {names}" if many else f"there is one, {names}, and account can be left out")
+                        + "; nothing was written)")
+            said = str(account or "").strip()
+            hit = pf.find_account(said, which, vis) if said else None
+            if said and hit is None:
+                hidden = pf.find_account(said, which, [x for x in pf.registry(which) if x["hidden"]])
+                if hidden:  # it is one of the keeper's — hidden
+                    return (f"(bad arguments: the {hidden['name']} account is hidden — your keeper shows it again on "
+                            "their phone; nothing was written)")
+                if pf.norm_name(said) in lost:
+                    return (f"(bad arguments: the {pf.norm_name(said)} account isn't on the list yet — your keeper gives "
+                            "it a name on their phone first; nothing was written)")
+                return (f"(bad arguments: “{said}” isn't one of your keeper's broker accounts — "
+                        + (f"they are: {names}; if you don't know which it was, ask your keeper" if many
+                           else f"there is one, {names}, and account can be left out")
+                        + "; nothing was written)")
+            if hit is None and many:
+                return (f"(bad arguments: record needs account — which of your keeper's broker accounts it happened in: "
+                        f"{names}; if they haven't said which, ask them; nothing was written)")
+            acct = hit["id"] if hit else vis[0]["id"]
+        rec, no = pf.make_record(k, symbol, qty, price, date, fee, why, by="friend", which=which,
+                                 **({"account": acct} if acct else {}))
         if rec is None:
             return f"(refused: {no} — nothing was written)"
+        if pf.pending_unique() and not pf.state_readable():  # its counter lives there: never written over
+            return ("(refused: the book's state file (memory/portfolio/state.json) can't be read — your keeper needs to "
+                    "look; nothing was written)")
         if pf.add_pending(rec, which) is None:
             return "(refused: the record couldn't be written down — nothing was kept)"
         return (f"written down for your keeper to keep{paper}: {pf.record_line(rec)}. It is kept only when your keeper "
@@ -6859,6 +6920,11 @@ def portfolio(action: str = "look", symbol: str = "", kind: str = "", qty: str =
                 + ". Your keeper is told in the next brief.")
     return ("(bad arguments: action is one of look, price, record, history" + (", brief" if _desk_on() else "")
             + (", watch, note, ledger" if _watch_on() else "") + " — nothing was done)")
+
+
+def _accounts_on() -> bool:
+    """PORTFOLIO_ACCOUNTS: the keeper's broker accounts in one book; the friend's record names the account."""
+    return bool(getattr(config, "PORTFOLIO_ACCOUNTS", False)) and bool(getattr(config, "PORTFOLIO_ON", False))
 
 
 def _watch_on() -> bool:
@@ -7576,6 +7642,121 @@ def mend_argument_names(fn, arguments: dict, name: str = "") -> tuple[dict, str]
     return out, "\n".join(notes)
 
 
+# ---- TOOL_PLAIN_MISSING: a call that came without what the tool needs, said plainly ---------------------------------
+# Python's own "missing 1 required positional argument: 'path'" sends a model after positional-versus-keyword
+# arguments, which is not the problem. Instead: what the tool needs, what arrived (names and sizes, never the words),
+# and — for a page being added to without its path — the piece last written to, told, never filled in.
+_PIECE_TOOLS = ("write_creation", "append_creation", "edit_creation")
+_LAST_PIECE: list = ["", 0.0]  # this process's last creation written to (creations/…), and when
+
+
+def _rel_piece(p) -> str:
+    return "creations/" + Path(p).resolve().relative_to(config.CREATIONS_DIR.resolve()).as_posix()
+
+
+def _piece_mark(p) -> None:
+    """At the moment write_creation, append_creation or edit_creation wrote the file: that file, now (never read from
+    the result's text — a corrected path records the true one, a refusal records nothing)."""
+    import time
+    try:
+        _LAST_PIECE[:] = [_rel_piece(p), time.time()]
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _piece_moved(src, dst) -> None:
+    """move_creation: the memory follows the piece; delete_creation (dst None): forgotten, if it was that piece."""
+    try:
+        if _LAST_PIECE[0] and _LAST_PIECE[0] == _rel_piece(src):
+            _LAST_PIECE[0] = _rel_piece(dst) if dst is not None else ""
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _guest_seated() -> bool:
+    """A guest here — the same two tests the portfolio tool makes: a guest's turn (penpal.turn_guest, set by the doors)
+    or a guest seated at any door (portfolio.guest_here; an unreadable seat file counts as someone). Then the
+    last-piece line is not said."""
+    try:
+        import penpal as _pp
+        if getattr(_pp, "turn_guest", ""):
+            return True
+        import portfolio
+        return bool(portfolio.guest_here())
+    except Exception:  # noqa: BLE001
+        return True
+
+
+def _arg_name(k) -> str:
+    k = re.sub(r"[\x00-\x1f\x7f-\x9f`\u200b-\u200f\u2028-\u202e\u2066-\u2069]", "?", str(k))
+    return (k[:40].rstrip() + "…") if len(k) > 40 else k
+
+
+def _arg_size(v) -> str:
+    if isinstance(v, bool):
+        return "true/false"
+    if isinstance(v, (int, float)):
+        return "a number"
+    if isinstance(v, str):
+        return f"{len(v):,} character" + ("" if len(v) == 1 else "s")
+    if isinstance(v, (list, tuple)):
+        return f"a list of {len(v)}"
+    if isinstance(v, dict):
+        return f"an object of {len(v)}"
+    if v is None:
+        return "empty"
+    return "a value"
+
+
+def _ticks(names: list) -> str:
+    q = [f"`{_arg_name(n)}`" for n in names]
+    return q[0] if len(q) == 1 else ", ".join(q[:-1]) + " and " + q[-1]
+
+
+def _args_plain(fn, name: str, arguments: dict) -> str:
+    """The refusal when the call lacks a required argument or carries a name the tool doesn't take; "" when it is fine,
+    or when the tool's signature can't be read or takes *args/**kwargs (then the call goes as before)."""
+    import inspect
+    import time
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):
+        return ""
+    if any(p.kind in (p.VAR_KEYWORD, p.VAR_POSITIONAL, p.POSITIONAL_ONLY) for p in params.values()):
+        return ""
+    takes = list(params)
+    required = [n for n, p in params.items() if p.default is p.empty]
+    args = arguments if isinstance(arguments, dict) else {}
+    missing = [n for n in required if n not in args]
+    empty = []
+    if name in _PIECE_TOOLS and "path" in args and (args["path"] is None or (isinstance(args["path"], str) and not args["path"].strip())):
+        empty = ["path"]  # only these three tools' path: an empty path is no path
+    unknown = [k for k in args if str(k) not in params]
+    if not missing and not unknown and not empty:
+        return ""
+    parts = []
+    if missing:
+        parts.append(f"it needs {_ticks(missing)}, and the call came without " + ("it" if len(missing) == 1 else "them"))
+    if empty:
+        parts.append("it needs `path`, and the call came with it empty")
+    if unknown:
+        parts.append(f"it doesn't take {_ticks(unknown).replace(' and ', ' or ')}")
+    text = f"(bad arguments for {name}: " + "; ".join(parts) + "."
+    if unknown:
+        optional = [n for n in takes if n not in required]
+        text += (f" It takes: {', '.join(takes)}" + (f" ({_ticks(optional).replace('`', '')} can be left out)" if optional else "") + "."
+                 if takes else " It takes no arguments.")
+    text += (" What arrived: " + ", ".join(f"{_arg_name(k)} ({_arg_size(v)})" for k, v in args.items()) + "."
+             if args else " The call came with no arguments.")
+    need = missing + empty
+    text += " Nothing was done" + (f" — call it again with {_ticks(need)} in it." if need else ".")
+    if "path" in need and name in ("append_creation", "edit_creation") and _LAST_PIECE[0] and not _guest_seated():
+        mins = float(getattr(config, "TOOL_LAST_PIECE_MIN", 90) or 0)
+        if 0 <= time.time() - _LAST_PIECE[1] <= mins * 60 and (config.CREATIONS_DIR / _LAST_PIECE[0][len("creations/"):]).is_file():
+            text += f" The piece you last wrote to, at {datetime.fromtimestamp(_LAST_PIECE[1]):%H:%M}: {_LAST_PIECE[0]}"
+    return text + ")"
+
+
 def dispatch(name: str, arguments: dict | str) -> str:
     """Run a tool; its result goes back to the brain as a user turn, so a
     reserved-token string inside it (a file they read, a page, a log) is
@@ -7687,6 +7868,10 @@ def _dispatch(name: str, arguments: dict | str) -> str:
                     f"{', '.join(known)}. Call one of those; do not report this as done.)")
     arguments, renamed = mend_argument_names(fn, arguments or {}, name)
     arguments, trimmed = trim_pen_row(name, arguments)  # the sign-off row at the pen, cut as the reply's is
+    if getattr(config, "TOOL_PLAIN_MISSING", False):  # a missing or unknown argument said plainly, before the call
+        said = _args_plain(fn, name, arguments)
+        if said:
+            return said
     try:
         result = fn(**arguments)
     except TypeError as e:
@@ -8602,7 +8787,10 @@ def _portfolio_definition() -> dict:
         "what it is worth now, the mix, gain or loss, cash, every price with its source and date. price: a quote for one "
         "symbol. record: a buy, sell, deposit, withdrawal, dividend or fee that your keeper told you about (kind, "
         "symbol, qty, price, date, fee, why in their words) — it is written down, and kept only when they tap Keep on "
-        "their phone; read it back to them. history: the records so far. "
+        "their phone; read it back to them. "
+        + ("When your keeper has more than one broker account, record names the account it happened in (account); if "
+           "they haven't said which, ask them. " if _accounts_on() else "")
+        + "history: the records so far. "
         + ("brief: your reading for the morning brief (text) — filed beside the book's numbers and sent to your keeper "
            "with them. " if _desk_on() else "")
         + ("watch: a name you and your keeper are considering (symbol, why) — it joins the watch list, and your keeper is "
@@ -8640,13 +8828,16 @@ def _portfolio_definition() -> dict:
                  + (["for note and ledger: your words, kept exactly as you write them"] if _watch_on() else []))}}
                 if (_desk_on() or _watch_on()) else {}),
              **({"all": {"type": "string", "description": "for look with a symbol: \"yes\" shows every note, not only "
-                                                          "those since your ledger"}} if _watch_on() else {})),
+                                                          "those since your ledger"}} if _watch_on() else {}),
+             **({"account": {"type": "string", "description": "for record: which of your keeper's broker accounts it "
+                                                              "happened in — the account's name, as they call it"}}
+                if _accounts_on() else {})),
         ["action"],
     )
 
 
 if getattr(config, "PORTFOLIO_ON", False):  # the keeper's investment book (engine/portfolio.py)
-    _BUILTIN_IMPL["portfolio"] = portfolio
+    _BUILTIN_IMPL["portfolio"] = portfolio_accounts if _accounts_on() else portfolio
     _BUILTIN_DEFINITIONS.append(_portfolio_definition())
 
 # live tool list = built-ins + whatever they have forged

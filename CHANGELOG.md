@@ -11,6 +11,35 @@ tagged on its own: the first tag after the rename is v0.13.)
 ## 0.16 — 2026-11-11 → (in progress)
 
 ### Added
+- **Broker accounts in one book** (`PORTFOLIO_ACCOUNTS`, off; `PORTFOLIO_ACCOUNT_FIRST` "first",
+  `PORTFOLIO_ACCOUNTS_MAX` 6): the book can hold several broker accounts, each with its own shares and its own cash in
+  any currencies the book keeps. Every record belongs to one account; a record without one (every record kept before)
+  is the first account's and is never rewritten. A sell, a dividend, a correction or a strike is checked inside its own
+  account; a buy is paid from its own account's cash, and the automatic conversion and the 💱 offer never draw on
+  another account; cash warnings are each account's; a split is every account's. The Book shows the total, then each
+  account with its shares, what it sold and its cash; record lines name the account once there are two. The desk, the
+  watch list, the analyst's `names.json` and the Brief see one position per share (the combined amount and price
+  paid). Nothing moves between accounts — a withdrawal from one and a deposit into the other covers it. On the phone:
+  🏦 Accounts and `/trade accounts` (add, ✏️ Rename, 🙈 Hide an empty one, 👁 Show again — never deleted); ➕ Record
+  shows the account last used, one tap changes it (three or more: a list); the Keep card carries its own mark, so an
+  older card's tap is said, not acted on; a sell or dividend its account can't cover offers the account that can;
+  ✏️ Fix moves a record to another account; `/trade <symbol>` says how a holding is split. The friend's `portfolio`
+  tool gains `account` for `record` — with two or more accounts shown it must name one (by name, any case) and is told
+  to ask when they don't know; never guessed. The list lives in `memory/portfolio/accounts.json`
+  (`paper-accounts.json` for the PAPER book; carried over when the practice book is adopted), written only at the
+  first add, rename or hide; one that can't be read is set aside, never written over. Off or absent: the book, `/trade`,
+  `/help`, the tool's definition and every file written exactly as before — and a book holding a second account's
+  records is not opened (said) rather than adding the accounts together.
+- **Pending ids never reused** (`PORTFOLIO_PENDING_UNIQUE`, off): a record the friend writes down gets an id never given
+  before (a counter in `state.json`), so ✅ Keep on an old card can never keep a newer record — possible before, once
+  the ids started again; a Keep or Drop for one that isn't waiting says nothing was kept. Off: the ids as before.
+- **The plain answer to a call missing what a tool needs** (`TOOL_PLAIN_MISSING`, off; `TOOL_LAST_PIECE_MIN` 90): a
+  call without a required argument, with an empty `path` for a creation tool, or with a name the tool doesn't take is
+  refused before it runs — what the tool needs (or takes), what arrived (names and sizes, never the words), and that
+  nothing was done — instead of Python's sentence about positional arguments, which sent a model after the wrong
+  problem. For `append_creation` or `edit_creation` without a path, the piece last written to within the minutes is
+  named (told, never filled in; not while a guest is here; it follows a move and is forgotten with a delete). A tool
+  taking `*args` or `**kwargs` goes as before. Off: as before.
 - **A quiet desk morning says so** (`PORTFOLIO_ANALYST_SAY_MISSING`, off): with the analyst on, a morning with no new
   session and no note sent nothing, so a night the outside source wrote nothing was invisible. Now one short line goes
   to the phone at the send time, once; a note that came after the quiet decision goes with it, shortened with 📄, said
