@@ -712,10 +712,31 @@ def bell(m: dict, at: datetime | None = None) -> str:
 
 
 # ---- the friend's reading -------------------------------------------------------------------------------------------------
-_TOKEN = re.compile(r"(?<![\w:./-])(?P<cur>[$€£₪])?\s?(?P<num>[−-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|[−-]?\d+(?:\.\d+)?)"
-                    r"(?P<pct>\s?%)?(?![\w:/-]|\.\d)")
+# money's signs are the ones the book writes (portfolio.SYMBOLS); an amount with a currency's code after it (as the book
+# writes a currency it has no sign for: "12.50 CHF") or before it ("CHF 12.50") is money too (_coded)
+_SIGNS = "".join(sorted(set(pf.SYMBOLS.values())))
+_TOKEN = re.compile(r"(?<![\w:./-])(?P<cur>[" + re.escape(_SIGNS) + r"])?\s?"
+                    r"(?P<num>[−-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|[−-]?\d+(?:\.\d+)?)(?P<pct>\s?%)?(?![\w:/-]|\.\d)")
+_CODE_AFTER = re.compile(r"\s?([A-Z]{3})\b")
+_CODE_BEFORE = re.compile(r"\b([A-Z]{3})\s?$")
 _DATEISH = re.compile(r"\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}:\d{2}|(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.? \d{1,2}"
                       r"|\d{1,2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*|\d+(?:st|nd|rd|th))\b")
+
+
+def _codes(rp: dict | None) -> set:
+    """The currency codes an amount may be written with: the book's own (held, in cash, home) and every one the book
+    has a sign, a word or a minor unit for."""
+    out = set(pf.SYMBOLS) | set(pf.CUR_WORD) | {m[0] for m in pf.MINOR.values()} | {pf.home()}
+    if rp:
+        out |= {str(h.get("currency") or "") for h in rp["positions"].values()} | set(rp["cash"])
+    return {c for c in out if re.fullmatch(r"[A-Z]{3}", c)}
+
+
+def _coded(text: str, m, codes: set) -> bool:
+    """A figure with a currency's code right after it ("12.50 CHF") or right before it ("CHF 12.50")."""
+    a = _CODE_AFTER.match(text, m.end())
+    b = _CODE_BEFORE.search(text[max(0, m.start() - 5):m.start()])
+    return bool((a and a.group(1) in codes) or (b and b.group(1) in codes))
 
 
 def _num(s: str) -> float | None:
@@ -751,21 +772,25 @@ def _named_out(text: str, block: str) -> str:
 
 
 def figures(text: str, block: str) -> list[str]:
-    """The figures in a reading that are not in the morning's block: money ($, €, £, ₪), percentages and bare numbers of
-    3+ digits — not dates, times, years, ordinals, or small counts; formatting forgiven (1,273.8 = $1,273.80 = 1273.80).
+    """The figures in a reading that are not in the morning's block: money (a sign the book writes, or a currency's
+    code beside the amount), percentages and bare numbers of 3+ digits — not dates, times, years, ordinals, or small
+    counts; formatting forgiven (1,273.8 = $1,273.80 = 1273.80).
     The share counts and the book's own numbers are in the block already."""
     have = _numbers_in(block)
+    rp = None
     try:
         rp = pf.replay(pf.load(pf.open_book())["records"])
         have |= {round(abs(h["qty"]), 2) for h in rp["positions"].values()}
     except pf.BookUnreadable:
         pass
     out = []
-    for m in _TOKEN.finditer(_DATEISH.sub(lambda x: " " * len(x.group(0)), _named_out(text, block))):
+    codes = _codes(rp)
+    seen = _DATEISH.sub(lambda x: " " * len(x.group(0)), _named_out(text, block))
+    for m in _TOKEN.finditer(seen):
         raw, v = m.group(0).strip(), _num(m.group("num"))
         if v is None:
             continue
-        is_money, is_pct = bool(m.group("cur")), bool(m.group("pct"))
+        is_money, is_pct = bool(m.group("cur")) or _coded(seen, m, codes), bool(m.group("pct"))
         digits = len(re.sub(r"\D", "", m.group("num").split(".")[0]))
         if not (is_money or is_pct):
             if digits < 3:

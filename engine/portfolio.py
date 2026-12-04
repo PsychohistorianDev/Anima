@@ -1515,10 +1515,36 @@ def _per_usd(res: dict) -> tuple[float | None, object]:
     return (float(r) if isinstance(r, (int, float)) and r > 0 else None), meta.get("regularMarketTime")
 
 
+# a rate from the feed that isn't a number above zero is never taken; nor is one more than RATE_BAND times away (either
+# way) from the last one kept for that pair, when that one is under RATE_BAND_DAYS old — a feed's slip, not a market
+RATE_BAND = 2.0
+RATE_BAND_DAYS = 7
+
+
+def _rate_ok(v) -> float | None:
+    """A rate as a number to use: finite and above zero; None otherwise."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    v = float(v)
+    return v if v == v and 0 < v < float("inf") else None
+
+
+def _near_kept(v: float, c: dict | None) -> bool:
+    """A fetched rate against the last one kept for its pair: inside RATE_BAND of it, or none kept lately."""
+    try:
+        if not c or time.time() - float(c.get("fetched_at") or 0) > RATE_BAND_DAYS * 86400:
+            return True
+    except (TypeError, ValueError):
+        return True
+    last = _rate_ok(c.get("rate"))
+    return last is None or 1 / RATE_BAND <= v / last <= RATE_BAND
+
+
 def rate(ccy: str = "USD", until: float | None = None) -> dict:
     """Units of the home currency per one ccy now: {"ok", "rate", "source", "time", "home", "ccy"}. The home
     currency's official source first (OFFICIAL), Yahoo's <CCY>=X as the fallback, the cached one with its time when
-    neither answers. Never raises."""
+    neither answers. A rate that isn't one to use (_rate_ok, _near_kept) is not taken — the next source is asked, then
+    the cache; with none, not known, said. Never raises."""
     h = home()
     ccy = str(ccy or "USD").upper()
     if ccy == h:
@@ -1527,10 +1553,13 @@ def rate(ccy: str = "USD", until: float | None = None) -> dict:
     cache = _read("prices.json", {})
     cache = cache if isinstance(cache, dict) else {}
     c = cache.get(key) if isinstance(cache.get(key), dict) else None
+    if c is not None and _rate_ok(c.get("rate")) is None:  # a kept rate that isn't one is no cache
+        c = None
     fresh_s = float(getattr(config, "PORTFOLIO_PRICE_CACHE_MIN", 30) or 30) * 60
     if c and time.time() - float(c.get("fetched_at") or 0) < fresh_s:
         return dict(c, ok=True)
     got = None
+    refused = []
     off = OFFICIAL.get(h)
     if off:
         try:
@@ -1538,7 +1567,11 @@ def rate(ccy: str = "USD", until: float | None = None) -> dict:
                 raise RuntimeError("down a moment ago, or this look's time is spent")
             have = off["read"](_get(off["url"]))
             if ccy in have:
-                got = {"rate": have[ccy][0], "source": off["name"], "time": have[ccy][1], "fetched_at": time.time()}
+                v = _rate_ok(have[ccy][0])
+                if v is not None and _near_kept(v, c):
+                    got = {"rate": v, "source": off["name"], "time": have[ccy][1], "fetched_at": time.time()}
+                else:
+                    refused.append(f"the {off['name']} gave {have[ccy][0]!r}")
         except Exception:  # noqa: BLE001
             _FEED["official_down_until"] = time.time() + FEED_DOWN_S
             got = None
@@ -1554,14 +1587,21 @@ def rate(ccy: str = "USD", until: float | None = None) -> dict:
                 else:
                     r = vals[0][0] / vals[1][0]
                 t = vals[0][1]
-                got = {"rate": float(r), "source": "Yahoo " + " and ".join(syms),
-                       "time": datetime.fromtimestamp(int(t), timezone.utc).isoformat() if isinstance(t, (int, float)) else "",
-                       "fetched_at": time.time()}
+                v = _rate_ok(r)
+                if v is not None and _near_kept(v, c):
+                    got = {"rate": v, "source": "Yahoo " + " and ".join(syms),
+                           "time": datetime.fromtimestamp(int(t), timezone.utc).isoformat() if isinstance(t, (int, float)) else "",
+                           "fetched_at": time.time()}
+                else:
+                    refused.append(f"Yahoo gave {r:.6g}")
         except Exception:  # noqa: BLE001
             got = None
     if got is None:
         if c:
             return dict(c, ok=True, stale=True)
+        if refused:
+            return {"ok": False, "home": h, "ccy": ccy,
+                    "error": f"no rate to use for {ccy} ({'; '.join(refused)} — not taken)"}
         return {"ok": False, "home": h, "ccy": ccy,
                 "error": f"neither the {off['name']} nor Yahoo answered" if off else "Yahoo didn't answer"}
     got.update(home=h, ccy=ccy)
@@ -1625,7 +1665,7 @@ def rate_on(day: date, ccy: str = "USD") -> tuple[float | None, str]:
         v = 1.0 / got[0][1] if got[0][1] else None
     else:
         v = got[0][1] / got[1][1] if got[1][1] else None
-    if not v:
+    if not v or _rate_ok(v) is None:  # a close that isn't a rate to use: not known, never a zero or a sign turned
         return None, "not known"
     return v, f"Yahoo {' and '.join(syms)} close of {_day(got[0][0])}"
 
@@ -1931,6 +1971,7 @@ def add(rec: dict, which: str | None = None, codes: list | None = None) -> tuple
     which = which or open_book()
     if not isinstance(rec, dict) or which not in BOOKS:
         return None, "no record to keep"
+    want_day_rates(rec, which)  # PORTFOLIO_CROSS_PAY: the day's rates, before the lock
     try:
         with _locked():
             got, no = _add_locked(rec, which)
@@ -2043,6 +2084,128 @@ def _record_per(r: dict, other: str) -> float | None:
     return None
 
 
+# ---- PORTFOLIO_CROSS_PAY: a shortfall paid (or offered) from ANY other currency of the account ------------------------
+# Off: the automatic conversion draws only on what the record's own rate reaches (the home currency, or the dollar for a
+# record in the home currency), and the 💱 offer names the home currency when it has cash, else the largest pile. On:
+# every other currency the account holds may pay, at the record's own rate where it reaches and the day's rate of the
+# other currency where it doesn't (asked before the lock — the feed is never asked under it); the home currency first
+# when it covers, else the pile worth most in the home currency. Still inside one account (PORTFOLIO_ACCOUNTS).
+_DAY_RATES: dict = {}  # {(home, ccy, "YYYY-MM-DD"): (rate, its source)} — asked before the lock (want_day_rates)
+DAY_RATES_MAX = 30     # the day's rates one look before the lock may ask for, at most
+
+
+def cross_on() -> bool:
+    return bool(getattr(config, "PORTFOLIO_CROSS_PAY", False))
+
+
+def _home_per(r: dict, ccy: str) -> tuple[float | None, str]:
+    """Units of the home currency per one ccy on the record's day, and where that comes from: 1 for the home currency;
+    the record's own rate when it is for ccy; else the day's rate asked before the lock — never fetched here."""
+    h = home()
+    if ccy == h:
+        return 1.0, ""
+    try:
+        fx = float(r.get("fx") or 0)
+    except (TypeError, ValueError):
+        fx = 0.0
+    if fx > 0 and str(r.get("fx_home") or h) == h and _fx_ccy(r) == ccy:
+        return fx, "the record's own rate"
+    got = _DAY_RATES.get((h, ccy, str(r.get("date"))))
+    return got if got else (None, "")
+
+
+def _cross_piles(r: dict, cur: str, cash: dict) -> list[tuple[str, float | None, str]]:
+    """The other currencies that may pay for a record, in the order they are tried: (currency, units of it per one unit
+    of the record's currency, the rates' sources) — the home currency first, then by what each pile is worth in it."""
+    hc, s1 = _home_per(r, cur)
+    out = []
+    for c, v in cash.items():
+        if c == cur or v <= 1e-9:
+            continue
+        ho, s2 = _home_per(r, c)
+        if not hc or not ho:
+            continue
+        srcs = [s_ for s_ in dict.fromkeys((s1, s2)) if s_]
+        out.append((c, hc / ho, "; ".join(srcs) or "the record's own rate", v * ho))
+    out.sort(key=lambda x: (x[0] != home(), -x[3]))
+    return [(c, per, src) for c, per, src, _w in out]
+
+
+def _want_for(r: dict, piles) -> int:
+    """The day's rates a record may be paid at, asked now (before the lock): its own currency's when its rate is not
+    known, and each pile's its rate doesn't reach. How many were asked."""
+    h, day = home(), str(r.get("date"))
+    try:
+        d = date.fromisoformat(day)
+    except ValueError:
+        return 0
+    n = 0
+    for c in dict.fromkeys([r.get("currency")] + list(piles)):
+        if not c or c == h:
+            continue
+        hp, src = _home_per(r, c)
+        if hp is not None and (src == "the record's own rate" or d != date.today()):
+            continue  # the record's own rate, or that day's asked already (today's is asked again: it moves)
+        v, src = rate_on(d, c)
+        n += 1
+        if v:
+            _DAY_RATES[(h, c, day)] = (v, src)
+        else:
+            _DAY_RATES.pop((h, c, day), None)
+    return n
+
+
+def want_day_rates(rec: dict | None, which: str | None = None) -> None:
+    """With PORTFOLIO_CROSS_PAY and PORTFOLIO_AUTO_CONVERT, before the lock: the day's rates a spend may be paid at —
+    every other currency its account holds. Never raises."""
+    try:
+        if not (cross_on() and auto_on() and isinstance(rec, dict) and rec.get("kind") in _SPENDS and rec.get("currency")):
+            return
+        recs = load(which or _which_now())["records"]
+        cash = replay(_of_account(recs, acct_of(rec)) if accounts_on() else recs)["cash"]
+        _want_for(rec, [c for c, v in cash.items() if v > 1e-9])
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _want_all(which: str) -> None:
+    """Before the one-time settle (_maybe_settle): the day's rates of the spends already in the book, in accounts that
+    run short — DAY_RATES_MAX at most. Never raises."""
+    try:
+        if not (cross_on() and auto_on()):
+            return
+        recs = load(which)["records"]
+        per = replay_accounts(recs) if accounts_on() else {FIRST: replay(recs)}
+        asked = 0
+        for r in live(recs):
+            cash = (per.get(acct_of(r) if accounts_on() else FIRST) or {}).get("cash") or {}
+            if r.get("kind") not in _SPENDS or not any(v < -1e-9 for v in cash.values()):
+                continue
+            asked += _want_for(r, [c for c, v in cash.items() if v > 1e-9])
+            if asked >= DAY_RATES_MAX:
+                return
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _offer_pile(cur: str, short: float, have: dict) -> str:
+    """The 💱 offer's currency to convert from (PORTFOLIO_CROSS_PAY), at today's rates: the home currency when it
+    covers the shortfall, else the covering pile worth most in the home currency; none covers — the pile worth most."""
+    h = home()
+
+    def worth(c):
+        r = rate(c)
+        return have[c] * r["rate"] if r.get("ok") else None
+
+    def covers(c):
+        p = pair_rate(c, cur)
+        return bool(p.get("ok")) and have[c] * p["per"] + 1e-9 >= short
+    fits = [c for c in have if covers(c)]
+    if h in fits:
+        return h
+    return max(fits or list(have), key=lambda c: (worth(c) is not None, worth(c) or 0.0, have[c]))
+
+
 def _auto_settle(book: dict, r: dict) -> dict | None:
     """In the open book (under the lock, before its save): the conversion this record needs, appended — or None."""
     if r.get("kind") not in _SPENDS or r.get("struck"):
@@ -2060,16 +2223,19 @@ def _auto_settle(book: dict, r: dict) -> dict | None:
     if short <= 0:
         return None
     h = home()
-    piles = sorted((c for c, v in cash.items() if c != cur and v > 1e-9), key=lambda c: (c != h, -cash[c]))
-    for other in piles:
-        per = _record_per(r, other)
+    if cross_on():
+        piles = _cross_piles(r, cur, cash)
+    else:
+        piles = [(c, _record_per(r, c), "the record's own rate")
+                 for c in sorted((c for c, v in cash.items() if c != cur and v > 1e-9), key=lambda c: (c != h, -cash[c]))]
+    for other, per, src in piles:
         if not per:
             continue
         pay = round(short * per, 2)
         if pay <= 0 or cash.get(other, 0.0) + 1e-9 < pay:
             continue
         c = {"date": r["date"], "kind": "convert", "symbol": "", "qty": 1.0, "price": pay, "currency": other,
-             "to_amount": short, "to_currency": cur, "fx": round(short / pay, 6), "fx_source": "the record's own rate",
+             "to_amount": short, "to_currency": cur, "fx": round(short / pay, 6), "fx_source": src,
              "fee": 0.0, "fee_currency": other, "why": "", "by": "engine", "auto": True, "for": r["id"],
              "id": int(book.get("next_id") or 1), "recorded_at": datetime.now().isoformat(timespec="seconds")}
         if accounts_on() and acct_of(r) != FIRST:
@@ -2119,6 +2285,7 @@ def _maybe_settle() -> None:
     _SETTLE_LOOKED[0] = True
     st0 = state()
     which = "real" if not paper_on() else (str(st0.get("open") or "paper") if str(st0.get("open") or "paper") in BOOKS else "paper")
+    _want_all(which)  # PORTFOLIO_CROSS_PAY: the day's rates, before the lock
     try:
         with _locked():
             s_ = state()
@@ -2269,6 +2436,7 @@ def correct(rid: int, field: str, value, which: str | None = None) -> tuple[dict
 
 def _replace(rid: int, old: dict, rec: dict, which: str) -> tuple[dict | None, str]:
     """Under the lock: the book read again; the old record struck and the new one kept in its place."""
+    want_day_rates(rec, which)  # PORTFOLIO_CROSS_PAY: the day's rates, before the lock
     try:
         with _locked():
             try:
@@ -2474,7 +2642,8 @@ def shortfall(which: str, account: str | None = None) -> dict | None:
             if v < -1e-9:
                 have = {c: w for c, w in cash.items() if c != cur and w > 1e-9}
                 if have:
-                    other = home() if home() in have else max(have, key=lambda c: have[c])
+                    other = (_offer_pile(cur, -v, have) if cross_on()
+                             else home() if home() in have else max(have, key=lambda c: have[c]))
                     return dict({"cur": cur, "short": round(-v, 2), "other": other, "have": round(have[other], 2)},
                                 **({"account": aid} if aid != FIRST else {}))
     return None
@@ -2939,6 +3108,10 @@ def _note_locked(line: str) -> None:
 def resolve_pending(pid: int, keep: bool) -> str:
     """The keeper's ✅ Keep / ✖ Drop on a record the friend wrote — into the book it was written for, whichever is
     open now."""
+    if keep and cross_on():  # PORTFOLIO_CROSS_PAY: the day's rates, before the lock
+        x0 = next((i for i in pending() if str(i.get("pid")) == str(pid)), None)
+        if x0:
+            want_day_rates(x0.get("rec"), (x0.get("book") or "paper") if paper_on() else "real")
     try:
         with _locked():
             items = pending()
@@ -3253,6 +3426,8 @@ def _pair_close(ccy: str, until: float | None) -> tuple[float | None, str, str]:
         v = 1.0 / vals[0]
     else:
         v = vals[0] / vals[1]
+    if _rate_ok(v) is None:  # a close that isn't a rate: no move said
+        return None, "", " and ".join(syms)
     return v, day_, " and ".join(syms)
 
 

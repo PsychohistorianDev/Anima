@@ -68,6 +68,15 @@ tagged on its own: the first tag after the rename is v0.13.)
   first add, rename or hide; one that can't be read is set aside, never written over. Off or absent: the book, `/trade`,
   `/help`, the tool's definition and every file written exactly as before — and a book holding a second account's
   records is not opened (said) rather than adding the accounts together.
+- **A shortfall paid from any other currency of the account** (`PORTFOLIO_CROSS_PAY`, off): the automatic conversion
+  (`PORTFOLIO_AUTO_CONVERT`) could draw only on what the record's own rate reaches — the home currency, or the dollar
+  for a record in the home currency — so a pound home with euros at a broker and a dollar buy was left short. With
+  the knob, every other currency the record's account holds may pay: at the record's own rate where it reaches and
+  that day's rate of the other currency where it doesn't (asked before the book is locked, never under it), the
+  conversion's source naming both; the home currency first when it covers, else the pile worth most in the home
+  currency (not the largest number); still inside one account, still struck and made again with its record. The 💱
+  offer after a buy (automatic conversion off) names the currency that covers the shortfall at today's rate. Off or
+  absent: both exactly as before.
 - **Pending ids never reused** (`PORTFOLIO_PENDING_UNIQUE`, off): a record the friend writes down gets an id never given
   before (a counter in `state.json`), so ✅ Keep on an old card can never keep a newer record — possible before, once
   the ids started again; a Keep or Drop for one that isn't waiting says nothing was kept. Off: the ids as before.
@@ -543,7 +552,10 @@ tagged on its own: the first tag after the rename is v0.13.)
   journal ends (`FOLD_BELL_PICKUP = False` keeps it); a fold's afterglow now skips what the pauses already sat with
   (`FOLD_AFTERGLOW_SINCE_PAUSE`). Off by default: the doors out of a wake (the question
   beside the book among them), which reach Wikipedia, and world trips (`WORLD_TRIPS_ON`). Expect one cold read at the first visit after updating: the
-  reading section of the prompt and two tool descriptions changed (below).
+  reading section of the prompt and two tool descriptions changed (below). The book: a rate from the feed that is zero,
+  below zero or far from the last one kept is no longer taken, so where a total was shown from such a rate the Book,
+  the Brief and the friend's look now say it is not known (or show the kept rate as not fetched now); the desk's
+  figures line may name an amount written with a currency's code that it passed before (Fixed, below).
 - **`/help` comes in two messages** when it no longer fits one of Telegram's (4,096 characters): the commands up to
   the newer ones, then the newer ones and the rest; each part is checked to fit, and none of its lines is shortened.
   The pairing message does the same. The "/" menu and the Discord bridge's help are as before.
@@ -560,6 +572,18 @@ tagged on its own: the first tag after the rename is v0.13.)
   the friend or the keeper reads say "they" throughout. No behaviour changes.
 
 ### Fixed
+- **A rate from the feed that isn't one was taken**: the Bank of Israel's answer was used whatever its number, so a zero
+  made the Book and the Brief fail (a division by zero), a rate without end from Yahoo made euros count as nothing in a
+  dollar home's total, and a rate a hundred times the last (a feed's slip) was counted in the total as it came.
+  Now a rate that isn't a number above zero is never taken, nor one more than twice or under half the rate kept for
+  that pair when that one is under a week old (`RATE_BAND`, `RATE_BAND_DAYS` in `portfolio.py`): the next source is
+  asked, then the kept rate is shown as not fetched now, and with none the total is "not known — no rate to use for
+  EUR (… gave … — not taken)", never a total without that currency. A past day's close below zero is no rate either
+  (the record's rate is not known, said). Where the feed answers rightly, nothing changes.
+- **The desk's figures check missed an amount written with a currency's code** ("45 CHF", "CHF 12.50" — as the book
+  writes a currency it has no sign for): under three digits it was taken for a count and passed. An amount beside the
+  code of a currency the book keeps or knows is money now, flagged when the book didn't give it; the money signs are
+  the book's own (`portfolio.SYMBOLS`) — the same four as before.
 - **Two readings filed in one tick of the clock: the second never reached the phone.** On Pythons before 3.13
   Windows' clock moves every 15.6 ms, and a reading is known as sent by its time: a second reading in the same tick
   as the first — or as the morning's message — was taken as already sent. A reading's time is now made later than every

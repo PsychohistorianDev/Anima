@@ -2056,6 +2056,13 @@ PORTFOLIO_PAPER = True
 # once the same way and said once. Striking or correcting the record redoes it; a conversion by hand is never touched.
 # False: the 💱 offer after a buy, as before.
 PORTFOLIO_AUTO_CONVERT = False
+# PORTFOLIO_CROSS_PAY: a shortfall may be paid from ANY other currency the account holds — the automatic conversion
+# (PORTFOLIO_AUTO_CONVERT) at the record's own rate where it reaches and that day's rate of the other currency where it
+# doesn't (asked before the book is locked); the 💱 offer names the currency that covers it at today's rate. The home
+# currency first when it covers, else the pile worth most in the home currency; always inside one account. False: as
+# before — the automatic conversion only where the record's own rate reaches (the home currency, or the dollar for a
+# record in the home currency), and the offer names the home currency when it has cash, else the largest pile.
+PORTFOLIO_CROSS_PAY = False
 # PORTFOLIO_ACCOUNTS: your broker accounts in one book. Every record belongs to one account (a record with none — every
 # record from before — belongs to the first, and is never rewritten); each account has its own shares and cash, and a
 # buy is paid from its own account's cash (the automatic conversion too); the book adds them up for the total, then

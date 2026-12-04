@@ -27100,6 +27100,323 @@ for _bk_k, _bk_v in _ac_saved.items():
     else:
         setattr(config, _bk_k, _bk_v)
 
+# ---- three and more currencies in one book (0.16): no total that leaves a currency out; a feed's rate that isn't one
+# is not taken; conversions between any two; PORTFOLIO_CROSS_PAY (off) — a shortfall paid or offered from any other
+# currency of the account; the desk's figures check knows every sign and code the book writes ---------------------------
+_cx_keys = ("PORTFOLIO_ON", "PORTFOLIO_PAPER", "PORTFOLIO_AUTO_CONVERT", "PORTFOLIO_CROSS_PAY", "PORTFOLIO_ACCOUNTS",
+            "PORTFOLIO_ACCOUNT_FIRST", "PORTFOLIO_WATCH", "PORTFOLIO_DESK_WAKE", "PORTFOLIO_ANALYST", "PORTFOLIO_INDICES")
+_cx_saved = {k: getattr(config, k, _bk_MISSING) for k in _cx_keys}
+config.PORTFOLIO_ON, config.PORTFOLIO_PAPER, config.PORTFOLIO_ACCOUNT_FIRST = True, True, "first"
+config.PORTFOLIO_WATCH, config.PORTFOLIO_DESK_WAKE, config.PORTFOLIO_ANALYST, config.PORTFOLIO_INDICES = False, "", False, []
+config.PORTFOLIO_AUTO_CONVERT = config.PORTFOLIO_CROSS_PAY = config.PORTFOLIO_ACCOUNTS = False
+_cx_getter0 = _bk_pf._http_get
+_cx_net = {"boi": None, "meta": {}, "close": {}}  # the Bank of Israel's answer as given; a symbol's price; a day's close
+
+
+def _cx_get(url, timeout=6):
+    if "boi.org.il" in url and _cx_net["boi"] is not None:
+        return _bk_json.loads(_bk_json.dumps({"exchangeRates": _cx_net["boi"]}))
+    d = _cx_getter0(url, timeout)
+    m_ = _bk_re.search(r"/chart/([^?]+)\?", url)
+    if not m_:
+        return d
+    s_ = _bk_up.unquote(m_.group(1))
+    res = d["chart"]["result"][0]
+    if s_ in _cx_net["meta"]:
+        res["meta"]["regularMarketPrice"] = _cx_net["meta"][s_]
+    for (sy, i), v in _cx_net["close"].items():
+        if sy == s_:
+            res["indicators"]["quote"][0]["close"][i] = v
+    return _bk_json.loads(_bk_json.dumps(d))
+
+
+_bk_pf._http_get = _cx_get
+
+
+def _cx_fresh(home):
+    _ac_fresh(home)
+    _cx_net.update(boi=None, meta={}, close={})
+    _bk_pf._DAY_RATES.clear()
+
+
+def _cx_unfx(age_s=None):
+    """The rates kept in the price cache: gone (None), or made age_s seconds old."""
+    c = _bk_pf._read("prices.json", {})
+    for k in [k for k in c if k.startswith("__fx__")]:
+        if age_s is None:
+            c.pop(k)
+        else:
+            c[k]["fetched_at"] = _bk_time.time() - age_s
+    _bk_pf._write("prices.json", c)
+    _bk_up_()
+    _bk_pf._FEED["official_down_until"] = 0.0
+
+
+def _cx_views():
+    """Every place a total is shown: the Book, the phone's compact Book, the brief, the friend's look."""
+    return {"book": _bk_pf.block("paper"), "compact": _bk_pf.block("paper", compact=True), "brief": _bk_pf.brief("paper"),
+            "look": tools.portfolio("look")}
+
+
+def _cx_no_total(v):
+    """No total, no worth, no day's sum anywhere — each said not known."""
+    return ("total: not known — " in v["book"] and "total: not known — " in v["compact"] and "total: not known — " in v["look"]
+            and "worth now: not known — " in v["brief"] and not _bk_re.search(r"(?m)^(PAPER )?total [$€£₪]", v["book"] + v["compact"] + v["look"])
+            and "— worth" not in v["book"] + v["look"] and "  worth " not in v["compact"] and "worth now " not in v["brief"]
+            and " — worth " not in v["brief"])
+
+
+# 1. a currency whose rate to home is not known: said, and no total that leaves it out — a dollar home and a shekel home
+_cx_un = {}
+for _cx_home, _cx_down, _cx_cur, _cx_sym in (("USD", "GBP=X", "GBP", "BRAM.L"), ("ILS", "EUR=X", "EUR", "NORD")):
+    _cx_fresh(_cx_home)
+    _bk_add("deposit", "USD", price="1000", day="2026-03-02")
+    _bk_add("deposit", _cx_cur, price="100", day="2026-03-02")
+    _bk_add("buy", _cx_sym, qty="2", price="4.1" if _cx_cur == "GBP" else "20", day="2026-03-03")
+    _cx_known = _cx_views()
+    _cx_unfx()
+    _bk_NET["down"].add(_cx_down)
+    if _cx_home == "ILS":  # the Bank's answer without the euro: Yahoo is asked, and it doesn't answer
+        _cx_net["boi"] = [{"key": "USD", "currentExchangeRate": 3.618, "lastUpdate": "2026-03-06T13:20:06Z"}]
+    _cx_un[_cx_home] = (_cx_known, _cx_views())
+check("money (0.16): a holding and cash in a currency whose rate to home isn't known (a dollar home with pounds, a "
+      "shekel home with euros) — the Book, the phone's Book, the brief and the friend's look each say the total is not "
+      "known, and none shows a total, a worth or a day's sum that leaves it out; with the rate known, the total is there",
+      all(_cx_no_total(v_[1]) for v_ in _cx_un.values())
+      and all(_bk_re.search(r"(?m)^PAPER total [$₪]", v_[0]["book"]) and "worth now " in v_[0]["brief"] for v_ in _cx_un.values())
+      and "rate: not known — " in _cx_un["USD"][1]["book"] and "rate: not known — " in _cx_un["ILS"][1]["book"],
+      {k_: (v_[1]["book"], v_[1]["brief"][:300]) for k_, v_ in _cx_un.items()})
+
+# 2. a rate from the feed that isn't one: zero, below zero, endless, or far from the last one kept — not taken
+_cx_fresh("ILS")
+_bk_add("deposit", "USD", price="1000", day="2026-03-02")
+_cx_unfx()
+_cx_net["boi"] = [{"key": "USD", "currentExchangeRate": 0.0, "lastUpdate": "2026-03-06T13:20:06Z"}]
+_cx_net["meta"]["ILS=X"] = 0.0
+try:
+    _cx_zero = (_bk_pf.rate("USD"), _cx_views())
+except Exception as e_:  # noqa: BLE001
+    _cx_zero = ({"crash": repr(e_)}, {"book": "", "compact": "", "brief": "", "look": ""})
+_cx_net["boi"] = [{"key": "USD", "currentExchangeRate": -3.6, "lastUpdate": "2026-03-06T13:20:06Z"}]
+_cx_unfx()
+_cx_neg = _bk_pf.rate("USD")
+_cx_fresh("USD")
+_bk_add("deposit", "EUR", price="100", day="2026-03-02")
+_cx_unfx()
+_cx_net["meta"]["EUR=X"] = float("inf")
+_cx_inf = (_bk_pf.rate("EUR"), _cx_views())
+check("money (0.16): a rate of zero, below zero or without end from the feed is not taken — not known, said with what "
+      "was given; no total from it, and the Book no longer fails on a zero rate (a shekel home, a dollar home)",
+      _cx_zero[0].get("ok") is False and _cx_zero[0]["error"] == "no rate to use for USD (the Bank of Israel gave 0.0 — not taken)"
+      and _cx_no_total(_cx_zero[1]) and _cx_neg.get("ok") is False and "the Bank of Israel gave -3.6" in _cx_neg["error"]
+      and _cx_inf[0].get("ok") is False and _cx_inf[0]["error"] == "no rate to use for EUR (Yahoo gave 0 — not taken)"
+      and _cx_no_total(_cx_inf[1]),
+      (_cx_zero[0], _cx_neg, _cx_inf[0], _cx_zero[1]["book"], _cx_inf[1]["book"]))
+
+_cx_fresh("ILS")
+_bk_add("deposit", "USD", price="1000", day="2026-03-02")
+_cx_unfx()
+_cx_j0 = _bk_pf.rate("USD")  # the Bank's 3.618, kept
+_cx_unfx(2 * 3600)
+_cx_net["boi"] = [{"key": "USD", "currentExchangeRate": 361.8, "lastUpdate": "2026-03-06T13:20:06Z"}]
+_cx_j1 = _bk_pf.rate("USD")  # a hundred times the last: not taken — Yahoo's 3.625 is
+_cx_unfx(2 * 3600)
+_cx_net["meta"]["ILS=X"] = 362.5
+_cx_j2 = (_bk_pf.rate("USD"), _bk_pf.block("paper"))  # both far: the one kept, said as not fetched now
+_cx_unfx(8 * 86400)
+_cx_j3 = _bk_pf.rate("USD")  # the last one kept is over a week old: nothing to measure against — taken
+check("money (0.16): a rate more than twice or under half the last one kept (under a week old) is not taken — the next "
+      "source answers, else the kept one is shown as not fetched now; a kept rate over a week old is not measured against",
+      _cx_j0.get("rate") == 3.618 and _cx_j1.get("rate") == 3.625 and _cx_j1["source"] == "Yahoo ILS=X"
+      and _cx_j2[0].get("stale") is True and _cx_j2[0]["rate"] == 3.625
+      and "PAPER total ₪3,625.00 · $1,000.00" in _cx_j2[1] and "(could not be fetched now)" in _cx_j2[1]
+      and _cx_j3.get("rate") == 361.8 and not _cx_j3.get("stale"),
+      (_cx_j0, _cx_j1, _cx_j2, _cx_j3))
+
+_cx_fresh("USD")
+_cx_net["close"][("EUR=X", 1)] = -1.0  # Mar 3's close below zero
+_cx_neg_d = _bk_add("deposit", "EUR", price="100", day="2026-03-03")[0]
+_cx_neg_b = _bk_pf.block("paper")
+check("money (0.16): a past day's close below zero is no rate — the record's rate is not known, said; put in says a "
+      "deposit's rate is unknown",
+      _cx_neg_d["fx"] is None and _cx_neg_d["fx_source"] == "not known" and "(a deposit's rate unknown)" in _cx_neg_b,
+      (_cx_neg_d, _cx_neg_b))
+
+# 3. conversions between any two currencies the book holds — a dollar home and a shekel home; the phone's buttons
+_cx_fresh("USD")
+_bk_add("deposit", "EUR", price="1000", day="2026-03-02")
+_cx_c1 = _bk_pf.make_convert("EUR", "100", "GBP", "86", "2026-03-03")
+_cx_fresh("ILS")
+_bk_add("deposit", "GBP", price="100", day="2026-03-02")
+_bk_add("deposit", "EUR", price="10", day="2026-03-02")
+_bk_add("deposit", "USD", price="5", day="2026-03-02")
+_cx_c2 = _bk_pf.make_convert("GBP", "100", "EUR", "115", "2026-03-03")
+_cx_b, _cx_ph = _bk_bridge()
+_bk_press(_cx_b, "tr:r")
+_bk_press(_cx_b, "tr:k:convert")
+_cx_cb1 = _cx_ph.buttons()
+_bk_press(_cx_b, "tr:c:GBP")
+_cx_cb2 = _cx_ph.buttons()
+_bk_press(_cx_b, "tr:c2:EUR")
+_bk_text(_cx_b, "100", reply_to=1000 + len(_cx_ph.msgs) - 1)
+_cx_cb3 = _cx_ph.buttons()
+_bk_press(_cx_b, "tr:a:r")
+_bk_press(_cx_b, "tr:d:t")
+_bk_press(_cx_b, "tr:y")
+_cx_ckept = _cx_ph.msgs[-1]["text"]
+check("money (0.16): a conversion between two currencies neither of which is home (euros to pounds in a dollar book, "
+      "pounds to euros in a shekel book) — its rate in the pair's own words; on the phone every currency the book holds "
+      "is a button, the target leaves the first out, today's rate for the pair is offered, and it is kept",
+      _bk_pf.record_line(_cx_c1[0]) == "converted €100.00 to £86.00 (at 0.8600 £/€) on Mar 3"
+      and _bk_pf.record_line(_cx_c2[0]) == "converted £100.00 to €115.00 (at 1.1500 €/£) on Mar 3"
+      and _cx_cb1[0] == ["$ USD", "₪ ILS", "€ EUR", "£ GBP"] and _cx_cb2[0] == ["$ USD", "₪ ILS", "€ EUR"]
+      and _cx_cb3[0][0].startswith("at today's rate ") and " €/£: €" in _cx_cb3[0][0]
+      and _cx_ckept.startswith("PAPER · ✓ kept #4: converted £100.00 to €"),
+      (_cx_c1, _cx_c2, _cx_cb1, _cx_cb2, _cx_cb3, _cx_ckept))
+
+# 4. the automatic conversion: inside one account; PORTFOLIO_CROSS_PAY draws on any other currency of it
+config.PORTFOLIO_AUTO_CONVERT, config.PORTFOLIO_ACCOUNTS = True, True
+
+
+def _cx_acct_buy(home, first, second, sym, qty, price):
+    """A first account holding one currency, a second holding another; a buy in the second: what the book made."""
+    _cx_fresh(home)
+    _bk_pf.add_account("Second", "paper")
+    _bk_add("deposit", first, price="1000", day="2026-03-02")
+    _bk_add("deposit", second, price="1000", day="2026-03-02", account="a2")
+    got = _bk_add("buy", sym, qty=qty, price=price, day="2026-03-03", account="a2")[0]
+    recs = _bk_pf.load("paper")["records"]
+    return got, _bk_pf.auto_for("paper", got["id"]), _bk_pf.replay_accounts(recs)
+
+
+_cx_auto = {}
+for _cx_m in ("off", "on"):
+    config.PORTFOLIO_CROSS_PAY = _cx_m == "on"
+    _cx_auto[_cx_m] = (_cx_acct_buy("ILS", "USD", "EUR", "ACME", "10", "41"), _cx_acct_buy("USD", "EUR", "GBP", "NORD", "10", "20"))
+_cx_ils, _cx_usd = _cx_auto["on"]
+_cx_ilsl, _cx_usdl = _bk_pf.record_line(_cx_ils[1]), _bk_pf.record_line(_cx_usd[1])
+_cx_struck = _bk_pf.strike(_cx_usd[0]["id"], "paper")
+_cx_after = [x_ for x_ in _bk_pf.load("paper")["records"] if x_.get("auto")]
+check("money (0.16): PORTFOLIO_CROSS_PAY off — a buy in an account holding only a currency the record's own rate doesn't "
+      "reach is not converted, the other account's money never drawn on; on — it is paid from that currency at the "
+      "record's rate and that day's rate of the other (a shekel home: dollars from euros; a dollar home: euros from "
+      "pounds), in the same account, the sources said; struck with its record",
+      _cx_auto["off"][0][1] is None and _cx_auto["off"][1][1] is None
+      and _cx_auto["off"][0][2]["a2"]["cash"]["USD"] == -410.0 and _cx_auto["off"][0][2]["a1"]["cash"]["USD"] == 1000.0
+      and _cx_auto["off"][1][2]["a2"]["cash"]["EUR"] == -200.0 and _cx_auto["off"][1][2]["a1"]["cash"]["EUR"] == 1000.0
+      and _cx_ils[1]["account"] == "a2" and _cx_ils[1]["currency"] == "EUR" and _cx_ils[1]["price"] == round(410 * 0.921, 2)
+      and _cx_ils[1]["fx_source"] == "the record's own rate; Yahoo ILS=X and EUR=X close of Mar 3"
+      and _cx_ils[2]["a1"]["cash"]["USD"] == 1000.0 and abs(_cx_ils[2]["a2"]["cash"]["USD"]) < 1e-9
+      and _cx_ilsl.startswith("converted €377.61 to $410.00 (at 1.0858 $/€) on Mar 3 — automatic, for #3")
+      and _cx_usd[1]["account"] == "a2" and _cx_usd[1]["currency"] == "GBP" and _cx_usd[1]["price"] == round(200 * 0.791 / 0.921, 2)
+      and _cx_usd[2]["a1"]["cash"]["EUR"] == 1000.0 and abs(_cx_usd[2]["a2"]["cash"]["EUR"]) < 1e-9
+      and _cx_usdl.startswith("converted £171.77 to €200.00 (at 1.1643 €/£) on Mar 3 — automatic, for #3")
+      and _cx_struck[0] is not None and _cx_after and all(x_.get("struck") for x_ in _cx_after),
+      (_cx_auto["off"], _cx_ils[1], _cx_usd[1], _cx_ilsl, _cx_usdl, _cx_after))
+
+config.PORTFOLIO_ACCOUNTS = False
+_cx_two = {}
+for _cx_m in ("off", "on"):
+    config.PORTFOLIO_CROSS_PAY = _cx_m == "on"
+    _cx_fresh("USD")
+    _bk_add("deposit", "ILS", price="5000", day="2026-03-02")   # more of them, worth less
+    _bk_add("deposit", "GBP", price="3000", day="2026-03-02")
+    _cx_g = _bk_add("buy", "NORD", qty="10", price="20", day="2026-03-03")[0]
+    _cx_two[_cx_m] = _bk_pf.auto_for("paper", _cx_g["id"])
+check("money (0.16): PORTFOLIO_CROSS_PAY — two other currencies each covering: the one worth more in the home currency "
+      "pays (pounds, not the larger number of shekels); off — neither (the record's rate reaches neither)",
+      _cx_two["off"] is None and _cx_two["on"] and _cx_two["on"]["currency"] == "GBP",
+      _cx_two)
+
+# 5. the 💱 offer after a buy (automatic conversion off): which currency it names
+config.PORTFOLIO_AUTO_CONVERT = False
+_cx_sf = {}
+for _cx_m in ("off", "on"):
+    config.PORTFOLIO_CROSS_PAY = _cx_m == "on"
+    _cx_fresh("USD")
+    _bk_add("deposit", "ILS", price="500", day="2026-03-02")    # the larger number, not enough
+    _bk_add("deposit", "GBP", price="300", day="2026-03-02")    # enough
+    _bk_add("buy", "NORD", qty="10", price="20", day="2026-03-03")
+    _cx_sf[_cx_m] = _bk_pf.shortfall("paper")
+check("money (0.16): the offer after a buy — off: the largest pile as before (shekels, though they don't cover it); "
+      "PORTFOLIO_CROSS_PAY: the currency that covers it at today's rate (pounds)",
+      _cx_sf["off"]["other"] == "ILS" and _cx_sf["on"]["other"] == "GBP" and _cx_sf["on"]["cur"] == "EUR"
+      and _cx_sf["on"]["have"] == 300.0,
+      _cx_sf)
+
+# 6. the desk's figures check: every sign the book writes, and an amount beside a currency's code
+_cx_fresh("USD")
+_bk_add("deposit", "CHF", price="500", day="2026-03-02")
+_cx_blk = "cash  500.00 CHF\ntotal $540.00\n  at 1.0800 $/CHF"
+_cx_fig = _bk_bd.figures("You hold 500.00 CHF; I'd guess 45 CHF went on fees, CHF 12.50 more, €7, £8, ₪9, $10 and "
+                         "45 shares, 3 days, 42 BTC.", _cx_blk)
+_cx_old_tok = _bk_re.compile(r"(?<![\w:./-])(?P<cur>[$€£₪])?\s?(?P<num>[−-]?\d{1,3}(?:,\d{3})+(?:\.\d+)?|[−-]?\d+(?:\.\d+)?)"
+                             r"(?P<pct>\s?%)?(?![\w:/-]|\.\d)")
+_cx_tok_t = "€45 and $1,234.50, ₪12 £3.5 45% CHF 12 x-3 1.2.3 a5 −4 9:30"
+check("money (0.16): the reading's figures check — an amount beside a currency's code (after it, as the book writes "
+      "a currency it has no sign for, or before it) is money like one with a sign: flagged when it isn't the book's; "
+      "the signs are the ones the book writes (the same as before), a count or a code that isn't a currency is not money",
+      _cx_fig == ["45", "12.50", "€7", "£8", "₪9", "$10"]
+      and [m_.groupdict() for m_ in _cx_old_tok.finditer(_cx_tok_t)] == [m_.groupdict() for m_ in _bk_bd._TOKEN.finditer(_cx_tok_t)]
+      and set(_bk_bd._SIGNS) == set(_bk_pf.SYMBOLS.values()),
+      _cx_fig)
+
+
+# 7. off or absent: the same; the friend's tool definition never changes with it
+def _cx_story():
+    config.PORTFOLIO_AUTO_CONVERT = True
+    _cx_fresh("ILS")
+    out = [_bk_add("deposit", "EUR", price="1000", day="2026-03-02"), _bk_add("buy", "ACME", qty="10", price="41", day="2026-03-03")]
+    config.PORTFOLIO_AUTO_CONVERT = False
+    out.append(_bk_add("deposit", "GBP", price="300", day="2026-03-02"))
+    out.append(_bk_add("deposit", "USD", price="5", day="2026-03-02"))
+    g_ = _bk_add("buy", "NORD", qty="10", price="20", day="2026-03-03")
+    b_, ph_ = _bk_bridge()
+    b_._convert_offer("paper", g_[0])
+    out += [g_, _bk_pf.shortfall("paper"), _bk_pf.block("paper"), _bk_pf.history("paper"), tools.portfolio("look"),
+            [m_["text"] for m_ in ph_.msgs], _ac_h(tools._portfolio_definition())]
+    return [_ac_norm(x_) for x_ in out], _ac_files()
+
+
+_cx_id = {}
+for _cx_m in ("absent", "off", "on"):
+    if _cx_m == "absent":
+        config.__dict__.pop("PORTFOLIO_CROSS_PAY", None)
+    else:
+        config.PORTFOLIO_CROSS_PAY = _cx_m == "on"
+    _cx_id[_cx_m] = _cx_story()
+config.PORTFOLIO_CROSS_PAY = False
+check("money (0.16): PORTFOLIO_CROSS_PAY off or absent — the records, the offer, the Book, the history, the friend's look "
+      "and every file the same; on — the conversion the record's rate couldn't make is made; the portfolio tool's "
+      "definition is the same with it on or off (its hash as before)",
+      _cx_id["absent"] == _cx_id["off"] and _cx_id["on"] != _cx_id["off"]
+      and _cx_id["off"][0][-1] == _cx_id["on"][0][-1] == "42dfe6783163cd6d3727cd02752fd7f9e08717c3"
+      and "automatic" not in _cx_id["off"][0][7] and "automatic, for #2" in _cx_id["on"][0][7],
+      [(i_, a_, b_) for i_, (a_, b_) in enumerate(zip(_cx_id["absent"][0], _cx_id["off"][0])) if a_ != b_][:2])
+
+# 8. the knob ships off, on the panel with help; its words name no one and carry no date
+_cx_cfg = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
+_cx_src = _cx_cfg.split("PORTFOLIO_AUTO_CONVERT = False", 1)[1].split("PORTFOLIO_CROSS_PAY = False", 1)[0] \
+    + str(_gm_panel._HELP.get("PORTFOLIO_CROSS_PAY")) + "\n".join(_bk_inspect.getsource(f_) for f_ in (
+        _bk_pf.rate, _bk_pf._rate_ok, _bk_pf._near_kept, _bk_pf._cross_piles, _bk_pf._home_per, _bk_pf._want_for,
+        _bk_pf.want_day_rates, _bk_pf._want_all, _bk_pf._offer_pile, _bk_bd._codes, _bk_bd._coded))
+check("money (0.16): PORTFOLIO_CROSS_PAY ships off, on the panel (Their days) with help; the new words name no one, carry "
+      "no date and call no one by a gendered pronoun",
+      _bk_re.search(r"^PORTFOLIO_CROSS_PAY = False$", _cx_cfg, _bk_re.M) and "PORTFOLIO_CROSS_PAY" in _gm_panel.TABS["Their days"]
+      and _gm_panel._HELP.get("PORTFOLIO_CROSS_PAY") and not _bk_re.search(r"\b(she|her|hers|he|his|him)\b", _cx_src, _bk_re.I)
+      and not _bk_re.search(r"\(1[012]-\d\d", _cx_src),
+      _bk_re.findall(r".{30}\b(?:she|her|hers|he|his|him)\b.{30}", _cx_src, _bk_re.I)[:3])
+
+# put back
+_bk_pf._http_get = _cx_getter0
+_bk_pf._DAY_RATES.clear()
+for _bk_k, _bk_v in _cx_saved.items():
+    if _bk_v is _bk_MISSING:
+        if hasattr(config, _bk_k):
+            delattr(config, _bk_k)
+    else:
+        setattr(config, _bk_k, _bk_v)
+
 # ---- on: the tool list and /help in a fresh process; the knobs; the words ------------------------------------------
 _bk_on = _bk_sub.run([_bk_sys.executable, "-c",
                       "import sys, json, tempfile\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\nimport config\n"

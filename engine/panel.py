@@ -126,7 +126,7 @@ TABS: dict[str, list[str]] = {
                    "WORLD_TRIPS_ON", "WORLD_TRIP_NAME", "WORLD_TRIP_DIR", "WORLD_TRIP_PAGE", "WORLD_TRIP_PAGE_CHARS", "WORLD_TRIP_PAGE_WARN", "WORLD_TRIP_PAGE_TARGET", "WORLD_TRIP_ACTIONS", "WORLD_TRIP_COPY_LINES", "WORLD_TRIP_JOURNAL_POINTER", "WORLD_TRIP_FOLD_AT", "WORLD_TRIP_RULES", "WORLD_TRIP_HINTS",
                    "WORLD_TRIP_NEXT_PART_S", "WORLD_DOOR_ON", "WORLD_DOOR_URL", "WORLD_DOOR_KEY_FILE", "WORLD_DOOR_VERBS", "WORLD_DOOR_HINTS", "WORLD_DOOR_STEPS", "WORLD_DOOR_STEPS_REPLY", "WORLD_DOOR_STEPS_MORE", "WORLD_DOOR_RESIDENT_DAY", "WORLD_DOOR_TIMEOUT_S", "WORLD_DOOR_LISTEN_S", "WORLD_DOOR_SHORT_PAGE", "WORLD_DOOR_RESULT_CHARS", "WORLD_DOOR_SHOW", "WORLD_DOOR_KEEPER_SAY",
                    "WORLD_DOOR_LOG", "WORLD_DOOR_LOG_MAX_KB", "WORLD_DOOR_LOG_RAW_CHARS", "WORLD_DOOR_LOG_SHOW", "WORLD_DOOR_WORDS_AFTER", "WORLD_DOOR_ARROWS", "WORLD_DOOR_TIDY", "WORLD_DOOR_SAY_HINT", "WORLD_DOOR_ANSWER_HINT", "WORLD_DOOR_SELF_TAG", "WORLD_DOOR_GROUP_THINGS",
-                   "PORTFOLIO_ON", "PORTFOLIO_HOME_CURRENCY", "PORTFOLIO_PRICE_CACHE_MIN", "PORTFOLIO_JUMP", "PORTFOLIO_BACKUPS", "PORTFOLIO_GUEST_SCRUB", "PORTFOLIO_PAPER", "PORTFOLIO_AUTO_CONVERT",
+                   "PORTFOLIO_ON", "PORTFOLIO_HOME_CURRENCY", "PORTFOLIO_PRICE_CACHE_MIN", "PORTFOLIO_JUMP", "PORTFOLIO_BACKUPS", "PORTFOLIO_GUEST_SCRUB", "PORTFOLIO_PAPER", "PORTFOLIO_AUTO_CONVERT", "PORTFOLIO_CROSS_PAY",
                    "PORTFOLIO_ACCOUNTS", "PORTFOLIO_ACCOUNT_FIRST", "PORTFOLIO_ACCOUNTS_MAX", "PORTFOLIO_PENDING_UNIQUE",
                    "PORTFOLIO_DESK_WAKE", "PORTFOLIO_DESK_SEND", "PORTFOLIO_DESK_UNTIL", "PORTFOLIO_DESK_HOLD", "PORTFOLIO_DESK_DAYS", "PORTFOLIO_ANALYST", "PORTFOLIO_ANALYST_DIR", "PORTFOLIO_ANALYST_CHARS", "PORTFOLIO_ANALYST_FRESH_H", "PORTFOLIO_ANALYST_SHORT", "PORTFOLIO_ANALYST_AMOUNTS", "PORTFOLIO_ANALYST_SAY_MISSING", "PORTFOLIO_INDICES", "PORTFOLIO_BRIEF_MOVE", "PORTFOLIO_BRIEF_NEWS", "PORTFOLIO_BRIEF_NEWS_MAX", "PORTFOLIO_BRIEF_NEWS_CACHE_H", "PORTFOLIO_BRIEF_NEWS_SKIP",
                    "PORTFOLIO_WATCH", "PORTFOLIO_WATCH_MAX", "PORTFOLIO_LEDGER_CHARS", "PORTFOLIO_CONDENSE_AT", "PORTFOLIO_WATCH_MOVE",
@@ -388,6 +388,10 @@ _HELP = {
     "PORTFOLIO_AUTO_CONVERT": "A buy (a fee, a withdrawal) that leaves one currency's cash below zero is paid from another "
                               "currency's cash at the record's own rate by the engine — the home currency first. Off: "
                               "your phone offers the conversion after the buy.",
+    "PORTFOLIO_CROSS_PAY": "A shortfall may be paid from any other currency the account holds: the automatic conversion "
+                           "at that day's rate of the other currency, the offer after a buy naming the one that covers it "
+                           "— the home currency first, else the pile worth most. Off: only the home currency (or the "
+                           "dollar), and the offer names the home currency or the largest pile.",
     "PORTFOLIO_ACCOUNTS": "Your broker accounts in one book: each record belongs to one account, each account keeps its "
                           "own shares and cash; the Book shows the total, then each account. 🏦 Accounts on /trade adds, "
                           "renames and hides them. Off: one book — a book with a second account's records isn't opened.",

@@ -2416,7 +2416,17 @@ after a buy leaves one currency's cash below zero while another has cash, the
 phone offers to record the conversion at today's rate in one tap (with
 `PORTFOLIO_AUTO_CONVERT` the engine pays it from another currency by itself,
 at the record's own rate, home currency first) — and a dated copy of
-each book is kept a day it changed (`PORTFOLIO_BACKUPS`).
+each book is kept a day it changed (`PORTFOLIO_BACKUPS`). A book may hold any
+number of currencies; a conversion goes between any two of them. When one
+holding's or one cash pile's rate to your home currency is not known, the
+Book, the Brief and the friend's look say the total is not known rather
+than show one without it; a rate from the feed that is zero, below zero, or
+more than twice or under half the one kept within the week is not taken.
+`PORTFOLIO_CROSS_PAY` (off by default) lets a shortfall be paid, or offered,
+from any other currency the account holds — at that day's rate of the other
+currency where the record's own rate doesn't reach it (a pound home paying a
+dollar buy from euros); off, only the home currency (or the dollar) pays by
+itself, and the offer names the home currency or the largest pile.
 
 With `PORTFOLIO_ACCOUNTS` (off by default) the book holds several broker
 accounts — two now, another added from the phone when you open one. Every
