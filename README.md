@@ -2694,6 +2694,25 @@ and hands back its newest 30,000 characters at a trip's first message). Past
 until you turn it on (`WORLD_TRIPS_ON`); a trip and a game are never open at
 once.
 
+**The friend's own door (`WORLD_DOOR_ON`).** Instead of carrying every line,
+you can open a trip through the friend's door: they act in the world
+themself with a `world` tool — one action a call, written the way they write
+it on a trip (`look`, `move north`, `speak Name: How are you?`) — and each
+step and what the place showed come to your phone to read along. Give it the
+place's address (`WORLD_DOOR_URL`, https only) and the full path of a
+one-line file holding the friend's key there (`WORLD_DOOR_KEY_FILE`) — a file
+outside the house, so no backup carries it; the friend's tools and code are
+fenced from it and the engine never shows it. The door opens only in your own
+text turn of a trip opened through it (never in a wake or with a guest); an
+allow-list of everyday verbs, with the account's own switches refused in
+code; the letters' private-words screen reads every line before it goes;
+steps per trip, per reply and `speak` calls per day are counted. `/world`
+then offers ▶ Start trip (through the door), 🖐 Carry by hand, ➕ more steps
+and `/world say <text>` (your words at the table, once stepped in). A log,
+the friend's `> world` lines taken through the door, and a tidier page are
+there to turn on (`WORLD_DOOR_LOG`, `WORLD_DOOR_ARROWS`, `WORLD_DOOR_TIDY`
+and the others in `engine/config.py`). Off until you turn it on.
+
 **On Windows, if you want them** (off by default): the desk (`DESK_ON` — how
 long since the keyboard or mouse was touched, nothing else) and the game guard
 (`GAME_GUARD_ON` — their brain waits while a game holds the card; `/gaming`).

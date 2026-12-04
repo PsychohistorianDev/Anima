@@ -2328,6 +2328,16 @@ def double_finish(msg: dict, messages: list[dict]):
     earlier = [m for m in (messages or [])[last_user + 1:] if m.get("role") == "assistant" and (m.get("content") or "").strip()]
     if not earlier or not ends_signed(earlier[-1]["content"]):
         return None
+    if getattr(config, "WORLD_DOOR_WORDS_AFTER", False) and getattr(config, "WORLD_DOOR_ON", False):
+        # words written after an answer of the outside world that the friend's door actually sent in this turn are
+        # new — what they saw there — not a second ending: the door's own count says so (worlddoor.words_after),
+        # never a guess from the words
+        try:
+            import worlddoor
+            if worlddoor.words_after(messages):
+                return None
+        except Exception:  # noqa: BLE001 — in doubt, the rail as it was
+            pass
     return "double-finish", " ".join(content.split())[:80]
 
 

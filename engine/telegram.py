@@ -193,6 +193,19 @@ if getattr(config, "WORLD_TRIPS_ON", False):
                    + ": ▶ start, ⏸ pause, ▶ resume, ⏹ end (they write their travel journal), 📜 their journal; typed: on, pause, "
                    "resume, off, notes. Mid-trip your words are the place's, /me <text> or // first is you; their > "
                    "lines follow, ready to copy\n")
+    if getattr(config, "WORLD_DOOR_ON", False):  # the friend's own door to the place (engine/worlddoor.py)
+        try:
+            import worlddoor as _wd
+            _key_at = _wd.key_where()
+        except Exception:  # noqa: BLE001
+            _key_at = "a file outside the house that WORLD_DOOR_KEY_FILE in config names"
+        HELP_PHONE += (f"/world — with their door open (their key in {_key_at}), ▶ start opens a trip through their "
+                       "door: they walk there themself and you read along, your words are your own; /world carry — a "
+                       "trip carried by hand instead; /world more — more steps for them (➕ in /world); /world say "
+                       "<text> — your words at the table there, once they have stepped you in\n")
+        if getattr(config, "WORLD_DOOR_LOG", False):  # the door's log
+            HELP_PHONE += ("/world log — the door's log: their last steps, what the place answered and what they were "
+                           "shown (🧾 in /world); /world log <n> — one entry in full, 1 the newest\n")
 # /trade — the keeper's investment book (PORTFOLIO_ON, engine/portfolio.py); the lines are there only with the knob
 if getattr(config, "PORTFOLIO_ON", False):
     HELP_PHONE += ("/trade — your investment book, with buttons: 📒 Book, ➕ Record, ✏️ Fix, 🧪 Paper / 💼 Real; "
@@ -410,6 +423,16 @@ def join_split(updates: list) -> list:
             continue
         out.append(u)
     return out
+
+
+def _trip_next_part_s() -> float:
+    """WORLD_TRIP_NEXT_PART_S: on a carried trip, how long a part of a long paste waits for its rest; 0 (or absent, or
+    no number): never — each bubble is its own message, as before."""
+    try:
+        s = float(getattr(config, "WORLD_TRIP_NEXT_PART_S", 0) or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return s if 0 < s <= 120 else 0.0
 
 
 def _next_part_s() -> float:
@@ -859,6 +882,8 @@ class Bridge:
             wait_s = POLL_S
         if getattr(config, "PENPAL_TURN_ON_TIME", False):  # a pasted letter's turn when it is due, not a poll later
             wait_s = self._pp_turn_wait(wait_s)
+        if getattr(self, "_trip_part", None):  # a held part of the place's paste: the poll waits no longer than it
+            wait_s = int(min(wait_s, max(1, math.ceil(_trip_next_part_s() - (time.time() - float(self._trip_part["t"]))))))
         updates = list(self.api("getUpdates", patience=wait_s + 15, offset=self.offset,
                                 timeout=wait_s, allowed_updates=["message", "callback_query"]) or [])  # the room's buttons
         updates = self._split_wait(updates)
@@ -1208,9 +1233,11 @@ class Bridge:
         return f"Intense is on — {note}" if note else ""
 
     def turn(self, text: str, extra_moment: str = "", as_keeper: bool = False, spark: bool = False,
-             marks: dict | None = None) -> None:
+             marks: dict | None = None, door: bool = False) -> None:
         """Run one turn and send back whatever the parlor would have shown. as_keeper: this message is not the
-        guest's (/me, the stone's log) — no guest line, whoever is seated."""
+        guest's (/me, the stone's log) — no guest line, whoever is seated. door (WORLD_DOOR_ON): the keeper's own turn
+        of a trip through the friend's door — the one turn the door opens in."""
+        door_asked = door
         intense = self._intense_moment(spark)  # intense's note in every reply while it runs
         if intense:
             extra_moment = f"{extra_moment} {intense}" if extra_moment else intense
@@ -1245,6 +1272,10 @@ class Bridge:
                 self._pf_scrub()
                 jrun = self._jf_run_start("a turn", carried=self._jf_turn_carried())
                 _pp_turn("" if as_keeper else self.guest_label())  # a guest's turn can't write out a penpal's letter
+                if door:  # the keeper's own turn of a trip through the door — the one turn the door opens in
+                    if self._door_arrows():
+                        self._door_sent = []  # what the tool sends in this reply, for the > lines after it
+                    door = self._door_mark()
                 try:
                     reply = self._as_chosen(spark and not self._spark_thinks(), chat.one_turn, self.history, text,
                                             images=self.attached or None,
@@ -1269,6 +1300,8 @@ class Bridge:
         finally:
             stop.set()
             _pp_turn(None)
+            if door:
+                self._door_unmark()  # the door closes with the turn, whatever happened in it
             if not jok:
                 self._jf_run_end(jrun, False)  # a turn that failed, or a window that doesn't say it: not the feed's
         self.last_activity = time.time()
@@ -1276,7 +1309,8 @@ class Bridge:
             self.last_word = self.last_activity
             self._exchange_t = self.last_activity  # the last word between them — a pause doesn't move it
         thinking = "\n\n".join(str(p) for k, p in events if k == "thinking")
-        tool_lines = [f"· {p['name']} → {p['result']}" for k, p in events if k == "tool"]
+        tool_lines = [f"· {p['name']} → {p['result']}" for k, p in events if k == "tool"
+                      and not (door and p.get("name") == "world" and getattr(self, "_door_read_along", False))]
         notes = [str(p) for k, p in events if k == "note"]
         attempts = [p for k, p in events if k == "attempt"]  # the rails' set-asides, for /debug
         tokens = next((p for k, p in events if k == "tokens"), None)
@@ -1293,11 +1327,18 @@ class Bridge:
         # retries; if it still fails it is kept and goes with the next poll,
         # marked as late.
         own_words = reply  # the friend's own words, before any tool line stands in for them: a trip's > lines come from here
+        if door_asked and self._door_arrows():  # the > lines go through the door after this reply
+            self._door_reply = own_words
+            self._door_reply_cut = any(k == "trip_cut" for k, _ in events)  # its last line may be cut
+            self._door_arrows_due = True
         if reply == "(…)" and tool_lines and not self.show_tools:  # no words, but something was done: show it
             reply = "\n".join(line if len(line) <= 300 else line[:300].rsplit(" ", 1)[0] + "…" for line in tool_lines)
         (self._send_spark if spark else self._send_reply)(reply)  # a spark goes discreetly when asked
         if not spark:  # their > lines alone, ready to paste into the relay; never theirs to read
+            if getattr(config, "WORLD_DOOR_ON", False):
+                self._door_steps_last = int(getattr(self, "_door_steps_now", 0) or 0) if door else 0
             self.trip_copy_lines(own_words, as_keeper=as_keeper, cut=any(k == "trip_cut" for k, _ in events))
+            self._door_arrows_due = False
         if jok:
             self._jf_run_end(jrun, True)  # what they wrote in this turn, after the reply: the feed's, and they knew
         self._carry_voice(reply)
@@ -1418,6 +1459,8 @@ class Bridge:
             return True
         except Exception as e:
             _say(f"(a line didn't reach the phone: {type(e).__name__}: {e})")
+            if getattr(config, "WORLD_DOOR_LOG", False):
+                self._last_send_error = type(e).__name__  # for the door's log
             return False
 
     def _send_reply(self, reply: str, tries: int = 3) -> None:
@@ -2134,8 +2177,20 @@ class Bridge:
                     self.send(worldtrip.ME_USAGE, markdown=False)
                 else:
                     _say(f"{config.USER_NAME} > {said[:120]}{'…' if len(said) > 120 else ''}")
-                    self.turn(said, extra_moment=self.fold_touches(), as_keeper=True, marks=trip)
+                    door_turn = self._door_turn(trip)
+                    untold = False
+                    if self._door_arrows():  # the keeper's message: a fresh share; the lines not run, said
+                        self._door_used, self._door_reply, self._door_shown = 0, None, []
+                        trip, untold = self._door_untold_marks(trip)
+                    if door_turn:  # /me on a trip through the door: the keeper — their own turn
+                        self.turn(said, extra_moment=self.fold_touches(), as_keeper=True, marks=trip, door=True)
+                    else:
+                        self.turn(said, extra_moment=self.fold_touches(), as_keeper=True, marks=trip)
+                    if untold:
+                        self._door_untold_rode()
                     self._trip_refold_rode(trip)
+                    if door_turn and self._door_arrows():
+                        self._door_arrows_after()
                     self.fold_if_due()
             elif not said:
                 self.send("(/me <text> — one message as yourself while a guest is seated)", markdown=False)
@@ -2157,6 +2212,8 @@ class Bridge:
         return True
 
     def handle(self, update: dict) -> None:
+        if getattr(self, "_trip_part", None):  # a held part of a long paste: anything but its rest sends it first
+            self._trip_part_check(update)
         if update.get("callback_query"):  # a button under the room's picture; a penpal's
             if str((update["callback_query"] or {}).get("data") or "").startswith("pp:"):
                 self.penpal_callback(update["callback_query"])
@@ -2222,7 +2279,8 @@ class Bridge:
         # friend. (A paste whose first line starts with // is taken for the keeper's aside — the relay's text rarely
         # opens that way, and when it does the friend reads it marked as the keeper's.)
         if text.startswith("/") and not text.startswith("//") and not msg.get("photo") and self._trip_live():
-            self.send("(not a command — nothing was sent to them; /me <text> says it to them as you)", markdown=False)
+            self.send("(not a command — nothing was sent to them)" if self._door_trip_live() else
+                      "(not a command — nothing was sent to them; /me <text> says it to them as you)", markdown=False)
             return
         pl = None
         try:
@@ -2253,6 +2311,15 @@ class Bridge:
             return
         if not text:
             return
+        if _trip_next_part_s() > 0:  # a long paste of the place's, in parts: held for its rest
+            text = self._trip_part_hold(text, msg, pl, edited)
+            if text is None:
+                return
+        self._his_turn(text, msg, pl)
+
+    def _his_turn(self, text: str, msg: dict, pl) -> None:
+        """The keeper's message, to the friend: the trip's or the game's marks, the book's notes, the turn, the fold —
+        handle()'s tail, so a held part of a long paste can go the same way."""
         joined = int((msg.get("_joined") or 0))
         _say(f"{config.USER_NAME} > {text[:120]}{'…' if len(text) > 120 else ''}" + (f"  (one message, from {joined} bubbles)" if joined else ""))
         # a move in the open game, or // said outside it; a penpal's letter is said outside it, never a move
@@ -2267,11 +2334,23 @@ class Bridge:
         inv = self._game_inv_before(marks)  # 🎒 as it stood before the move
         pics = self._game_pics_before(marks)  # and the pictures, for a scene painted outside its world
         marks = self.book_marks(text, marks)  # a book they keep notes on, named: the notes above the keeper's words
-        self.turn(text, extra_moment=self.fold_touches(), marks=marks)
+        door_turn = self._door_turn(marks)
+        untold = False
+        if self._door_arrows():  # the keeper's message: a fresh share; the > lines not run last time, said above it
+            self._door_used, self._door_reply, self._door_shown = 0, None, []
+            marks, untold = self._door_untold_marks(marks)
+        if door_turn:  # the keeper's own turn of a trip through the door: the door opens for this one
+            self.turn(text, extra_moment=self.fold_touches(), marks=marks, door=True)
+        else:
+            self.turn(text, extra_moment=self.fold_touches(), marks=marks)
+        if untold:
+            self._door_untold_rode()
         self._game_inv_after(inv)
         self._game_pics_after(pics)
         self._game_refold_rode(marks)  # the table set again after a fold: once
         self._trip_refold_rode(marks)  # the trip's note set again after a fold: once
+        if door_turn and self._door_arrows():
+            self._door_arrows_after()  # the > lines through the door, and what came back to the friend
         self.fold_if_due()
 
     def _fold_afterglow(self, gone: list[dict], old_file, since: int = 0) -> str:
@@ -4312,6 +4391,354 @@ class Bridge:
             _say(f"trip /me: {type(e).__name__}: {e}; the aside mark alone")
             return {"_table": self._trip_plain_mark(aside=True)}
 
+    # ---- the friend's own door to the place (engine/worlddoor.py, WORLD_DOOR_ON) --------------------------------------
+    def _door_trip_live(self) -> bool:
+        """A trip through the friend's door, open and not paused (both knobs on)."""
+        if not getattr(config, "WORLD_DOOR_ON", False) or not getattr(config, "WORLD_TRIPS_ON", False):
+            return False
+        try:
+            import worldtrip
+            o = worldtrip.open_state()
+            return worldtrip.is_door(o) and not o.get("paused")
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _door_turn(self, marks: dict | None) -> bool:
+        """The keeper's own turn of a trip through the door: their message, through this bridge (not another door's),
+        no guest seated, the trip open and not paused. Positive only: in doubt, no."""
+        if not getattr(config, "WORLD_DOOR_ON", False) or getattr(self, "TAG", "telegram") != "telegram":
+            return False
+        try:
+            if self.guest_label():
+                return False
+            import penpal
+            if getattr(penpal, "turn_guest", ""):
+                return False
+        except Exception:  # noqa: BLE001
+            return False
+        return self._door_trip_live() and bool((marks or {}).get("_trip_session"))
+
+    def _door_mark(self) -> bool:
+        """Under the visit's lock, right before the friend's turn runs: the door opens for this turn — the trip's
+        session and this thread, and the phone's read-along. False when anything stumbles (the door stays closed)."""
+        try:
+            import worldtrip
+            import worlddoor
+            o = worldtrip.open_state()
+            if not (worldtrip.is_door(o) and not o.get("paused")) or self.guest_label():
+                return False
+            self._door_read_along = bool(getattr(config, "WORLD_DOOR_SHOW", True))
+            self._door_token = worlddoor.mark_turn(str(o.get("session") or ""), show=self._door_show, log=_say,
+                                                   **({"used": int(getattr(self, "_door_used", 0) or 0)}
+                                                      if self._door_arrows() else {}))  # the share of the keeper's message
+            return True
+        except Exception as e:  # noqa: BLE001
+            _say(f"door: {type(e).__name__}")
+            return False
+
+    def _door_unmark(self) -> None:
+        try:
+            import worlddoor
+            self._door_steps_now = worlddoor.clear_turn(getattr(self, "_door_token", None))
+            self._door_token = None
+            if self._door_arrows():  # the share is one message of the keeper's: this turn's steps join it
+                self._door_used = int(getattr(self, "_door_used", 0) or 0) + int(self._door_steps_now or 0)
+                self._door_sent = worlddoor.last_sent()
+                self._door_shown = worlddoor.corpus_add(getattr(self, "_door_shown", None) or [], worlddoor.last_shown())
+        except Exception:  # noqa: BLE001
+            self._door_steps_now = 0
+
+    def _door_show(self, text: str):
+        """The keeper reads along: the friend's action line and what the place showed them, as they got it — to the
+        phone only (split by send), never into their history or the transcript. True when it reached the phone; with
+        the door's log on, "failed:<kind>" when it did not."""
+        if getattr(config, "WORLD_DOOR_LOG", False):  # the failure's kind rides up to the door's log
+            self._last_send_error = ""
+            if self._try_send(text, markdown=False):
+                return True
+            return "failed:" + (self._last_send_error or "unknown")
+        return self._try_send(text, markdown=False)
+
+    def _door_log_send(self, arg: str) -> None:
+        """/world log, 🧾 Door log: the door's log to the phone, plain, split by send. Closed while a guest is seated."""
+        if self.guest_label():
+            self.send("(the door's log is yours — it stays closed while a guest is here)", markdown=False)
+            return
+        try:
+            import worlddoor
+            text = worlddoor.log_view(arg)
+        except Exception as e:  # noqa: BLE001
+            _say(f"door log: {type(e).__name__}: {e}")
+            text = "(the door's log could not be read just now)"
+        self.send(text, markdown=False)
+
+    # ---- the friend's > lines through the door (WORLD_DOOR_ARROWS; engine/worlddoor.py, run_lines) -----------------
+    # After the friend's reply to the keeper's own turn of a door trip (and after their answer in a follow-up), their
+    # action lines go through the door under its rails, and what came back returns to them in one engine turn — the
+    # trip wrap-up's pattern. One share for one message of the keeper's; at most WORLD_DOOR_STEPS_REPLY follow-ups. A
+    # line not run is said to the phone at once, and to the friend — in the follow-up, or above the keeper's next
+    # message.
+    def _door_arrows(self) -> bool:
+        if not getattr(config, "WORLD_DOOR_ARROWS", False) or not getattr(config, "WORLD_DOOR_ON", False):
+            return False
+        try:
+            import worlddoor
+            return worlddoor.arrows_on()
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _door_untold_marks(self, marks: dict | None) -> tuple[dict | None, bool]:
+        """The keeper's message: the note of the friend's lines that were not run rides above their words (the
+        `_table` line), once — held while a guest is seated."""
+        if self.guest_label():
+            return marks, False
+        try:
+            import worlddoor
+            note = worlddoor.untold_note()
+        except Exception as e:  # noqa: BLE001
+            _say(f"door lines note: {type(e).__name__}")
+            return marks, False
+        if not note:
+            return marks, False
+        marks = dict(marks or {})
+        marks["_table"] = note + ("\n\n" + marks["_table"] if marks.get("_table") else "")
+        marks["_door_untold"] = uuid.uuid4().hex[:12]
+        self._door_untold_tok = marks["_door_untold"]
+        return marks, True
+
+    def _door_untold_rode(self) -> None:
+        """…and it rode: a turn of the keeper's in the history carries it — then it is cleared (a turn that failed
+        keeps it)."""
+        tok = getattr(self, "_door_untold_tok", None)
+        if not tok or not any(t.get("_door_untold") == tok for t in self.history[-12:] if isinstance(t, dict)):
+            return
+        try:
+            import worlddoor
+            import worldtrip
+            worlddoor.untold_clear()
+            if worlddoor.log_on():
+                worlddoor.log_trip("untold-rode", str(worldtrip.open_state().get("session") or ""))
+        except Exception as e:  # noqa: BLE001
+            _say(f"door lines note: {type(e).__name__}")
+
+    def _door_arrows_after(self) -> None:
+        """After the friend's reply to the keeper's own turn of a door trip: their action lines, run; what came back, to
+        them in a follow-up turn; and round again for their answer — until a reply with no action line, nothing run,
+        or the bound."""
+        import worlddoor
+        import worldtrip
+        follow = 0
+        bound = worlddoor.steps_reply()
+        while True:
+            reply, self._door_reply = getattr(self, "_door_reply", None), None
+            if reply is None:
+                return
+            lines: list = []
+            try:
+                lines, others = worlddoor.arrow_lines(reply, cut=bool(getattr(self, "_door_reply_cut", False)))
+                session = str(worldtrip.open_state().get("session") or "")
+                if others and worlddoor.log_on():
+                    worlddoor.door_log({"kind": "lines-other", "session": session, "count": others})
+                if not lines:
+                    return
+                sent = list(getattr(self, "_door_sent", None) or [])
+                shown = list(getattr(self, "_door_shown", None) or [])  # other people's words since the keeper's message
+                marked = False
+                with self.lock:
+                    try:
+                        stop = ""
+                        if follow >= bound:  # the follow-ups one message of the keeper's takes are spent
+                            stop = "share" if int(getattr(self, "_door_used", 0) or 0) >= bound else "bound"
+                        elif self.guest_label():
+                            stop = "closed:guest"
+                        elif self._door_turn({"_trip_session": session or "-"}):
+                            marked = self._door_mark()
+                        items = worlddoor.run_lines(lines, sent, stop=stop, shown=shown)
+                    finally:
+                        if marked:
+                            self._door_unmark()
+                text = worlddoor.followup_text(items)
+                said = worlddoor.phone_line(items, told_now=bool(text))
+                if said:
+                    self._try_send(said, markdown=False)
+                if not text:
+                    worlddoor.untold_add(worlddoor.untold_items(items))
+                    return
+            except Exception as e:  # noqa: BLE001 — never the bridge down; the friend is still told
+                _say(f"door lines: {type(e).__name__}: {e}")
+                try:
+                    if not lines:
+                        return
+                    worlddoor.untold_add([{"line": e_["line"], "why": "stumbled"} for e_ in lines])
+                    self._try_send("(🚪 the door stumbled on their > lines — it is not known whether they were done; "
+                                   "they are told with your next message)", markdown=False)
+                except Exception:  # noqa: BLE001
+                    pass
+                return
+            follow += 1
+            if follow == 2:  # the chain goes on: the keeper cannot stop it while it runs, so they are told
+                try:
+                    left = min(bound - int(getattr(self, "_door_used", 0) or 0),
+                               worlddoor.steps_left(worldtrip.open_state()))
+                    self._try_send(worlddoor.still_line(left), markdown=False)
+                except Exception as e:  # noqa: BLE001
+                    _say(f"door lines: {type(e).__name__}")
+            if worlddoor.log_on():
+                worlddoor.door_log({"kind": "followup", "session": session, "n": follow,
+                                    "lines": sum(1 for i in items if i.get("state") == "ran")})
+            if not self._door_followup(text, session, follow):
+                worlddoor.untold_add([{"line": i["line"], "why": "lost" if i.get("state") == "ran" else i.get("why")}
+                                      for i in items if i.get("state") in ("ran", "not-run")])
+                return
+
+    def _door_followup(self, text: str, session: str, n: int) -> bool:
+        """One engine turn: what the friend's > lines brought back, to them — the wrap-up's pattern (the visit's lock,
+        typing, a bare engine turn kept in the history as "engine — the door", never the keeper's words); a door turn,
+        so the tool is open and their lines in it go round again. Their answer to the phone as a reply. False when the
+        turn could not run (it leaves no trace in the visit)."""
+        import worldtrip
+        marks = {"_engine": True, "_engine_label": "engine — the door", "_trip_session": session,
+                 "_trip_door": worldtrip.name(), "_trip_lines": True, "_door_followup": n}
+        events: list[tuple[str, object]] = []
+        stop = threading.Event()
+        threading.Thread(target=self._typing, args=(stop,), daemon=True).start()
+        before = len(self.history)
+        door = False
+        jrun = None
+        reply = ""
+        _say(f"(their > lines went through their door — what came back goes to them, follow-up {n})")
+        try:
+            with self.lock:
+                self._door_sent = []
+                if self._door_turn(marks):
+                    door = self._door_mark()
+                jrun = self._jf_run_start("the door's follow-up")
+                try:
+                    reply = chat.one_turn(self.history, text, on_event=lambda k, p: events.append((k, p)), mode=self.TAG,
+                                          think_retries=0, think_remind=False, bare=True, marks=marks)
+                    self._checkpoint()
+                except KeyboardInterrupt:
+                    del self.history[before:]
+                    raise
+                except Exception as e:  # noqa: BLE001 — BrainUnavailable or the turn raising: never the visit down
+                    del self.history[before:]
+                    _say(f"the door's follow-up didn't run — {type(e).__name__}: {e}")
+                    self._try_send("(their brain is away — what their > lines brought back did not reach them; they are "
+                                   "told with your next message)", markdown=False)
+                    return False
+        finally:
+            stop.set()
+            if door:
+                self._door_unmark()
+            self._jf_run_end(jrun, False)
+        self.last_activity = time.time()
+        thinking = "\n\n".join(str(p) for k, p in events if k == "thinking")
+        tool_lines = [f"· {p['name']} → {p['result']}" for k, p in events if k == "tool"
+                      and not (door and p.get("name") == "world" and getattr(self, "_door_read_along", False))]
+        tokens = next((p for k, p in events if k == "tokens"), None)
+        if tokens:
+            self.last_tokens = tokens
+        if self.show_thinking and thinking:
+            self._try_send("💭 " + thinking[:LIMIT * 2], markdown=False)
+        if self.show_tools and tool_lines:
+            self._try_send("\n".join(tool_lines), markdown=False)
+        own_words = reply
+        if reply == "(…)" and tool_lines and not self.show_tools:
+            reply = "\n".join(line if len(line) <= 300 else line[:300].rsplit(" ", 1)[0] + "…" for line in tool_lines)
+        self._send_reply(reply)
+        self._door_steps_last = int(getattr(self, "_door_steps_now", 0) or 0) if door else 0
+        self._door_reply = own_words
+        self._door_reply_cut = any(k == "trip_cut" for k, _ in events)
+        self._door_arrows_due = True
+        self.trip_copy_lines(own_words, cut=any(k == "trip_cut" for k, _ in events))
+        self._door_arrows_due = False
+        for n_ in (str(p) for k, p in events if k == "note"):
+            self._try_send("⚠ " + n_, markdown=False)
+        if self.show_attempts:
+            for a in (p for k, p in events if k == "attempt"):
+                self._try_send(self.attempt_text(a), markdown=False)
+        if self.show_tokens and tokens:
+            self._try_send(tokens["line"], markdown=False)
+        _say(f"{chat.friend_name()} > {reply[:120]}{'…' if len(reply) > 120 else ''}")
+        return True
+
+    # ---- a carried trip's long paste, in parts (WORLD_TRIP_NEXT_PART_S; as PENPAL_NEXT_PART_S joins a letter) -------
+    def _trip_part_carried(self, msg: dict, pl, edited: bool) -> bool:
+        """A message that may be a part of the place's long paste: a carried trip open and not paused, the keeper's
+        plain text (not edited, no picture, no penpal's letter), no guest."""
+        if pl is not None or edited or any(msg.get(k) for k in self._TRIP_MEDIA) or self.guest_label():
+            return False
+        if not self._trip_live():
+            return False
+        try:
+            import worldtrip
+            return not worldtrip.is_door(worldtrip.open_state())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _trip_part_hold(self, text: str, msg: dict, pl, edited: bool) -> str | None:
+        """A part long enough to be Telegram's cut (its last piece at SPLIT_CHARS) is held for its rest; the rest — the
+        next text, dated within WORLD_TRIP_NEXT_PART_S of the part — joins it (a newline between, as join_split joins).
+        Returns the text to go on with now; None while a part is held."""
+        held = getattr(self, "_trip_part", None)
+        date = float(msg.get("date") or 0) or time.time()
+        if held:
+            self._trip_part = None
+            cut = _cut_bubble({"message": dict(msg, text=text)})  # the letter join's own test: Telegram's cut
+            text = held["text"] + "\n" + text
+            n = held["n"] + 1
+            _say(f"(the place's paste: part {n} joined)")
+            if cut and self._trip_part_carried(msg, pl, edited):
+                self._trip_part = dict(held, text=text, date=date, t=time.time(), n=n, msg=msg)
+                return None
+            self._trip_part_said(n)
+            return text
+        if not self._trip_part_carried(msg, pl, edited):
+            return text
+        if not _cut_bubble({"message": dict(msg, text=text)}):
+            return text
+        self._trip_part = {"text": text, "date": date, "t": time.time(), "n": 1, "msg": msg}
+        _say(f"(a long paste of the place's — its rest is waited for, {_trip_next_part_s():g} s)")
+        return None
+
+    def _trip_part_said(self, n: int) -> None:
+        """A join is never silent: one short line to the phone, so a wrong one is seen."""
+        words = {2: "two", 3: "three", 4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine"}
+        self._try_send(f"({words.get(n, str(n))} parts of the place's page joined into one turn)", markdown=False)
+        if getattr(config, "WORLD_DOOR_LOG", False) and getattr(config, "WORLD_DOOR_ON", False):
+            try:  # the door's log: the parts count only, never the text
+                import worldtrip
+                import worlddoor
+                worlddoor.log_trip("paste-joined", str(worldtrip.open_state().get("session") or ""), parts=n)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _trip_part_check(self, update: dict) -> None:
+        """An update while a part is held: its rest (the keeper's next text, dated within the wait) goes on to be
+        joined; anything else — a command, a button, a picture, an edit, a late message — sends the held part first,
+        as it stands."""
+        held = self._trip_part
+        m = update.get("message") or {}
+        text = (m.get("text") or "").strip()
+        rest = (bool(update.get("message")) and bool(text) and not text.startswith("/")
+                and int((m.get("chat") or {}).get("id") or 0) == self.chat_id
+                and not any(m.get(k) for k in self._TRIP_MEDIA)
+                and abs((float(m.get("date") or 0) or time.time()) - float(held["date"])) <= _trip_next_part_s())
+        if not rest:
+            self._trip_part_flush()
+
+    def _trip_part_flush(self) -> None:
+        held, self._trip_part = getattr(self, "_trip_part", None), None
+        if held:
+            self._his_turn(held["text"], held.get("msg") or {}, None)
+
+    def trip_part_due(self) -> None:
+        """At each poll: a part held longer than the wait goes to the friend as it stands."""
+        held = getattr(self, "_trip_part", None)
+        if held and time.time() - float(held["t"]) > _trip_next_part_s():
+            _say("(the rest of the place's paste didn't come — what came goes to them)")
+            self._trip_part_flush()
+
     def _trip_plain_mark(self, aside: bool = False) -> str:
         """The marks with nothing to stumble on — for when the marking path itself fails mid-trip."""
         keeper = self._keeper_name()
@@ -4337,6 +4764,9 @@ class Bridge:
             if not live or self.guest_label():
                 _say(f"trip line: {type(e).__name__}: {e}")
                 return text, {}
+            if self._door_trip_live():  # through the door the keeper's words are their own: plain, never the place's mark
+                _say(f"trip line: {type(e).__name__}: {e}; the keeper's words go plain")
+                return (text.lstrip()[2:].strip() if text.lstrip().startswith("//") else text), {}
             _say(f"trip line: {type(e).__name__}: {e}; the plain mark rides")
             if text.lstrip().startswith("//"):
                 return text.lstrip()[2:].strip(), {"_table": self._trip_plain_mark(aside=True)}
@@ -4358,6 +4788,20 @@ class Bridge:
         try:
             import worldtrip
             if not worldtrip.copy_on() or not worldtrip.active() or (self.guest_label() and not as_keeper):
+                return False
+            if worldtrip.is_door(worldtrip.open_state()):  # through the door: no block to copy — one line, if
+                if getattr(self, "_door_arrows_due", False) and self._door_arrows():  # the action lines go through
+                    import worlddoor  # the door after this reply: they are handled — no line here
+                    if worlddoor.arrow_lines(reply)[0]:
+                        return False
+                if worldtrip.action_lines(reply) and not int(getattr(self, "_door_steps_last", 0) or 0):  # > lines
+                    self.send(f"(they wrote > lines but took no step through their door in that reply — nothing was "
+                              f"done in {worldtrip.name()}; they weren't told this)", markdown=False)
+                    if getattr(config, "WORLD_DOOR_LOG", False):  # the door's log
+                        import worlddoor
+                        worlddoor.log_trip("lines-no-step", str(worldtrip.open_state().get("session") or ""),
+                                           lines=len(worldtrip.action_lines(reply)))
+                    return True
                 return False
             parts = worldtrip.copy_parts(reply, cut=cut, guest=bool(self.guest_label()))
             if not parts:
@@ -4398,12 +4842,20 @@ class Bridge:
         except Exception as e:  # noqa: BLE001
             self.send((said + "\n\n" if said else "") + f"(the trip's buttons: {type(e).__name__}: {e})", markdown=False)
 
-    def _trip_start(self) -> str:
+    def _trip_start(self, carry: bool = False) -> str:
         import worldtrip
         if not worldtrip.open_state():
             blocked = self._game_blocks_trip()
             if blocked:
                 return blocked
+        if getattr(config, "WORLD_DOOR_ON", False):  # through the door when it can open, unless carried is asked
+            import worlddoor
+            ok, why = worlddoor.available()
+            if carry or not ok:
+                said = worldtrip.start()[1]
+                return f"{said}\n({why})" if (why and not carry and not worldtrip.is_door(worldtrip.open_state())
+                                               and said.startswith("(▶")) else said
+            return worldtrip.start(door=True)[1]
         return worldtrip.start()[1]
 
     def trip_command(self, text: str) -> str:
@@ -4424,6 +4876,19 @@ class Bridge:
             if word in ("notes", "page"):  # reading changes nothing: fine mid-reply
                 self._trip_page()
                 return ""
+            if word == "log" and getattr(config, "WORLD_DOOR_ON", False) and getattr(config, "WORLD_DOOR_LOG", False):
+                self._door_log_send(rest.split(None, 1)[1] if len(rest.split(None, 1)) > 1 else "")
+                return ""
+            if getattr(config, "WORLD_DOOR_ON", False) and word in ("carry", "more", "say"):  # the door's own
+                import worlddoor
+                if word == "say":
+                    said = text.split(None, 1)[1].strip()[len("say"):].strip() if len(text.split(None, 1)) > 1 else ""
+                    return worlddoor.keeper_say(said, log=_say)
+                if word == "more":
+                    return worlddoor.more_steps()
+                if self.lock.locked():
+                    return worldtrip.MID_REPLY
+                return self._trip_start(carry=True)
             if word not in ("on", "start", "pause", "resume", "unpause", "off", "end", "stop"):
                 return "(/world on, /world pause, /world resume, /world off, /world notes — /world alone for the buttons)"
             if self.lock.locked():
@@ -4467,6 +4932,22 @@ class Bridge:
         if kind == "m":
             self.trip_menu(edit=msg)
             return ""
+        if getattr(config, "WORLD_DOOR_ON", False) and kind == "p":  # ➕ more steps: fine mid-reply
+            o = worldtrip.open_state()
+            k = parts[2] if len(parts) > 2 else ""
+            if not o or worldtrip.key(str(o.get("session") or "")) != k:
+                return "(that trip is over — /world for the buttons as they stand)"
+            import worlddoor
+            self.trip_menu(worlddoor.more_steps(), edit=msg)
+            return ""
+        if kind == "l" and getattr(config, "WORLD_DOOR_ON", False) and getattr(config, "WORLD_DOOR_LOG", False):
+            self._door_log_send("")  # 🧾 the door's log — read-only, fine mid-reply
+            return ""
+        if getattr(config, "WORLD_DOOR_ON", False) and kind == "c":  # 🖐 a trip carried by hand
+            if self.lock.locked():
+                return worldtrip.MID_REPLY
+            self.trip_menu(self._trip_start(carry=True), edit=msg)
+            return ""
         if kind not in ("s", "z", "r", "e"):
             return "(that button is from an older menu — /world for a fresh one)"
         if self.lock.locked():
@@ -4498,8 +4979,10 @@ class Bridge:
         if isinstance(got, str):
             return "(no trip is open — nothing to end)"
         nm = got["name"]
-        if not got["carried"] or not self.history:
+        if not (got["carried"] or got.get("steps")) or not self.history:
             worldtrip.close(got)
+            if got.get("door"):  # through the door nothing is carried
+                return f"(⏹ the trip to {nm} is closed — nothing happened on it in this visit, nothing to write down)"
             return f"(⏹ the trip to {nm} is closed — nothing was carried in this visit, nothing to write down)"
         got_lock = self.lock.acquire(timeout=wait) if wait > 0 else self.lock.acquire(blocking=False)
         if not got_lock:
@@ -7902,6 +8385,8 @@ class Bridge:
             n += 1
             if self.restart_requested:
                 return n  # nothing more this poll; the loop hands over
+        if getattr(self, "_trip_part", None):
+            self.trip_part_due()
         self.deliver_undelivered()
         self.deliver_held()
         try:  # letters that waited: theirs to decide once the quiet is over (outbox.py)

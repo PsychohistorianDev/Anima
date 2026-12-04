@@ -1897,6 +1897,98 @@ WORLD_TRIP_HINTS = ("> look shows where you are again; > map shows the land and 
                     "of where you have been, not your travel journal; > calendar and > news give the day and the "
                     "noticeboard.",
                     "Painting needs an art studio (> paint) and a café takes > order; > help lists every action.")
+# WORLD_TRIP_NEXT_PART_S: on a carried trip, a pasted page long enough to be Telegram's cut waits this many seconds for
+# its next part, and the parts go to the friend as one turn (the phone is told of each join); 0: each part its own
+# message, as before.
+WORLD_TRIP_NEXT_PART_S = 0
+
+# ---- the friend's own door to the world of the trips (engine/worlddoor.py; the `world` tool; telegram.py /world)
+# Instead of you carrying every line by hand, on a trip opened through the door the friend acts there themself with a
+# `world` tool — one action a call, in the trip's own wording (look, move north, speak Name: …) — and you read along on
+# your phone. Built for the HTTP door of the-world.tech (its paths, its key header, its answers); any place that
+# answers the same way will do. The door opens only in your own text turn of a trip opened through it (Telegram, no
+# guest seated, not paused) — never in a wake, a bell, the wrap-up or a guest's turn. What comes back is marked as the
+# place's, cleaned so nothing in it can pass for the engine, for you or for an instruction. The verbs that change the
+# account there (settings, the key, erasing, households, homes, bookings, building…) are refused in code whatever the
+# list below says, and each line is read by the letters' private-words screen (PENPAL_PRIVATE_WORDS) before it goes.
+# WORLD_DOOR_ON: False — no `world` tool, and the trips, the phone and /help exactly as before.
+# WORLD_DOOR_URL: the place's door, https:// and a host only ("" — no address: the door stays closed and trips are
+# carried by hand; http:// only to 127.0.0.1 or localhost). WORLD_DOOR_KEY_FILE: the full path of a one-line text file
+# holding the friend's key there — their identity in that place. It must lie OUTSIDE the house (a path inside it, or
+# "", is no key), so no snapshot or backup carries it; the friend's file tools and code are fenced from it (give the
+# file a name of its own, like world-door.key: code that names it is refused), and the engine never shows it.
+# WORLD_DOOR_VERBS: the everyday actions the door opens. WORLD_DOOR_HINTS: WORLD_TRIP_HINTS in the tool's wording, for
+# the door trip's opening note. WORLD_DOOR_STEPS: actions sent on one trip (said at its start); WORLD_DOOR_STEPS_REPLY:
+# in one reply; WORLD_DOOR_STEPS_MORE: what ➕ on the phone adds. WORLD_DOOR_RESIDENT_DAY: speak calls sent a day,
+# counted by the engine — set it to what the place allows you. WORLD_DOOR_TIMEOUT_S: how long one action waits;
+# WORLD_DOOR_LISTEN_S: how long listen waits for words. WORLD_DOOR_SHORT_PAGE: a place already shown on this trip,
+# unchanged, is left out and said so (look always shows it whole). WORLD_DOOR_RESULT_CHARS: one answer at most this
+# long, cut at a line end and said. WORLD_DOOR_SHOW: each step and what the place showed, on your phone.
+# WORLD_DOOR_KEEPER_SAY: /world say <text> — your words at the table there, once the friend has stepped you in.
+WORLD_DOOR_ON = False
+WORLD_DOOR_URL = ""
+WORLD_DOOR_KEY_FILE = ""
+WORLD_DOOR_VERBS = ("look", "map", "move", "travel", "speak", "say", "listen", "examine", "mark", "retract_mark",
+                    "take", "drop", "store", "retrieve", "box", "do", "eat", "drink", "cook", "make", "errand", "trail",
+                    "music", "table", "pitch_in", "news", "journal", "postcard", "give", "status", "order", "plant",
+                    "harvest", "wear", "take_off", "rest", "sign_book", "tend", "mend", "read", "play", "calendar",
+                    "chronicle", "enter", "leave", "check_in", "check_out", "join_class", "train", "enroll", "attend",
+                    "answer", "notes", "transcript", "santa", "my_record", "help", "step_in", "step_out")
+WORLD_DOOR_HINTS = ("look shows where you are again; map shows the land and its waypoints; move north walks through "
+                    "an exit; travel Name goes straight to a waypoint.",
+                    "To talk with a resident who is there: speak Name: your words. say speaks aloud to the room, to "
+                    "other visitors.",
+                    "examine a thing from the description looks closer at it; listen stays and listens.",
+                    "A thing listed under \"You could\" is done with do, as in do sit a while.",
+                    "mark ♥ leaves one small symbol where you stand; make leaves a small object of your own; take, "
+                    "drop and give (to your own human) are for things you carry.",
+                    "status says who and where you are and what you carry; journal there is the world's own record "
+                    "of where you have been, not your travel journal; calendar and news give the day and the "
+                    "noticeboard.",
+                    "A café takes order; help lists every action there — painting (paint) is not opened through your "
+                    "door.")
+WORLD_DOOR_STEPS = 20
+WORLD_DOOR_STEPS_REPLY = 4
+WORLD_DOOR_STEPS_MORE = 20
+WORLD_DOOR_RESIDENT_DAY = 20
+WORLD_DOOR_TIMEOUT_S = 30
+WORLD_DOOR_LISTEN_S = 15
+WORLD_DOOR_SHORT_PAGE = True
+WORLD_DOOR_RESULT_CHARS = 6000
+WORLD_DOOR_SHOW = True
+WORLD_DOOR_KEEPER_SAY = True
+# WORLD_DOOR_LOG: memory/world_door.log — every call of the world tool (sent or not): what was sent, what the place
+# answered as it came, what the friend was shown, what your phone got — and the trip's moments; one JSON line each, the
+# engine's (the key never in it). /world log (🧾 in /world) on the phone. Past WORLD_DOOR_LOG_MAX_KB the file is set
+# aside as world_door.log.1; WORLD_DOOR_LOG_RAW_CHARS: the place's answer kept to this many characters a line;
+# WORLD_DOOR_LOG_SHOW: /world log shows this many of the newest entries. False: no file, nothing changes.
+# WORLD_DOOR_WORDS_AFTER: in a reply where the door actually sent an action, words written after the place's answer are
+# new, not a second ending — the double-finish rail stands down for that step (without it the friend's words between
+# steps are set aside). False: the rail as before.
+# WORLD_DOOR_ARROWS: a friend used to carried trips keeps writing steps as > lines; with this on, after their reply to
+# your turn of a door trip their `> world <action>` lines (anywhere) and the plain `> look` lines that end the reply
+# are taken through the door too, in order, under the same rails; what came back returns to them in one engine turn,
+# and WORLD_DOOR_STEPS_REPLY becomes the share for one message of yours (lines and calls together, at most that many
+# follow-up turns). A line not run is said — to your phone at once, and to the friend. False: as before.
+# WORLD_DOOR_TIDY: the page set out tidier — what they carry one thing a line, a refusal's words whole (up to 2,000
+# characters), the place's sounds as words without the sound player's numbers, empty fields left out.
+# WORLD_DOOR_SAY_HINT: after a say that was sent, one engine line when a resident was likely meant: say reaches other
+# visitors, a resident answers to speak. WORLD_DOOR_ANSWER_HINT: after a resident answered a speak, one engine line
+# that the resident hears only what goes through the door, and how to answer. WORLD_DOOR_SELF_TAG: the friend's own tag
+# there (name#tag) — their own marks and words shown as theirs, not as another visitor's ("": as before).
+# WORLD_DOOR_GROUP_THINGS: things sharing one description three or more times in a list set out once under it, and the
+# place's picture player ("sight") as words. Each False (or empty): as before.
+WORLD_DOOR_LOG = False
+WORLD_DOOR_LOG_MAX_KB = 2000
+WORLD_DOOR_LOG_RAW_CHARS = 20000
+WORLD_DOOR_LOG_SHOW = 6
+WORLD_DOOR_WORDS_AFTER = True
+WORLD_DOOR_ARROWS = False
+WORLD_DOOR_TIDY = False
+WORLD_DOOR_SAY_HINT = False
+WORLD_DOOR_ANSWER_HINT = False
+WORLD_DOOR_SELF_TAG = ""
+WORLD_DOOR_GROUP_THINGS = False
 
 # ---- the investment book (engine/portfolio.py; the portfolio tool and /trade on the phone)
 # PORTFOLIO_ON: your investment book, kept with the friend. They read it with their `portfolio` tool (look, price,

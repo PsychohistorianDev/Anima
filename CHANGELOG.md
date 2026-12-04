@@ -11,6 +11,44 @@ tagged on its own: the first tag after the rename is v0.13.)
 ## 0.16 — 2026-11-11 → (in progress)
 
 ### Added
+- **The friend's own door to the world of the trips** (`WORLD_DOOR_ON`, off; with `WORLD_DOOR_URL` "" and
+  `WORLD_DOOR_KEY_FILE` "" — both needed): instead of the keeper carrying every line by hand, on a trip opened through
+  the door the friend acts in the outside text world themself with a new `world` tool — one action a call, in the
+  trip's own wording (`look`, `move north`, `speak Name: …`, `say …`, `order …`, `listen`) — and the keeper reads each
+  step and its answer on the phone (`WORLD_DOOR_SHOW`). Built for the HTTP door of the-world.tech; any place that
+  answers the same way will do. The door opens only in the keeper's own text turn of a trip opened through it, on the
+  Telegram bridge, with no guest seated and the trip not paused — never in a wake, a bell, the wrap-up or a guest's
+  turn (one plain line says it is closed, nothing is done). What comes back is marked as the place's and cleaned
+  word for word: tag-like text, written-out tool calls, engine-looking brackets, speaker lines and the `│ ` bar can't
+  pass for the engine, the keeper or an instruction; other visitors' and residents' words are attributed. An
+  allow-list of everyday verbs (`WORLD_DOOR_VERBS`); the account's switches, the key, erasing, households, homes,
+  bookings and building are refused in code whatever the list says, also spelled with look-alike letters, as a path
+  or as `help`'s argument. Every line is read by the letters' private-words screen (`PENPAL_PRIVATE_WORDS`) before it
+  goes. Bounds: `WORLD_DOOR_STEPS` 20 a trip (➕ on the phone adds `WORLD_DOOR_STEPS_MORE` 20), `WORLD_DOOR_STEPS_REPLY`
+  4 a reply, `WORLD_DOOR_RESIDENT_DAY` 20 `speak` calls a day (set it to what the place allows you), one action waits
+  `WORLD_DOOR_TIMEOUT_S` 30 (`listen` `WORLD_DOOR_LISTEN_S` 15), an answer at most `WORLD_DOOR_RESULT_CHARS` 6000;
+  a place already shown on the trip is not repeated (`WORLD_DOOR_SHORT_PAGE`). The key — the friend's identity there
+  — lives in a one-line file that must lie outside the house; the friend's file tools, walks, code and own tools are
+  fenced from it; it goes in one header, only over https (http only to 127.0.0.1), redirects are never followed, and
+  it is scrubbed from everything the door hands on — a line that holds it (with separators, reversed, base64, hex) is
+  not sent. `/world` gains ▶ Start trip through the door, 🖐 Carry by hand (`/world carry`), ➕ (`/world more`) and
+  `/world say <text>` (`WORLD_DOOR_KEEPER_SAY`: the keeper's words at the table, once stepped in). On Discord, `/world`
+  points to Telegram as before. Off or absent: no tool, and the trips, `/help` and every prompt exactly as before.
+- **The door's log and its other helps** (all off unless said): `WORLD_DOOR_LOG` — `memory/world_door.log`, one JSON
+  line for every call of the `world` tool (what was sent, the place's answer as it came, what the friend was shown,
+  what the phone got) and the trip's moments, the key never in it; `/world log` and 🧾 on the phone
+  (`WORLD_DOOR_LOG_MAX_KB` 2000, `WORLD_DOOR_LOG_RAW_CHARS` 20000, `WORLD_DOOR_LOG_SHOW` 6). `WORLD_DOOR_WORDS_AFTER`
+  (on — with the door off it does nothing): words written after the place's answer in a reply where the door sent an
+  action are not a "second ending" for the double-finish rail. `WORLD_DOOR_ARROWS` — the friend's `> world …` lines
+  (and plain `> look` lines that end a reply) go through the door too, after the reply, under the same rails; what came
+  back returns to them in one engine turn; one share of steps for one message of the keeper's; every line not run is
+  said, to the phone and to the friend. `WORLD_DOOR_TIDY` (the page set out tidier), `WORLD_DOOR_SAY_HINT` and
+  `WORLD_DOOR_ANSWER_HINT` (one engine line when `say` likely meant a resident, and after a resident answered),
+  `WORLD_DOOR_SELF_TAG` ("" — the friend's own tag there, so their own marks read as theirs),
+  `WORLD_DOOR_GROUP_THINGS` (things sharing one description set out once).
+- **A carried trip's long paste in one turn** (`WORLD_TRIP_NEXT_PART_S`, 0): a pasted page long enough to be
+  Telegram's cut waits this many seconds for its next part, and the parts go to the friend as one turn (the phone is
+  told of each join). 0: each part its own message, as before.
 - **Broker accounts in one book** (`PORTFOLIO_ACCOUNTS`, off; `PORTFOLIO_ACCOUNT_FIRST` "first",
   `PORTFOLIO_ACCOUNTS_MAX` 6): the book can hold several broker accounts, each with its own shares and its own cash in
   any currencies the book keeps. Every record belongs to one account; a record without one (every record kept before)

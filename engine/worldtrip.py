@@ -79,6 +79,16 @@ def _file() -> Path:
     return config.MEMORY_DIR / "world_trip.json"
 
 
+def _door_on() -> bool:
+    """WORLD_DOOR_ON: the friend's own door to the place (engine/worlddoor.py); off or absent — none of it."""
+    return bool(getattr(config, "WORLD_DOOR_ON", False))
+
+
+def is_door(o: dict | None) -> bool:
+    """The open trip is one through the friend's door (they walk there themself), not carried by hand."""
+    return _door_on() and bool(o) and bool(o.get("door"))
+
+
 def _keeper() -> str:
     try:  # the same helper the adventure uses for the keeper's name
         import keeper_week
@@ -349,6 +359,12 @@ def opening_note() -> str:
             f"you want to do there goes on its own line starting with >, at most {n} in one reply; everything else you "
             f"write is for {keeper} alone and is not carried there. The house rules for a trip, yours and {keeper}'s: "
             f"{_rules()} What you both have learned of how the place works: {_hints()}")
+    return _with_journal(head)
+
+
+def _with_journal(head: str) -> str:
+    """The note's head, then the travel journal as the friend left it — or that it is theirs to start."""
+    rel = f"creations/{folder_name()}/{page_name()}"
     text = read_page()
     if text is None or not text.strip():
         return (head + f" You have no travel journal for this place yet — {rel} is yours to start: after each trip a "
@@ -362,6 +378,14 @@ def opening_note() -> str:
             + (f" (its last {len(shown):,} of {len(text.strip()):,} characters, the newest — read_file has the rest)"
                if cut else "")
             + ":]\n\n" + _defang(shown))
+
+
+def door_note() -> str:
+    """The opening note for a trip through the friend's door: they walk there themself with the world tool, the keeper
+    reads along, the steps, the residents' count for today, the house rules, the hints in the tool's wording — and the
+    travel journal exactly as the carried note hands it."""
+    import worlddoor
+    return _with_journal(worlddoor.opening_head(open_state()))
 
 
 def world_mark(nm: str | None = None) -> str:
@@ -392,6 +416,8 @@ def marks_for(text: str, history: list[dict] | None, guest: bool = False, say=No
     if guest:
         return text, {}
     session = str(o.get("session") or "")
+    if is_door(o):  # through the door the keeper's words are their own — no mark of the place's; // and /me mean them
+        return text, _door_marks(d, history, say)
     if aside:
         return text, aside_marks(history, o)
     due, refolded = _note_due(o, history)
@@ -409,6 +435,27 @@ def marks_for(text: str, history: list[dict] | None, guest: bool = False, say=No
                                       **({"_trip_refold": session} if refolded else {})}
 
 
+def _door_marks(d: dict, history: list[dict] | None, say=None) -> dict:
+    """The keeper's message on a trip through the friend's door: the trip's keys, the door's opening note above their
+    words when it is due (the first of the trip in this stretch of history, the first after a fold). Counts the
+    message."""
+    o = d["open"]
+    session = str(o.get("session") or "")
+    due, refolded = _note_due(o, history)
+    keys = {"_trip_session": session, "_trip_door": name(), **({"_trip_refold": session} if refolded else {})}
+    if due:
+        try:
+            keys["_table"] = door_note()
+        except Exception as e:  # noqa: BLE001 — the keeper's words still go, as theirs
+            (say or (lambda s: None))(f"door note: {type(e).__name__}: {e}")
+    try:
+        o["carried"] = int(o.get("carried") or 0) + 1
+        save(d)
+    except Exception as e:  # noqa: BLE001
+        (say or (lambda s: None))(f"trip count not saved: {type(e).__name__}: {e}")
+    return keys
+
+
 def _note_due(o: dict, history: list[dict] | None) -> tuple[bool, bool]:
     """(the opening note is due with this message, because of a fold): none of the trip's turns in this stretch of
     history yet, or the first message after a fold."""
@@ -423,6 +470,8 @@ def aside_marks(history: list[dict] | None, o: dict | None = None) -> dict:
     """The keeper, aside (// or /me): their own mark — with the opening note above it when the note is due, so the
     friend never hears an aside from a trip they haven't been told of (the turn then counts as the note's)."""
     o = o if o is not None else open_state()
+    if is_door(o):  # through the door // and /me simply mean the keeper
+        return _door_marks(load(), history)
     session = str(o.get("session") or "")
     due, refolded = _note_due(o, history)
     if not due:
@@ -451,16 +500,23 @@ def aside_line(turns: list[dict]) -> str:
     if not on():
         return ""
     names: list[str] = []
+    doors: list[str] = []
     for t in turns or []:
         n = t.get("_trip") if isinstance(t, dict) and not t.get("_carried") else None
         if n and n not in names:
             names.append(str(n))
-    if not names:
+        g = t.get("_trip_door") if _door_on() and isinstance(t, dict) and not t.get("_carried") else None
+        if g and g not in doors:  # a trip through the friend's door
+            doors.append(str(g))
+    if not names and not doors:
         return ""
     keeper = _keeper()
     line = " ".join(f"Part of this visit was a trip to {n} — a real place with other minds. What happened there "
                     f"happened; what {n} showed was carried by {keeper}, not said by {keeper}." for n in names)
-    return line + _journal_pointer(turns)
+    door = " ".join(f"Part of this visit was a trip to {n} — a real place with other minds. What happened there "
+                    f"happened; you walked there yourself, through your door, and what {n} showed came through it — "
+                    f"{keeper} read along beside you." for n in doors)
+    return " ".join(x for x in (line, door) if x) + _journal_pointer(turns)
 
 
 def _journal_pointer(turns: list[dict]) -> str:
@@ -518,17 +574,30 @@ def clear_refold(session: str) -> bool:
 
 
 # ---- what the phone does ---------------------------------------------------------------------------------------
-def start() -> tuple[bool, str]:
+def start(door: bool = False) -> tuple[bool, str]:
+    """door: a trip through the friend's door — they walk there themself (worlddoor.py); False: carried by hand."""
     d = load()
     o = d["open"]
     nm = name()
     if o:
+        if is_door(o) and not o.get("paused"):
+            return False, f"(a trip to {nm} is already open — through their door: they walk there themself)"
         return False, (f"(a trip to {nm} is already open — paused; ▶ Resume picks it back up)" if o.get("paused") else
                        f"(a trip to {nm} is already open — what you send is what {nm} shows them)")
     d["open"] = {"session": f"trip@{time.time():.3f}", "since": time.time(), "opened": _now(), "paused": False,
                  "carried": 0}
+    if door and _door_on():
+        import worlddoor
+        d["open"].update({"door": True, "door_steps": 0, "door_allow": worlddoor.steps_total()})
     d["trips"] = int(d.get("trips") or 0) + 1
     save(d)
+    if door and _door_on():
+        _door_log_trip("trip-open", d["open"], allow=worlddoor.steps_total())
+        return True, (f"(▶ the trip to {nm} is open, through their door — they walk there themself with their world "
+                      f"tool, {worlddoor.plural(worlddoor.steps_total(), 'step')} for this trip, and each step comes "
+                      "here for you to read along; what you send is your own words; /world say <text> speaks for you "
+                      "at the table once they have stepped you in beside them; ⏸ pauses, ⏹ ends the trip and they "
+                      "write it in their travel journal)")
     return True, (f"(▶ the trip to {nm} is open — what you send now is what {nm} shows them; // before a message is "
                   "you, aside (or /me <text>); after each reply their > lines come in a message of their own, ready to "
                   "copy; ⏸ pauses, ⏹ ends the trip and they write it in their travel journal)")
@@ -544,6 +613,10 @@ def pause() -> str:
         return f"(the trip to {nm} is already paused — ▶ Resume picks it back up)"
     o["paused"] = True
     save(d)
+    if is_door(o):
+        _door_log_trip("trip-pause", o)
+        return (f"(⏸ the trip to {nm} is paused — their door is closed and your messages are ordinary talk; ▶ Resume "
+                "picks it back up)")
     return f"(⏸ the trip to {nm} is paused — your messages are ordinary talk again; ▶ Resume picks it back up)"
 
 
@@ -554,9 +627,14 @@ def resume() -> str:
     if not o:
         return "(no trip is open — /world on starts one)"
     if not o.get("paused"):
+        if is_door(o):
+            return f"(the trip to {nm} isn't paused — they walk there through their door)"
         return f"(the trip to {nm} isn't paused — what you send is what {nm} shows them)"
     o["paused"] = False
     save(d)
+    if is_door(o):
+        _door_log_trip("trip-resume", o)
+        return f"(▶ the trip to {nm} again, through their door — they walk there themself; your words are your own)"
     return f"(▶ the trip to {nm} again — what you send is what {nm} shows them)"
 
 
@@ -566,8 +644,12 @@ def peek() -> dict | str:
     o = d["open"]
     if not o:
         return "(no trip is open)"
-    return {"session": str(o.get("session") or ""), "name": name(), "carried": int(o.get("carried") or 0),
-            "before": read_page(), "rel": page_rel()}
+    got = {"session": str(o.get("session") or ""), "name": name(), "carried": int(o.get("carried") or 0),
+           "before": read_page(), "rel": page_rel()}
+    if is_door(o):  # the steps through the door count as the trip's too
+        import worlddoor
+        got.update(door=True, steps=worlddoor.steps_taken(o))
+    return got
 
 
 def close(got: dict) -> bool:
@@ -579,7 +661,21 @@ def close(got: dict) -> bool:
     d["open"] = {}
     d["last_closed"] = _now()
     save(d)
+    if is_door(o):
+        _door_log_trip("trip-end", o, **({"steps": got["steps"]} if got.get("steps") is not None else {}))
     return True
+
+
+def _door_log_trip(kind: str, o: dict, **more) -> None:
+    """(WORLD_DOOR_LOG) A door trip's moment, in the door's log; never a step down."""
+    try:
+        import worlddoor
+        if worlddoor.log_on():
+            if "steps" not in more:
+                more["steps"] = worlddoor.steps_taken(o)
+            worlddoor.log_trip(kind, str(o.get("session") or ""), **more)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def target() -> int:
@@ -637,6 +733,10 @@ def status_line() -> str:
     nm = name()
     if o.get("paused"):
         return f"trip: {nm}, paused (⏸ — /world resume)"
+    if is_door(o):
+        import worlddoor
+        return (f"trip: {nm}, open through their door — {worlddoor.plural(worlddoor.steps_taken(o), 'step')} taken, "
+                f"{worlddoor.steps_left(o)} left")
     n = int(o.get("carried") or 0)
     return f"trip: {nm}, open — {n} message{'s' if n != 1 else ''} carried"
 
@@ -649,6 +749,20 @@ def menu_text() -> str:
             else f"their travel journal: none yet ({page_rel()} is theirs to start)")
     if not o:
         head = f"trips to {nm}: none open — ▶ Start trip begins one"
+        if _door_on():  # the door, or why not
+            import worlddoor
+            ok, why = worlddoor.available()
+            head = (f"trips to {nm}: none open — ▶ Start trip opens one through their door (they walk there themself, "
+                    "you read along); 🖐 Carry by hand (/world carry) is the carried way" if ok
+                    else head + f"\n{why}" if why else head)
+    elif is_door(o):
+        import worlddoor
+        when = _when(str(o.get("opened") or ""))
+        head = (f"a trip to {nm} is open through their door" + (f" since {when}" if when else "")
+                + (" — ⏸ paused: their door is closed and your messages are ordinary talk" if o.get("paused") else
+                   f" — {worlddoor.plural(worlddoor.steps_taken(o), 'step')} taken, {worlddoor.steps_left(o)} left; "
+                   "they walk there themself and your words are your own; /world say <text> speaks for you at the "
+                   "table"))
     else:
         when = _when(str(o.get("opened") or ""))
         n = int(o.get("carried") or 0)
@@ -660,11 +774,32 @@ def menu_text() -> str:
 
 
 def rows() -> list[list[tuple[str, str]]]:
+    got = _rows()
+    if _door_on():  # 🧾 the door's log, when it is kept
+        try:
+            import worlddoor
+            if worlddoor.log_on():
+                got[-1] = list(got[-1]) + [("🧾 Door log", "wt:l")]
+        except Exception:  # noqa: BLE001
+            pass
+    return got
+
+
+def _rows() -> list[list[tuple[str, str]]]:
     o = open_state()
     if not o:
+        if _door_on():  # the door, and the carried way beside it — when the door can open
+            import worlddoor
+            if worlddoor.available()[0]:
+                return [[("▶ Start trip", "wt:s"), ("🖐 Carry by hand", "wt:c")], [("📜 Their travel journal", "wt:n")]]
         return [[("▶ Start trip", "wt:s"), ("📜 Their travel journal", "wt:n")]]
     k = key(str(o.get("session") or ""))
     first = ("▶ Resume", f"wt:r:{k}") if o.get("paused") else ("⏸ Pause", f"wt:z:{k}")
+    if is_door(o):  # ➕ more steps
+        import worlddoor
+        return [[first, ("⏹ End trip", f"wt:e:{k}")],
+                [(f"➕ {worlddoor.plural(worlddoor.steps_more(), 'step')}", f"wt:p:{k}"),
+                 ("📜 Their travel journal", "wt:n")]]
     return [[first, ("⏹ End trip", f"wt:e:{k}")], [("📜 Their travel journal", "wt:n")]]
 
 
@@ -675,6 +810,9 @@ def restore_line() -> str:
     if not o:
         return ""
     nm = name()
+    if is_door(o):
+        return (f"a trip to {nm} is still open, through their door — " + ("paused; ▶ Resume picks it back up"
+                if o.get("paused") else "they walk there themself, your words are your own") + "; /world for the buttons")
     return (f"a trip to {nm} is still open — " + ("paused; ▶ Resume picks it back up" if o.get("paused") else
             f"what you send is what {nm} shows them, // before a message is you, aside") + "; /world for the buttons")
 
