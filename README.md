@@ -2426,7 +2426,30 @@ friend's notes and ledgers — into a folder outside the house for another
 program or person you choose; nothing is read back from it, no price is
 fetched for it, and the friend's code is fenced from it and from the
 analyst's folder. `/trade test` runs the desk wake once now, outside the morning, and reports each step to
-your phone. A holding is valued at
+your phone.
+
+**The alert desk** (`ALERTS_ON`, off by default; needs the book and the
+Telegram bridge): alerts from your chart-alert service, read by the friend.
+To set the road up: make a private Telegram channel; add your house's bot
+and the bot your alert service posts as, both as administrators; put the
+channel's id (a negative number, `-100…`) in `ALERTS_CHANNEL_ID`. Point the
+service's webhook at Telegram's `sendMessage` for that bot —
+`https://api.telegram.org/bot<that bot's token>/sendMessage` — with a body like
+
+    {"chat_id": -1001234567890,
+     "text": "ABCD at 12.34: a breakout over the long base\n#ga1 kind=BRK sym=NASDAQ:ABCD px=12.34 tf=30 test=0"}
+
+The last line is the one the house reads (strict ASCII: `kind`, `sym`
+as EXCHANGE:TICKER, `px`, `tf` the chart's minutes, and optionally `t` the
+bar's time in seconds, `v`, `test=1` for a try-out); the lines above it are
+words for you, shown to the friend only inside a box. For a name the friend
+knows — held, watched, or with a recent research or pool page — inside the
+hours (`ALERTS_HOURS_NY`, `ALERTS_DAYS`, `ALERTS_HOURS_LOCAL`; empty: any
+time), the friend writes a short reading (the case for, the case against,
+their own view) that reaches your chat; the house answers each alert in the
+channel in one line, never with anything of the book. `ALERTS_KIND_WORDS`
+gives your kinds their words on the friend's bell. A guest never sees an
+alert or a reading. `/alerts` shows the day; `/alerts off` and `/alerts on`. A holding is valued at
 its last trade when that is newer than its last close (said, the close beside
 it), everywhere alike. Records are never deleted — ✏️ Fix strikes one
 or corrects a field by a new record that replaces it. Money moved between

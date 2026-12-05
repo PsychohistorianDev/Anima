@@ -141,6 +141,37 @@ tagged on its own: the first tag after the rename is v0.13.)
   no desk wake the copies wait for one of the other moments. The friend's code and their own tools are fenced
   from that folder and from the analyst's (`run_python`, a forged tool, a file hand, a walk through a link) — also
   with the research or pool page on. Off or absent: nothing is written anywhere and nothing else changes.
+- **The alert desk** (`ALERTS_ON`, off; with `ALERTS_CHANNEL_ID` 0 — both needed, and `PORTFOLIO_ON`): an alert
+  from the keeper's chart-alert service is posted by webhook, as a bot, into one private Telegram channel that the
+  house's bot administers; the Telegram bridge then also asks for `channel_post` updates and takes posts from that
+  channel only (another channel's: dropped, one console line). A post whose last line is a strict ASCII machine line —
+  `#ga1 kind=BRK sym=NASDAQ:ABCD px=12.34 tf=30 [t=…] [v=…] [test=0|1]` — is an alert; anything else is the keeper's
+  own words and is let be; a `#ga1` line that fails (a look-alike letter or digit, a token twice, a price of zero…) is
+  answered "(the house could not read this alert's last line — no reading)". Each alert is journalled
+  (`memory/portfolio/alerts.jsonl`: alert, decision, said, reading, failed; the same alert twice is taken once) and
+  decided, the first that applies: a guest seated, paused (`/alerts off`), late (`ALERTS_LATE_MIN` 10), a name the
+  friend doesn't know (`ALERTS_READ_FOR`: held, watched, a research page within `ALERTS_RESEARCH_DAYS` 30, a line in
+  the newest pool page within `ALERTS_POOL_DAYS` 5; US exchanges as written, TASE as `.TA`, more in
+  `ALERTS_EXCHANGES` {}), the hours (`ALERTS_HOURS_NY` "" — a New York window worked out by hand, e.g. "04:00-20:00",
+  on `ALERTS_DAYS` "" = every day; `ALERTS_HOURS_LOCAL` "" by this computer's clock; the house's quiet hours), the
+  keeper's `/quiet`, a game or a trip, the same name read within `ALERTS_NAME_QUIET_MIN` 30, the day's
+  `ALERTS_READ_MAX_DAY` 6 (test alerts count apart). The house answers in the channel, as a reply to the alert, in one
+  line and nothing of the book: "(a reading is on its way — in your chat with <friend>)" or "(no reading — <why>)",
+  " (test)" after a test's. A reading is one engine turn of the friend's in the open visit, as a penpal letter's
+  arrival turn is (a spark's: the keeper's clocks untouched), with at most `ALERTS_TURN_STEPS` 3 tool steps
+  (`one_turn`'s new `max_steps`; after the last the friend is told and a further call is not run); the bell boxes the
+  alert's words (cleaned as the desk cleans outside text, at most `ALERTS_EYE_CHARS` 300), the kinds in the keeper's
+  words (`ALERTS_KIND_WORDS` {} — a kind without words shows as its token), what the book has on the name, the
+  friend's ledger and newest notes, the analyst's page (at most `ALERTS_PAGE_CHARS` 2500), and asks for the case for,
+  the case against and their own view. The reply goes to the keeper's chat, with the desk's figures line when it holds
+  numbers the book didn't give. One alert turn a poll, after the keeper's own messages; alerts waiting ride a
+  `/restart`. A guest never gets one: every request while a guest is seated shows the alert turns set aside
+  (`ALERTS_GUEST_SCRUB`, on; a fault there fails closed — the turns left out whole, each call still with its result);
+  an alert turn is not carried into the next visit. `/alerts` (status, `/alerts off`, `/alerts on`) and its `/help`
+  line only while the desk can run. With `PORTFOLIO_EXPORT`, `alerts/YYYY-MM-DD.txt` in the export folder: each alert,
+  what was decided, and that a reading was written — its words only with `ALERTS_COPY_READINGS` (off). The Discord
+  bridge is untouched (the road is Telegram's). Off or absent: `getUpdates` asks for exactly what it asked before, and
+  `/help`, the tool definitions, every request and the export's README are as before.
 - **The desk also wakes for the watch list** (`PORTFOLIO_DESK_WATCH`, off; needs `PORTFOLIO_WATCH`): a book that holds
   no share had no desk morning at all, though names were watched and the outside source still wrote about them. On,
   with nothing held and at least one name watched, the desk morning comes as for a held book — the window, the days,

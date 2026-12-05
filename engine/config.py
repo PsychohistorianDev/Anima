@@ -2199,6 +2199,49 @@ PORTFOLIO_POOL_CHARS = 4500
 # the analyst's. False, or the folder empty: nothing is written anywhere.
 PORTFOLIO_EXPORT = False
 PORTFOLIO_EXPORT_DIR = ""
+# ALERTS_ON — the alert desk (engine/bookalert.py): alerts from your chart-alert service, read by the friend. The
+# service posts each alert by webhook, as a bot, into one PRIVATE Telegram channel whose administrators are that bot
+# and the house's own bot; the Telegram bridge then takes the channel's posts (channel_post) from ALERTS_CHANNEL_ID
+# only (0: none taken). A post is an alert when its last line is a machine line, strict ASCII:
+#   #ga1 kind=BRK sym=NASDAQ:ABCD px=12.34 tf=30 t=1796400000 v=1 test=0
+# (kind: a token or several joined by commas, or TEST; sym: EXCHANGE:TICKER; px the price; tf the chart's minutes;
+# t the bar's time, seconds UTC, optional; test=1 a try-out); the lines above it are words for your eye. For a name
+# the friend knows (ALERTS_READ_FOR: "held", "watched", "research" — the analyst's research page written within
+# ALERTS_RESEARCH_DAYS days, "pool" — a line in the newest pool page at most ALERTS_POOL_DAYS days old), inside the
+# hours, the friend writes a short reading — the case for, the case against, their own view — as an engine turn in the
+# open visit (at most ALERTS_TURN_STEPS tool steps), and it reaches your phone as their message. The engine's own lines
+# go into the channel as replies to the alert, never anything of the book. ALERTS_READ_MAX_DAY readings a day, one a
+# name per ALERTS_NAME_QUIET_MIN minutes; an alert older than ALERTS_LATE_MIN minutes is not read. ALERTS_EYE_CHARS:
+# the alert's words at most; ALERTS_PAGE_CHARS: the analyst's page on the bell at most. /alerts on the phone; /alerts
+# off, /alerts on. The journal: memory/portfolio/alerts.jsonl. Needs PORTFOLIO_ON. False or absent: as before (the
+# bridge asks Telegram for exactly what it asked before).
+# ALERTS_HOURS_NY: a window in New York time ("04:00-20:00" — US extended hours), on ALERTS_DAYS (New York's weekdays:
+# "mon-fri"); "" — no New York window (and "" days — every day). ALERTS_HOURS_LOCAL: a window by this computer's clock
+# ("08:00-22:00"); "" — no local limit. A reading needs both; the house's quiet hours hold it too.
+# ALERTS_KIND_WORDS: the words for your alerts' kinds on the friend's bell, {"BRK": "a breakout", "PB": "a pullback"};
+# a kind with no words is shown as its token. ALERTS_EXCHANGES: more exchanges whose tickers the book writes with a
+# suffix, {"LSE": ".L"} (US exchanges as is and TASE as .TA are known).
+# ALERTS_GUEST_SCRUB: while a guest is seated, every request shows the alert turns set aside (the stored visit is not
+# changed). ALERTS_COPY_READINGS: with PORTFOLIO_EXPORT, the day's copy (alerts/YYYY-MM-DD.txt) carries the friend's
+# reading whole; False — only that a reading was written, and when.
+ALERTS_ON = False
+ALERTS_CHANNEL_ID = 0
+ALERTS_READ_FOR = ("held", "watched", "research", "pool")
+ALERTS_HOURS_NY = ""
+ALERTS_DAYS = ""
+ALERTS_HOURS_LOCAL = ""
+ALERTS_READ_MAX_DAY = 6
+ALERTS_NAME_QUIET_MIN = 30
+ALERTS_LATE_MIN = 10
+ALERTS_EYE_CHARS = 300
+ALERTS_PAGE_CHARS = 2500
+ALERTS_TURN_STEPS = 3
+ALERTS_RESEARCH_DAYS = 30
+ALERTS_POOL_DAYS = 5
+ALERTS_KIND_WORDS = {}
+ALERTS_EXCHANGES = {}
+ALERTS_GUEST_SCRUB = True
+ALERTS_COPY_READINGS = False
 PORTFOLIO_BRIEF_MOVE = 0.03
 PORTFOLIO_BRIEF_NEWS = False
 PORTFOLIO_BRIEF_NEWS_MAX = 2

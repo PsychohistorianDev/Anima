@@ -225,6 +225,14 @@ if getattr(config, "PORTFOLIO_ON", False):
     if getattr(config, "PORTFOLIO_WATCH", False):  # the watch list
         HELP_PHONE += ("/watch — the watch list: the names you and " + chat.friend_name() + " are considering, their facts, "
                        "the notes; alerts at the close\n")
+    if getattr(config, "ALERTS_ON", False):  # the alert desk (bookalert.py) — only when it can run: a channel set
+        try:
+            _alerts_chan = int(getattr(config, "ALERTS_CHANNEL_ID", 0) or 0) if not isinstance(
+                getattr(config, "ALERTS_CHANNEL_ID", 0), bool) else 0
+        except (TypeError, ValueError):
+            _alerts_chan = 0
+        if _alerts_chan:
+            HELP_PHONE += "/alerts — the alert desk: what came in today; /alerts off, /alerts on\n"
     if str(getattr(config, "PORTFOLIO_DESK_WAKE", "") or "").strip():  # the desk (bookdesk.py), when its times are real
         try:
             import bookdesk as _bd
@@ -527,6 +535,17 @@ def join_batches(updates: list, chat_id: int, gap_s: float, cap: int, tail: dict
     return out, new_tail
 
 
+def _alerts_can_run() -> bool:
+    """ALERTS_ON: the alert desk can run — the knob, the book on, a channel set; /help and /alerts only then."""
+    if not (getattr(config, "ALERTS_ON", False) and getattr(config, "PORTFOLIO_ON", False)):
+        return False
+    v = getattr(config, "ALERTS_CHANNEL_ID", 0)
+    try:
+        return not isinstance(v, bool) and int(v or 0) != 0
+    except (TypeError, ValueError):
+        return False
+
+
 def _pp_turn(guest: str | None) -> None:
     """Whose turn begins ("" — the keeper's; a guest's name) or that it ended (None), for a penpal's letter in
     pictures (penpal.turn_mark): a guest's turn can't write one out. Never takes a turn down."""
@@ -690,6 +709,20 @@ class Bridge:
             print(f"  (couldn't read the guest's seat: {e})", flush=True)
             return ""
 
+    def _allowed(self) -> list:
+        """ALERTS_ON: what every getUpdates asks Telegram for — the keeper's messages and the buttons, and, with the alert
+        desk on and its channel set, the channel's posts. With the knob off or absent: exactly as before. One list for
+        every getUpdates: Telegram keeps the last one asked for, and drops what it leaves out."""
+        ask = dict(allowed_updates=["message", "callback_query"])  # the keeper's words and the room's buttons
+        if getattr(config, "ALERTS_ON", False):
+            try:
+                import bookalert
+                if bookalert.wants_posts():
+                    ask["allowed_updates"] = ask["allowed_updates"] + ["channel_post"]
+            except Exception as e:  # noqa: BLE001 — never the poll down: asked as before
+                _say(f"(the alert desk: {type(e).__name__}: {e})")
+        return ask["allowed_updates"]
+
     def _updates_guard(self):
         """TURN_STOP: around every getUpdates: the lock the /stop watcher takes too, so Telegram never sees two
         at once (it answers 409). With the knob off: nothing."""
@@ -717,6 +750,10 @@ class Bridge:
             "show_tools": self.show_tools, "show_tokens": self.show_tokens, "show_attempts": self.show_attempts,
             "voice_all": self.voice_all, "stashed": time.time(),
         }
+        if getattr(config, "ALERTS_ON", False):  # the alert desk's unfinished posts ride through the restart
+            held_alerts = self._alerts_stash()
+            if held_alerts:
+                state["alerts"] = held_alerts
         RESUME_FILE.write_text(json.dumps(state), encoding="utf-8")
 
     def resume(self) -> str:
@@ -782,6 +819,10 @@ class Bridge:
         self.last_activity = float(state.get("last_activity") or time.time())
         self.last_word = float(state.get("last_word") or self.last_activity)
         self.offset = int(state.get("offset") or 0)
+        if getattr(config, "ALERTS_ON", False) and state.get("alerts"):
+            n_alerts = self._alerts_unstash(state.get("alerts"))  # taken at the first poll
+            if n_alerts:
+                _say(f"(the alert desk: {n_alerts} alert(s) from before the restart, taken at the first poll)")
         for k in ("show_thinking", "show_tools", "show_tokens", "show_attempts", "voice_all"):
             if k in state:
                 setattr(self, k, bool(state[k]))
@@ -927,10 +968,14 @@ class Bridge:
             wait_s = self._pp_turn_wait(wait_s)
         if getattr(self, "_trip_part", None):  # a held part of the place's paste: the poll waits no longer than it
             wait_s = int(min(wait_s, max(1, math.ceil(_trip_next_part_s() - (time.time() - float(self._trip_part["t"]))))))
+        if getattr(config, "ALERTS_ON", False) and getattr(self, "_alert_wait", None):
+            wait_s = int(min(wait_s, 2))  # alerts wait for their turn: the next poll soon
         with self._updates_guard():  # TURN_STOP: never at once with the /stop watcher
             self._asked_offset = max(self._asked_offset, int(self.offset or 0))  # what Telegram now holds confirmed
             updates = list(self.api("getUpdates", patience=wait_s + 15, offset=self.offset,
-                                    timeout=wait_s, allowed_updates=["message", "callback_query"]) or [])  # the room's buttons
+                                    timeout=wait_s, allowed_updates=self._allowed()) or [])  # the room's buttons
+        if getattr(config, "ALERTS_ON", False):
+            updates = self._alerts_split(updates)  # the channel's posts set apart: the keeper's messages go on as ever
         updates = self._split_wait(updates)
         batching = bool(getattr(config, "TELEGRAM_BATCH_PHOTOS", False))
         if batching:  # a poll that ends on a photo: the rest of what was sent with it is looked for, briefly — and a
@@ -963,10 +1008,21 @@ class Bridge:
             if not updates or not _cut_bubble(updates[-1]):
                 break
             wait = int(getattr(config, "TELEGRAM_SPLIT_WAIT_S", SPLIT_WAIT_S) or 0)
+            if getattr(config, "ALERTS_ON", False):  # past a channel post set apart too, so the wait is a wait
+                top = max([int(u.get("update_id", 0)) for u in updates] + [int(getattr(self, "_alert_top", 0) or 0)])
+                with self._updates_guard():
+                    self._asked_offset = max(self._asked_offset, top + 1)
+                    more = self.api("getUpdates", patience=wait + 15, timeout=wait, offset=top + 1,
+                                    allowed_updates=self._allowed())
+                if not more:
+                    break
+                more = self._alerts_split(list(more))
+                updates.extend(more)
+                continue
             with self._updates_guard():  # TURN_STOP
                 self._asked_offset = max(self._asked_offset, max(int(u.get("update_id", 0)) for u in updates) + 1)
                 more = self.api("getUpdates", patience=wait + 15, timeout=wait,
-                                offset=max(int(u.get("update_id", 0)) for u in updates) + 1, allowed_updates=["message", "callback_query"])
+                                offset=max(int(u.get("update_id", 0)) for u in updates) + 1, allowed_updates=self._allowed())
             if not more:
                 break
             updates.extend(more)
@@ -993,12 +1049,14 @@ class Bridge:
                 with self._updates_guard():  # TURN_STOP
                     self._asked_offset = max(self._asked_offset, int(self.offset or 0))
                     again = self.api("getUpdates", patience=15, offset=self.offset, timeout=0,
-                                     allowed_updates=["message", "callback_query"]) or []
+                                     allowed_updates=self._allowed()) or []
             except Exception as e:  # noqa: BLE001 — what is in hand goes on
                 _say(f"(the rest of the pictures: no road — {type(e).__name__}; going on with what came)")
                 break
             top = max(int(u.get("update_id", 0)) for u in updates)
             more = sorted((u for u in again if int(u.get("update_id", 0)) > top), key=lambda u: int(u.get("update_id", 0)))
+            if getattr(config, "ALERTS_ON", False):
+                more = self._alerts_split(more)  # a channel post is never a picture of the keeper's: set apart
             if not more:
                 break
             updates.extend(more)
@@ -1011,7 +1069,7 @@ class Bridge:
         try:
             with self._updates_guard():  # TURN_STOP
                 self._asked_offset = max(self._asked_offset, int(self.offset or 0))
-                self.api("getUpdates", patience=10, offset=self.offset, timeout=0, allowed_updates=["message", "callback_query"])
+                self.api("getUpdates", patience=10, offset=self.offset, timeout=0, allowed_updates=self._allowed())
         except Exception:  # noqa: BLE001 — the next poll confirms it anyway
             pass
 
@@ -1286,7 +1344,7 @@ class Bridge:
         return f"Intense is on — {note}" if note else ""
 
     def turn(self, text: str, extra_moment: str = "", as_keeper: bool = False, spark: bool = False,
-             marks: dict | None = None, door: bool = False) -> None:
+             marks: dict | None = None, door: bool = False, max_steps: int | None = None) -> None:
         """Run one turn and send back whatever the parlor would have shown. as_keeper: this message is not the
         guest's (/me, the stone's log) — no guest line, whoever is seated. door (WORLD_DOOR_ON): the keeper's own turn
         of a trip through the friend's door — the one turn the door opens in."""
@@ -1343,6 +1401,7 @@ class Bridge:
                                           on_event=lambda k, p: events.append((k, p)),
                                           mode=self.TAG, extra_moment=extra_moment,
                                           guest="" if as_keeper else self.guest_label(), spark=spark, marks=marks,
+                                          **({"max_steps": max_steps} if max_steps else {}),  # the alert desk's bound
                                           **({"think_retries": 0, "think_remind": False} if spark and not self._spark_thinks()
                                              else {"think_retries": int(getattr(config, "PRESENCE_THINK_RETRIES", 3) or 0),
                                                    "think_any_depth": True} if spark
@@ -2409,7 +2468,7 @@ class Bridge:
                 if self._updates_lock.acquire(blocking=False):
                     try:  # held until what was seen is noted: no other turn's watcher looks in between
                         ups = list(self.api("getUpdates", patience=15, offset=self._asked_offset or None, timeout=0,
-                                            allowed_updates=["message", "callback_query"]) or [])
+                                            allowed_updates=self._allowed()) or [])
                         seen = self._held_upto
                         with mine["lock"]:  # never after its turn's end: a /stop seen too late is the poll's
                             for u in ups:
@@ -2513,6 +2572,13 @@ class Bridge:
         if sender != self.chat_id:
             return  # silence for everyone else — not even a "no"
         edited = not update.get("message")  # an edited message is never a letter's part
+        if (getattr(config, "ALERTS_ON", False) and getattr(config, "PORTFOLIO_ON", False) and not edited
+                and self._alerts_cmd(text) and _alerts_can_run()):
+            try:  # /alerts — the alert desk: the engine's, never the friend's; always answered here
+                self.alerts_take(text)
+            except Exception as e:  # noqa: BLE001
+                _say(f"alerts: {type(e).__name__}: {e}")
+            return
         if getattr(config, "PORTFOLIO_ON", False) and not edited:
             try:  # /trade, /book, and a reply to the book's own prompt: the engine's, never the friend's
                 if self.trade_take(msg, text):
@@ -6082,6 +6148,418 @@ class Bridge:
             return 0
 
 
+    # ---- ALERTS_ON: the alert desk — the keeper's chart alerts through a Telegram channel, the friend's short reading
+    # (bookalert.py). The channel's posts are set apart from what the poll hands over the moment Telegram gives them
+    # (_alerts_split), so the keeper's messages — their order, their offsets, the album and long-paste waits, /stop — go
+    # exactly as before. After the keeper's messages of the poll, the posts are taken in the order they came (journalled,
+    # and a post not to be read answered in the channel at once); those to be read wait in _alert_wait, and AT MOST ONE
+    # alert turn runs a poll — each decided again just before it (/alerts off, a guest, late by now, the hours, the
+    # count), so every poll hands the keeper's own messages over first. What waits rides through /restart in the stash. Every step here is contained: a fault is
+    # one console line, the alert journalled "failed", "(no reading — the house tripped on it)" in the channel — never
+    # under a reading that already went.
+    def _alert_init(self) -> None:
+        if not hasattr(self, "_alert_q"):
+            self._alert_q, self._alert_ids, self._alert_top = [], [], 0
+        if not hasattr(self, "_alert_wait"):
+            self._alert_wait = []
+
+    def _alerts_split(self, updates: list) -> list:
+        """The channel's posts taken out of what Telegram handed over and queued (each once, by its update id); the rest —
+        the keeper's messages and the buttons — returned as they came. A fault: every channel post set apart
+        by the simplest test (the take checks its channel, the journal a second copy); only if even that fails, the
+        updates as they came."""
+        try:
+            self._alert_init()
+            out = []
+            for u in updates:
+                if isinstance(u, dict) and "channel_post" in u:
+                    uid = int(u.get("update_id", 0) or 0)
+                    self._alert_top = max(int(self._alert_top or 0), uid)
+                    if uid not in self._alert_ids:
+                        self._alert_ids.append(uid)
+                        self._alert_q.append(u)
+                    del self._alert_ids[:-200]
+                    continue
+                out.append(u)
+            return out
+        except Exception as e:  # noqa: BLE001 — never the poll down
+            _say(f"(the alert desk: {type(e).__name__}: {e} — the channel's posts set apart the plain way)")
+            try:
+                q = self.__dict__.get("_alert_q")
+                if not isinstance(q, list):
+                    q = self._alert_q = []
+                out = []
+                for u in updates:
+                    if isinstance(u, dict) and "channel_post" in u:
+                        q.append(u)
+                        continue
+                    out.append(u)
+                return out
+            except Exception:  # noqa: BLE001
+                return updates
+
+    def alerts_tick(self) -> None:
+        """The queued posts taken (journalled, decided; a post not read answered in the channel at once) in the order they
+        came, the offset moved past each; then at most one alert turn this poll — the alerts let go before it are
+        answered on the way. Never raises."""
+        try:
+            self._alert_init()
+            q, self._alert_q = list(self._alert_q or []), []
+            q.sort(key=lambda u: int(u.get("update_id", 0) or 0))
+            seen, qq = set(), []
+            for u in q:
+                k = int(u.get("update_id", 0) or 0)
+                if k not in seen:
+                    seen.add(k)
+                    qq.append(u)
+        except Exception as e:  # noqa: BLE001
+            _say(f"(the alert desk: {type(e).__name__}: {e})")
+            return
+        for u in qq:
+            try:
+                job = self._alert_take(u)
+                if job:
+                    self._alert_wait.append(job)
+            except Exception as e:  # noqa: BLE001
+                self._alert_trip(u, e)
+            finally:
+                try:
+                    self.offset = max(self.offset, int(u.get("update_id", 0) or 0) + 1)
+                except Exception:  # noqa: BLE001
+                    pass
+        while True:
+            try:
+                if not self._alert_wait:
+                    return
+                job = self._alert_wait[0]
+            except Exception as e:  # noqa: BLE001
+                _say(f"(the alert desk: {type(e).__name__}: {e})")
+                return
+            try:
+                got = self._alert_turn(job)
+            except Exception as e:  # noqa: BLE001
+                got = "ran"
+                self._alert_trip(job.get("u") or {}, e, job)
+            if got == "wait":
+                return  # a wake or a turn of the keeper's in flight: tried again at the next poll
+            try:
+                if self._alert_wait and self._alert_wait[0] is job:
+                    self._alert_wait.pop(0)
+            except Exception:  # noqa: BLE001
+                self._alert_wait = []
+            if got == "ran":
+                return  # one alert turn a poll: the keeper's messages first, always
+
+    def _alert_guest(self) -> bool:
+        """A guest seated here or at any door, or a guest's turn in flight (tools._guest_seated's two tests)."""
+        if self.guest:
+            return True
+        try:
+            return bool(tools._guest_seated())
+        except Exception:  # noqa: BLE001
+            return True
+
+    def _alert_gates(self) -> tuple[bool, bool, bool]:
+        """What every other engine turn of the friend's checks (the penpal arrival turn): the night's quiet hours, the
+        keeper's /quiet, a game or a trip in play — (night, hold, playing). A check that fails counts as held."""
+        try:
+            night = bool(self.quiet_now())
+        except Exception:  # noqa: BLE001
+            night = True
+        try:
+            import outbox
+            hold = bool(outbox.hold_active())
+        except Exception:  # noqa: BLE001
+            hold = True
+        try:
+            import gameguard
+            playing = bool(gameguard.playing()[0]) or bool(self._trip_live())
+            if not playing and getattr(config, "ADVENTURES_ON", False):
+                import adventure
+                st = adventure.open_state()
+                playing = bool(st) and not st.get("paused")
+        except Exception:  # noqa: BLE001
+            playing = True
+        return night, hold, playing
+
+    def _alert_waits(self) -> bool:
+        """A wake in flight or a turn of the keeper's on another thread: the alert stays queued (the penpal precedent)."""
+        try:
+            import presence
+            return bool(self.lock.locked() or presence.waking())
+        except Exception:  # noqa: BLE001
+            return True
+
+    def _alert_say(self, chat_id: int, mid, line: str, aid: str = "", day: str = "") -> bool:
+        """One engine line into the channel, as a reply to the alert's own post — never anywhere else."""
+        import bookalert
+        try:
+            self.api("sendMessage", chat_id=chat_id, text=line, reply_to_message_id=mid)
+        except Exception as e:  # noqa: BLE001
+            _say(f"(the alert desk: the line didn't reach the channel — {type(e).__name__}: {e})")
+            return False
+        if aid:
+            bookalert.note("said", aid, day, where="channel", text=line)
+        return True
+
+    def _alert_trip(self, u: dict, e: Exception, job: dict | None = None) -> None:
+        """A fault in the alert desk: one console line (the only place the fault's own words go), the alert journalled
+        "failed", the tripped line in the channel — unless the reading already went: then the console only.
+        Never raises."""
+        try:
+            _say(f"(the alert desk tripped — {type(e).__name__}: {e})")
+        except Exception:  # noqa: BLE001
+            pass
+        if job and job.get("sent"):
+            return
+        try:
+            import bookalert
+            post = (u or {}).get("channel_post") or {}
+            cid = int((post.get("chat") or {}).get("id") or 0)
+            if not cid or cid != bookalert.channel_id():
+                return
+            aid = bookalert.alert_id(cid, post.get("message_id"))
+            day = (job or {}).get("day") or bookalert.now().date().isoformat()
+            try:  # the line in the channel first: a journal that can't be written never keeps it from the keeper
+                self.api("sendMessage", chat_id=cid, text=bookalert.TRIPPED, reply_to_message_id=post.get("message_id"))
+                went = True
+            except Exception as e3:  # noqa: BLE001
+                went = False
+                _say(f"(the alert desk: the line didn't reach the channel — {type(e3).__name__}: {e3})")
+            bookalert.note("failed", aid, day, tripped=True, why="the house tripped on it")
+            if went:
+                bookalert.note("said", aid, day, where="channel", text=bookalert.TRIPPED)
+        except Exception as e2:  # noqa: BLE001
+            try:
+                _say(f"(the alert desk: {type(e2).__name__}: {e2})")
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _alert_take(self, u: dict) -> dict | None:
+        """One post: from the alert channel and an alert (a #ga1 line), not taken before — journalled and decided
+        (the journal read once); one not to be read answered in the channel now. Returns the alert waiting for its turn
+        when it is to be read, else None."""
+        import bookalert
+        post = u.get("channel_post") or {}
+        cid = int((post.get("chat") or {}).get("id") or 0)
+        if not bookalert.wants_posts() or cid != bookalert.channel_id():
+            _say(f"(a post from another channel was dropped — chat {cid})")
+            return None
+        if not self.chat_id:
+            _say("(an alert came before the phone was paired — let go)")
+            return None
+        a = bookalert.parse(post.get("text") or post.get("caption") or "")
+        if a is None:
+            return None  # the keeper's own words in the channel: not an alert
+        es = bookalert.entries()
+        mid = post.get("message_id")
+        aid = bookalert.alert_id(cid, mid)
+        taken = time.time()
+        day = bookalert.now().date().isoformat()
+        posted = float(post.get("date") or 0)
+        if "bad" in a:
+            if bookalert.taken_before(aid, {}, es):
+                return None
+            bookalert.note("alert", aid, day, unreadable=True, why=a["bad"], line=bookalert.clean_line(a.get("line")),
+                           posted=posted, msg=mid)
+            self._alert_say(cid, mid, bookalert.UNREADABLE, aid, day)
+            return None
+        if a.get("t") is not None and (abs(taken - int(a["t"])) > bookalert.BAR_FAR_S or int(a["t"]) - posted > 60):
+            a["t"] = None  # a bar time a day or more away, or in the future of the post: none
+        if bookalert.taken_before(aid, a, es):
+            _say(f"(the same alert again — {a['sym']}; taken once)")
+            return None
+        a["eye"] = bookalert.clean_eye(a.pop("eye_raw", ""))
+        book = bookalert.book_symbol(a["sym"])
+        if not bookalert.note("alert", aid, day, posted=posted, msg=mid, kind=a["kind"], kinds=a["kinds"], sym=a["sym"],
+                              book=book, px=a["px"], px_said=a["px_said"], tf=a["tf"], t_bar=a["t"], v=a["v"],
+                              test=a["test"], eye=a["eye"], line=bookalert.clean_line(a["line"])):
+            raise OSError("the alert desk's journal could not be written")
+        night, hold, playing = self._alert_gates()
+        why, words = bookalert.decide(a, posted, taken, self._alert_guest(), night, hold, playing, es)
+        _say(f"an alert: {a['sym']} {a['kind']} — " + ("to be read" if not why else f"no reading ({why})"))
+        if why:
+            ticker = (bookalert.resolve(book) if book else "") or a["sym"].partition(":")[2]
+            bookalert.note("decision", aid, day, read=False, why=why, said=words, book=ticker, test=a["test"])
+            self._alert_say(cid, mid, bookalert.channel_line(words, a["test"]), aid, day)
+            return None
+        return {"u": u, "a": a, "aid": aid, "day": day, "posted": posted, "taken": taken, "how": words, "cid": cid,
+                "mid": mid}
+
+    @staticmethod
+    def _alert_engine_line(reply, turns: list | None = None) -> bool:
+        """A turn's result that is the engine's, not the friend's words: no words, the window's line or the tools' lost
+        line, the held-call rail's — or turn()'s stand-in of the friend's tool lines, known by where it comes from: only
+        when the turn ended in "(…)" (the last of the friend's words in the turn), never by its shape — a reading written
+        as "· " bullets is the friend's."""
+        r = str(reply or "").strip()
+        if not r or r == "(…)":
+            return True
+        try:
+            held_head = chat.held_end_phone("\x00", "\x00").split("\x00")[0]
+        except Exception:  # noqa: BLE001
+            held_head = ""
+        heads = ["(I got lost in my tools", "(my window is full", held_head]
+        if any(h and r.startswith(h) for h in heads):
+            return True
+        mine = [str(t.get("content") or "") for t in (turns or []) if isinstance(t, dict) and t.get("role") == "assistant"]
+        if not mine or mine[-1].strip() != "(…)":
+            return False
+        return r not in "\n".join(mine)
+
+    def _alert_turn(self, job: dict) -> str:
+        """An alert to be read, at its turn: "wait" (a wake or a turn of the keeper's in flight — tried at the next poll),
+        "done" (decided again just now: no reading, said in the channel), or "ran" (the friend's turn: the bell as an
+        engine turn in the open visit, as a penpal's arrival turn is — spark=True, as_keeper, tools.SPARK_TICK, the line
+        marked the engine's after it — at most ALERTS_TURN_STEPS tool steps; the reply to the keeper's phone by the
+        spark's road, the figures line after it; a "reading" line only for the friend's own words)."""
+        import bookalert
+        import bookdesk
+        a, aid = job["a"], job["aid"]
+        late = bookalert._int_knob("ALERTS_LATE_MIN", 10, 0)
+        if self._alert_waits() and time.time() - float(job.get("posted") or 0) <= late * 60:
+            return "wait"  # a wake holds it only until it is late: then it is answered at once, below
+        day = bookalert.now().date().isoformat()
+        es = bookalert.entries()
+        night, hold, playing = self._alert_gates()
+        now_t = time.time()
+        why, words = bookalert.decide(a, job["posted"], now_t, self._alert_guest(), night, hold, playing, es)
+        book = bookalert.book_symbol(a["sym"])
+        ticker = (bookalert.resolve(book) if book else "") or a["sym"].partition(":")[2]
+        bookalert.note("decision", aid, day, read=not why, why=why or "read", said=words if why else "",
+                       how="" if why else words, book=ticker, test=a["test"])
+        if why:
+            self._alert_say(job["cid"], job["mid"], bookalert.channel_line(words, a["test"]), aid, day)
+            return "done"
+        self._alert_say(job["cid"], job["mid"], bookalert.channel_line("", a["test"]), aid, day)
+        text = bookalert.bell(a, words, job["posted"], now_t)
+        steps = bookalert._int_knob("ALERTS_TURN_STEPS", 3, 1)
+        got: list = []
+        had = "_send_spark" in self.__dict__
+        prev = self.__dict__.get("_send_spark")
+        road = self._send_spark
+
+        def _caught(reply, _road=road):
+            got.append(reply)
+            job["sent"] = True
+            return _road(reply)
+        self._send_spark = _caught
+        _say(f"an alert: a turn of theirs ({a['sym']})")
+        tools.SPARK_TICK = True
+        try:
+            self.turn(text, as_keeper=True, spark=True, marks={"_alert": aid}, max_steps=steps)
+        finally:
+            tools.SPARK_TICK = False
+            if had:
+                self._send_spark = prev
+            else:
+                self.__dict__.pop("_send_spark", None)
+            try:  # whatever happened in it: what came after its bell is the alert's (the guest view, the carry)
+                k = next((i for i in range(len(self.history) - 1, -1, -1)
+                          if isinstance(self.history[i], dict) and self.history[i].get("_alert") == aid), None)
+                for t in (self.history[k + 1:] if k is not None else []):
+                    if isinstance(t, dict) and not t.get("_alert"):
+                        t["_alert_part"] = aid
+            except Exception:  # noqa: BLE001
+                pass
+        mine = next((t for t in reversed(self.history) if t.get("role") == "user" and t.get("_alert") == aid), None)
+        if mine is not None:  # the line is the engine's, not the keeper's
+            mine["_engine"] = mine["_spark"] = True
+        at = next((j for j in range(len(self.history) - 1, -1, -1) if self.history[j] is mine), -1)
+        ran = at >= 0 and any(t.get("role") == "assistant" for t in self.history[at + 1:])
+        if not ran:
+            if mine is not None and self.history and self.history[-1] is mine:
+                self.history.pop()  # nor its line, when it is still the last thing in the visit
+            bookalert.note("failed", aid, day, why="the brain was away, or something stopped the turn before an answer")
+            self._checkpoint()
+            return "ran"
+        for t in self.history[at + 1:]:
+            t["_alert_part"] = aid  # the turn's steps and words: what a guest's view sets aside
+        stopped = any(t.get("_stopped") for t in self.history[at + 1:])
+        reply = got[0] if got else None
+        if stopped:
+            bookalert.note("failed", aid, day, why="stopped from the phone")
+        elif reply is None or self._alert_engine_line(reply, self.history[at + 1:]):
+            bookalert.note("failed", aid, day, why="the turn ended on an engine line, not the friend's words")
+        else:
+            try:
+                found = bookalert.figures(str(reply), text)
+                if found:
+                    self._try_send(f"({bookdesk.figures_line(found)})", markdown=False)
+            except Exception as e:  # noqa: BLE001 — the reading went: it stands
+                found = []
+                _say(f"(the alert desk: the figures check tripped — {type(e).__name__}: {e})")
+            try:
+                bookalert.note("reading", aid, day, text=str(reply), figures=found, book=ticker, test=a["test"])
+                bookalert.note("said", aid, day, where="phone", text=str(reply))
+            except Exception as e:  # noqa: BLE001
+                _say(f"(the alert desk: the journal tripped after the reading — {type(e).__name__}: {e})")
+        self._checkpoint()
+        return "ran"
+
+    @staticmethod
+    def _alerts_cmd(text: str) -> bool:
+        low = str(text or "").strip().lower()
+        return low == "/alerts" or low.startswith("/alerts ") or low.startswith("/alerts@")
+
+    def alerts_take(self, text: str) -> bool:
+        """/alerts — how the desk stands, the last five alerts; /alerts off, /alerts on. The keeper's own chat only: with a
+        guest seated, the book's closed line. Always answered here, whatever is wrong: never raises."""
+        if not self._alerts_cmd(text):
+            return False
+        try:
+            import bookalert
+            low = str(text or "").strip().lower()
+            if self._tr_guest():
+                self._tr_send(self._tr_closed())
+                return True
+            arg = low.split()[1] if len(low.split()) > 1 else ""
+            if arg == "off":
+                self._tr_send("(the alert desk is paused — alerts are still kept, none is read; /alerts on to read again)"
+                              if bookalert.set_paused(True) else "(the book is busy — nothing changed, try again)")
+            elif arg == "on":
+                self._tr_send("(the alert desk is on — the next alert in the reading hours is read)"
+                              if bookalert.set_paused(False) else "(the book is busy — nothing changed, try again)")
+            elif arg:
+                self._tr_send("(/alerts alone shows how the desk stands; /alerts off, /alerts on)")
+            else:
+                self._tr_send(bookalert.status())
+        except Exception as e:  # noqa: BLE001
+            _say(f"(the alert desk: /alerts — {type(e).__name__}: {e})")
+            try:
+                self._tr_send("(/alerts: the house tripped on it — try again in a moment)")
+            except Exception:  # noqa: BLE001
+                pass
+        return True
+
+    def _alerts_stash(self) -> dict | None:
+        """What the alert desk holds and hasn't finished — posts set apart, alerts waiting for their turn — for
+        the stash, so /restart loses none (its offset may already be past them). None when there is nothing."""
+        try:
+            q = list(getattr(self, "_alert_q", None) or [])
+            w = [{k: v for k, v in j.items() if k != "sent"} for j in (getattr(self, "_alert_wait", None) or [])]
+            if not q and not w:
+                return None
+            return {"q": q, "wait": w, "ids": list(getattr(self, "_alert_ids", None) or [])[-200:],
+                    "top": int(getattr(self, "_alert_top", 0) or 0)}
+        except Exception as e:  # noqa: BLE001
+            _say(f"(the alert desk: the stash — {type(e).__name__}: {e})")
+            return None
+
+    def _alerts_unstash(self, d) -> int:
+        try:
+            if not isinstance(d, dict):
+                return 0
+            self._alert_init()
+            self._alert_q.extend(x for x in (d.get("q") or []) if isinstance(x, dict))
+            self._alert_wait.extend(x for x in (d.get("wait") or []) if isinstance(x, dict) and x.get("a"))
+            self._alert_ids.extend(int(x) for x in (d.get("ids") or []))
+            self._alert_top = max(int(self._alert_top or 0), int(d.get("top") or 0))
+            return len(self._alert_q) + len(self._alert_wait)
+        except Exception as e:  # noqa: BLE001
+            _say(f"(the alert desk: the resume — {type(e).__name__}: {e})")
+            return 0
+
     # ---- PORTFOLIO_ON: /trade — the keeper's investment book on the phone ------------------------------------------
     # All of it the engine's: no turn of the friend's, nothing in their history or transcript, no brain call, the
     # pause's clock untouched. One flow at a time (self._trade); a typed answer is taken only as a reply to the flow's
@@ -9075,6 +9553,8 @@ class Bridge:
             n += 1
             if self.restart_requested:
                 return n  # nothing more this poll; the loop hands over
+        if getattr(config, "ALERTS_ON", False) and (getattr(self, "_alert_q", None) or getattr(self, "_alert_wait", None)):
+            self.alerts_tick()  # the alert desk: after the keeper's messages, in the order they came; one turn a poll
         if getattr(self, "_trip_part", None):
             self.trip_part_due()
         self.deliver_undelivered()

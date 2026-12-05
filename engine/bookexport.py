@@ -16,6 +16,8 @@ house was doing.
                                when and for whom
     watch.txt                  the watch list as kept, with the last price the house has for each name and its date
     desk/YYYY-MM-DD.txt        a desk morning as it went to the keeper's phone, each part with the time it went
+    alerts/YYYY-MM-DD.txt      the alert desk's day (ALERTS_ON): each alert, what was decided, and that a reading was
+                               written (its words only with ALERTS_COPY_READINGS) — bookalert makes the text
     names/index.txt            the friend's pages on the names: held, watched or neither now; the files, sizes, when copied
     names/<folder>/ledger.md   the friend's ledger, byte for byte
     names/<folder>/notes.md    the friend's dated notes, their words exactly as written
@@ -226,7 +228,7 @@ def _sweep(d: Path) -> None:
                         if x.is_symlink() or _junction(Path(x.path)):
                             continue
                         if x.is_dir(follow_symlinks=False):
-                            if cur == d and x.name in ("desk", "names") or cur.name == "names" and _FOLDER.fullmatch(x.name):
+                            if cur == d and x.name in ("desk", "names", "alerts") or cur.name == "names" and _FOLDER.fullmatch(x.name):
                                 todo.append(Path(x.path))
                         elif _TMP_NAME.fullmatch(x.name) and x.is_file(follow_symlinks=False) and \
                                 now - x.stat(follow_symlinks=False).st_mtime > STALE_TMP_S:
@@ -987,10 +989,30 @@ Neither the house nor the friend is a financial adviser: the house keeps the rec
 """
 
 
+# ALERTS_ON: the alert desk's days — named in the README only with the knob on
+README_ALERTS = ("  alerts/YYYY-MM-DD.txt  the alert desk's day: each alert from the keeper's chart alerts as it came (when\n"
+                 "                         it reached Telegram and the house, its words, its machine line), what was\n"
+                 "                         decided and why, and the friend's reading whole when there is one.\n")
+# the friend's readings on alerts are copied only with ALERTS_COPY_READINGS; else the README says so
+README_ALERTS_NO = ("  alerts/YYYY-MM-DD.txt  the alert desk's day: each alert from the keeper's chart alerts as it came (when\n"
+                    "                         it reached Telegram and the house, its words, its machine line), what was\n"
+                    "                         decided and why, and when the friend wrote a reading (its words are not\n"
+                    "                         copied here).\n")
+
+
+def _readme_text() -> str:
+    """README, with the alert desk's folder named when ALERTS_ON is on (as before when it is off or absent)."""
+    if not getattr(config, "ALERTS_ON", False):
+        return README
+    k = README.find("  names/index.txt")
+    ra = README_ALERTS if getattr(config, "ALERTS_COPY_READINGS", False) else README_ALERTS_NO
+    return README[:k] + ra + README[k:] if k >= 0 else README
+
+
 def _readme(d: Path, now: datetime, force: bool) -> bool:
     if not force and "README.txt" in _WROTE:
         return False
-    return _put(d, ("README.txt",), _text(README + f"\nLast brought up to date: {_when(now)}"), "readme")
+    return _put(d, ("README.txt",), _text(_readme_text() + f"\nLast brought up to date: {_when(now)}"), "readme")
 
 
 def _book_placeholder(d: Path) -> bool:
@@ -1177,6 +1199,34 @@ def book_made(text: str, made_for: str, wait: float = WAIT_S) -> bool:
                 _fine("book")
             except Exception as e:  # noqa: BLE001
                 _failed("book", e)
+                return False
+            _readme_safe(d, now, force=w)
+            _fine("copies")
+            return w
+    except Exception as e:  # noqa: BLE001
+        _failed("copies", e)
+        return False
+
+
+def alerts_day(day: str, text: str, wait: float = WAIT_S) -> bool:
+    """ALERTS_ON: a line was added to the alert desk's journal — that day's file (alerts/YYYY-MM-DD.txt), the text as
+    bookalert made it. One way, never read back. Never raises."""
+    try:
+        if not on() or not getattr(config, "ALERTS_ON", False):
+            return False
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(day or "")):
+            return False
+        with _LOCK:
+            _WAIT[0] = wait
+            d = _ready_folder()
+            if d is None:
+                return False
+            now = _now()
+            try:
+                w = _put(d, ("alerts", f"{day}.txt"), _text(str(text)), "alerts")
+                _fine("alerts")
+            except Exception as e:  # noqa: BLE001
+                _failed("alerts", e)
                 return False
             _readme_safe(d, now, force=w)
             _fine("copies")

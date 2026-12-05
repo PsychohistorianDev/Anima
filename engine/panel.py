@@ -128,7 +128,7 @@ TABS: dict[str, list[str]] = {
                    "WORLD_DOOR_LOG", "WORLD_DOOR_LOG_MAX_KB", "WORLD_DOOR_LOG_RAW_CHARS", "WORLD_DOOR_LOG_SHOW", "WORLD_DOOR_WORDS_AFTER", "WORLD_DOOR_ARROWS", "WORLD_DOOR_PLAIN_QUIET", "WORLD_DOOR_TIDY", "WORLD_DOOR_SAY_HINT", "WORLD_DOOR_ANSWER_HINT", "WORLD_DOOR_SELF_TAG", "WORLD_DOOR_GROUP_THINGS",
                    "PORTFOLIO_ON", "PORTFOLIO_HOME_CURRENCY", "PORTFOLIO_PRICE_CACHE_MIN", "PORTFOLIO_JUMP", "PORTFOLIO_BACKUPS", "PORTFOLIO_GUEST_SCRUB", "PORTFOLIO_PAPER", "PORTFOLIO_AUTO_CONVERT", "PORTFOLIO_CROSS_PAY",
                    "PORTFOLIO_ACCOUNTS", "PORTFOLIO_ACCOUNT_FIRST", "PORTFOLIO_ACCOUNTS_MAX", "PORTFOLIO_PENDING_UNIQUE",
-                   "PORTFOLIO_DESK_WAKE", "PORTFOLIO_DESK_SEND", "PORTFOLIO_DESK_UNTIL", "PORTFOLIO_DESK_HOLD", "PORTFOLIO_DESK_DAYS", "PORTFOLIO_ANALYST", "PORTFOLIO_ANALYST_DIR", "PORTFOLIO_ANALYST_CHARS", "PORTFOLIO_ANALYST_FRESH_H", "PORTFOLIO_ANALYST_SHORT", "PORTFOLIO_ANALYST_AMOUNTS", "PORTFOLIO_ANALYST_SAY_MISSING", "PORTFOLIO_DESK_RESEARCH", "PORTFOLIO_RESEARCH_CHARS", "PORTFOLIO_DESK_POOL", "PORTFOLIO_POOL_CHARS", "PORTFOLIO_DESK_WATCH", "PORTFOLIO_EXPORT", "PORTFOLIO_EXPORT_DIR", "PORTFOLIO_INDICES", "PORTFOLIO_BRIEF_MOVE", "PORTFOLIO_BRIEF_NEWS", "PORTFOLIO_BRIEF_NEWS_MAX", "PORTFOLIO_BRIEF_NEWS_CACHE_H", "PORTFOLIO_BRIEF_NEWS_SKIP",
+                   "PORTFOLIO_DESK_WAKE", "PORTFOLIO_DESK_SEND", "PORTFOLIO_DESK_UNTIL", "PORTFOLIO_DESK_HOLD", "PORTFOLIO_DESK_DAYS", "PORTFOLIO_ANALYST", "PORTFOLIO_ANALYST_DIR", "PORTFOLIO_ANALYST_CHARS", "PORTFOLIO_ANALYST_FRESH_H", "PORTFOLIO_ANALYST_SHORT", "PORTFOLIO_ANALYST_AMOUNTS", "PORTFOLIO_ANALYST_SAY_MISSING", "PORTFOLIO_DESK_RESEARCH", "PORTFOLIO_RESEARCH_CHARS", "PORTFOLIO_DESK_POOL", "PORTFOLIO_POOL_CHARS", "PORTFOLIO_DESK_WATCH", "PORTFOLIO_EXPORT", "PORTFOLIO_EXPORT_DIR", "ALERTS_ON", "ALERTS_CHANNEL_ID", "ALERTS_READ_FOR", "ALERTS_HOURS_NY", "ALERTS_DAYS", "ALERTS_HOURS_LOCAL", "ALERTS_READ_MAX_DAY", "ALERTS_NAME_QUIET_MIN", "ALERTS_LATE_MIN", "ALERTS_EYE_CHARS", "ALERTS_PAGE_CHARS", "ALERTS_TURN_STEPS", "ALERTS_RESEARCH_DAYS", "ALERTS_POOL_DAYS", "ALERTS_KIND_WORDS", "ALERTS_EXCHANGES", "ALERTS_GUEST_SCRUB", "ALERTS_COPY_READINGS", "PORTFOLIO_INDICES", "PORTFOLIO_BRIEF_MOVE", "PORTFOLIO_BRIEF_NEWS", "PORTFOLIO_BRIEF_NEWS_MAX", "PORTFOLIO_BRIEF_NEWS_CACHE_H", "PORTFOLIO_BRIEF_NEWS_SKIP",
                    "PORTFOLIO_WATCH", "PORTFOLIO_WATCH_MAX", "PORTFOLIO_LEDGER_CHARS", "PORTFOLIO_CONDENSE_AT", "PORTFOLIO_WATCH_MOVE",
                    "PRACTICE_ON", "PRACTICE_WEIGHT_UNIT", "PRACTICE_WEIGH_DAY", "PRACTICE_WEIGH_AT", "PRACTICE_LOOK",
                    "PRACTICE_FOLD_DAYS", "PRACTICE_FOLD_WEEKS", "PRACTICE_FOLD_MONTHS", "PRACTICE_FOLD_QUARTERS",
@@ -433,6 +433,36 @@ _HELP = {
     "PORTFOLIO_POOL_CHARS": "The longest pool page on the bell, in characters (cut at a paragraph).",
     "PORTFOLIO_DESK_WATCH": "With no share held and a name on the watch list, the desk morning still comes, for the "
                             "watched names — each with its line.",
+    "ALERTS_ON": "The alert desk: alerts from your chart-alert service, posted into a private Telegram channel where your "
+                 "service's bot and this house's bot are administrators. For a name the friend knows, inside the hours, "
+                 "they write a short reading (the case for, the case against, their own view) that reaches your phone; "
+                 "the house answers each alert in the channel in one line, never with anything of the book. Needs the "
+                 "book. /alerts on the phone.",
+    "ALERTS_CHANNEL_ID": "The channel's id (a negative number, -100…); posts from any other channel are dropped. 0: nothing "
+                         "is taken.",
+    "ALERTS_READ_FOR": "Which names get a reading: held, watched, research (a research page from the analyst), pool (a "
+                       "line in the newest pool page).",
+    "ALERTS_HOURS_NY": "Reading hours in New York time, e.g. 04:00-20:00 for US extended hours (worked out without time-"
+                       "zone data). Empty: no New York window.",
+    "ALERTS_DAYS": "New York's days for the window above, e.g. mon-fri. Empty or all: every day.",
+    "ALERTS_HOURS_LOCAL": "Reading hours by this computer's clock, e.g. 08:00-22:00. Empty: no local limit. A reading needs "
+                          "both windows, and the house's quiet hours hold it too.",
+    "ALERTS_READ_MAX_DAY": "At most this many readings a day (test alerts count apart).",
+    "ALERTS_NAME_QUIET_MIN": "After a reading on a name, another on the same name waits this many minutes.",
+    "ALERTS_LATE_MIN": "An alert that reaches the house this many minutes after it was posted is not read.",
+    "ALERTS_EYE_CHARS": "The alert's words (the lines above its machine line) shown to the friend at most.",
+    "ALERTS_PAGE_CHARS": "The analyst's research page on the bell at most, cut at a paragraph.",
+    "ALERTS_TURN_STEPS": "The reading's turn may use the friend's tools this many steps; then they answer in words.",
+    "ALERTS_RESEARCH_DAYS": "A research page counts as the friend knowing a name when it was written within this many days.",
+    "ALERTS_POOL_DAYS": "The newest pool page counts when it is at most this many days old.",
+    "ALERTS_KIND_WORDS": "Words for your alerts' kinds on the friend's bell, e.g. {\"BRK\": \"a breakout\"}. A kind with "
+                         "no words is shown as it came.",
+    "ALERTS_EXCHANGES": "More exchanges whose tickers the book writes with a suffix, e.g. {\"LSE\": \".L\"}. US exchanges "
+                        "and TASE (.TA) are known.",
+    "ALERTS_GUEST_SCRUB": "While a guest is seated, every request shows the alert turns set aside — a guest never sees an "
+                          "alert's bell or a reading. The stored visit is not changed.",
+    "ALERTS_COPY_READINGS": "With the copies of the book on: the day's alerts file carries the friend's reading whole. Off: "
+                            "only that a reading was written, and when.",
     "PORTFOLIO_EXPORT": "Plain-text copies of the book (records without prices, the last Book, the watch list, each desk "
                         "morning, the friend's notes and ledgers) into the export folder, for another program or person "
                         "you choose. One way: nothing is read back.",

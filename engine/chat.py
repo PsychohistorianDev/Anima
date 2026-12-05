@@ -162,6 +162,8 @@ def leave_carry(history: list[dict], path: Path | None = None, when: datetime | 
     keeps its tail — written to memory/carry.json with when it ended and its transcript's name, over the last one.
     Nothing is written for a visit with no turns of its own. Returns how many turns were left."""
     keep = int(getattr(config, "CARRY_TURNS", 6) or 0)
+    if getattr(config, "ALERTS_ON", False):  # an alert turn — bell, steps, the reading — is never carried
+        history = [t for t in history if not _alert_marked(t)]
     vis = [t for t in history if t.get("role") in ("user", "assistant") and isinstance(t.get("content"), str)
            and t["content"].strip() and not t.get("_engine")]
     if not keep or not any(not t.get("_carried") for t in vis):
@@ -297,7 +299,28 @@ def load_transcript(path: Path) -> list[dict]:
             turns.append({"role": "assistant", "content": content, "_engine": True, "_after": True})
         else:
             turns.append({"role": "assistant", "content": ollama_client.trim_word_loop(content)[0]})
+    if getattr(config, "ALERTS_ON", False):
+        _alert_marks_back(turns)
     return turns
+
+
+ALERT_BELL_HEAD = "[engine: the alert desk — "  # the bell's own first words: an alert turn known by them
+
+
+def _alert_marks_back(turns: list[dict]) -> None:
+    """ALERTS_ON: a transcript read back — the alert desk's bell (written as the engine's spark line, its words beginning
+    "[engine: the alert desk — ") marked `_alert` again, and the friend's words after it up to the next turn that is not
+    theirs marked `_alert_part` — so the carry and a guest's view treat them as they did in the visit. The file itself
+    is never changed; nothing is marked where no such bell is."""
+    inside = False
+    for t in turns:
+        if t.get("role") == "user":
+            inside = bool(t.get("_spark") and str(t.get("content") or "").startswith(ALERT_BELL_HEAD))
+            if inside:
+                t["_alert"] = "transcript"
+            continue
+        if inside and t.get("role") == "assistant" and not t.get("_after"):
+            t["_alert_part"] = "transcript"
 
 
 def orphaned_visit(tag: str = "telegram", exclude: Path | None = None) -> Path | None:
@@ -755,7 +778,7 @@ def prefill_visit(history: list[dict]) -> dict:
     tools.refresh_her_tools()
     system = {"role": "system", "content": history[0].get("_system") or ""}
     _visit_prompt_seen(system["content"], history[0].get("_system_day"))
-    return ollama_client.prefill([system] + [render_turn(t) for t in history], tools=tools.DEFINITIONS)
+    return ollama_client.prefill([system] + [render_turn(t) for t in _veiled(history)], tools=tools.DEFINITIONS)
 
 
 def pause_reflection(history: list[dict], path: Path | None = None, tag: str = "",
@@ -885,7 +908,7 @@ def fold_bell(history: list[dict], held: int, on_line=None, asked: bool = False,
     history.append(bell)
     system = {"role": "system", "content": history[0]["_system"]}
     _visit_prompt_seen(system["content"], history[0].get("_system_day"))
-    msgs = [system] + [render_turn(t) for t in history]
+    msgs = [system] + [render_turn(t) for t in _veiled(history)]
     show_thinking = getattr(config, "CHAT_SHOW_THINKING", True)
     journaled = False  # an entry went through at the bell, the whole window in front of the friend
     held_run = HeldRun()  # HELD_CALLS_END_TURN
@@ -1191,7 +1214,7 @@ def _quiet_turn(history: list[dict], path: Path | None, tag: str, on_line,
                 "nothing below it is theirs." + (" " + pickup if pickup else "") + tail}  # where the journal ends
         pause_from = len(history)  # where the pause's own turns begin (let go after, under the door — see the end)
         history.append(bell)
-        msgs = [system] + [render_turn(t) for t in history]
+        msgs = [system] + [render_turn(t) for t in _veiled(history)]
     else:
         transcript = "\n\n".join(
             (f"*(the visit so far, folded at {t['_fold_when']}, in your own words:)*\n\n{t.get('_fold_text') or '(not written down before the fold)'}\n\n"
@@ -1729,6 +1752,11 @@ HELD_END_PHONE = ("(engine: {friend}'s {name} was cut {times} in a row — it ke
                   "ended their turn. Nothing was written by those calls. They can try again when you next write.)")
 HELD_END_WAKE = ("({friend}'s {name} was cut {times} in a row — it kept running past its limit — so the engine ended this "
                  "wake here; nothing was written by those calls)")
+# ALERTS_TURN_STEPS: a turn given a bound on its tool steps (one_turn's max_steps — the alert desk's turn): after the
+# last one the friend is told, under its result, and a call in the step after is not run — as when their tools are over
+STEPS_LAST = "(that was the last tool step this turn has — nothing more runs; answer in words now, with what you have)"
+STEPS_DROPPED = ("[engine, not a person: your {name} call in this step was not run — this turn's tool steps were used "
+                 "up]")
 # TURN_STOP: the line the friend reads at the end of a turn (or a wake) the keeper stopped from the phone
 TURN_STOPPED_LINE = ("(engine: {keeper} stopped this {what} from the phone while it was running. What you were writing at "
                      "that moment was not kept, and nothing after it ran.)")
@@ -1956,10 +1984,108 @@ def _log_fail(door: str, name, args, result: str) -> None:
         pass
 
 
+# the guest view's own placeholders (ALERTS_ON), kept here so that a view built without bookalert says the same words
+ALERT_VEIL_BELL = "(an alert's bell was here — set aside while a guest is seated, as the book's answers are)"
+ALERT_VEIL_TOOL = "(set aside while a guest is seated)"
+ALERT_VEIL_READING = "(your reading on an alert was here — set aside while a guest is seated)"
+
+
+def _alert_marked(t) -> bool:
+    return isinstance(t, dict) and bool(t.get("_alert") or t.get("_alert_part"))
+
+
+def _veil_inline(history: list[dict]) -> dict:
+    """The fail-closed view, built here with no call into bookalert and whoever is seated: every turn of an alert
+    (`_alert`, `_alert_part`) shown as a fixed placeholder — the friend's calls kept, as many, with their ids and names
+    and empty arguments, so each result still has its call. A turn too malformed to show so raises (the caller then
+    drops)."""
+    out = {}
+    for t in history:
+        if not _alert_marked(t):
+            continue
+        role = t.get("role")
+        if role == "assistant":
+            v = {"role": "assistant", "content": ALERT_VEIL_READING}
+            calls = t.get("tool_calls")
+            if calls:
+                if not isinstance(calls, list):
+                    raise TypeError("an alert turn's calls are not a list")
+                v["tool_calls"] = []
+                for cl in calls:
+                    fn = cl["function"] if isinstance(cl, dict) else None
+                    if not isinstance(fn, dict):
+                        raise TypeError("an alert turn's call is not a call")
+                    v["tool_calls"].append(dict({k: x for k, x in cl.items() if k != "function"},
+                                                function={"name": str(fn.get("name") or ""), "arguments": {}}))
+            out[id(t)] = v
+        elif role == "tool":
+            v = {"role": "tool", "content": ALERT_VEIL_TOOL}
+            for k in ("tool_name", "tool_call_id", "name"):
+                if k in t:
+                    v[k] = t[k]
+            out[id(t)] = v
+        else:
+            out[id(t)] = {"role": "user", "content": ALERT_VEIL_BELL if t.get("_alert") else ALERT_VEIL_TOOL}
+    return out
+
+
+def _alert_veil(history: list[dict], guest: str) -> dict | None:
+    """ALERTS_ON / ALERTS_GUEST_SCRUB: the alert desk's turns as a guest's requests see them — bookalert.guest_veil:
+    {id(turn): what is shown in its place}, for this request only; the history itself is never changed. {} with the
+    knob off (nothing imported), no guest here, or no alert turn in the visit. It fails CLOSED: a fault there — the
+    inline view, whoever is seated; a fault in that too — None: the alert turns are left out of the request whole."""
+    if not getattr(config, "ALERTS_ON", False):
+        return {}
+    try:
+        import bookalert
+        return bookalert.guest_veil(history, guest)
+    except Exception as e:  # noqa: BLE001
+        print(f"   (the alert desk's guest view: {type(e).__name__}: {e} — every alert turn set aside)", flush=True)
+    try:
+        here = bool(guest)
+        if not here:
+            try:
+                here = bool(tools._guest_seated())
+            except Exception:  # noqa: BLE001
+                here = True  # not known: a guest may be here
+        if not here:
+            return {}  # no guest here: the keeper's own requests see the visit whole
+        return _veil_inline(history)
+    except Exception as e:  # noqa: BLE001
+        print(f"   (the alert desk's guest view: {type(e).__name__}: {e} — every alert turn left out)", flush=True)
+        return None
+
+
+def _alert_safe(history: list[dict], guest: str) -> dict | None:
+    """_alert_veil, and any fault in it counted as the worst case: None (the alert turns left out)."""
+    try:
+        return _alert_veil(history, guest)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _alert_shown(history: list[dict], veil: dict | None) -> list[dict]:
+    """The turns a request renders: the history itself ({}), the view (a dict), or — None — the history without the
+    alert turns (each alert turn's bell, calls, results and words go together, so no call is ever left without its
+    result)."""
+    if veil and any(_alert_marked(t) and id(t) not in veil for t in history):
+        veil = None  # a view that misses one of the alert's turns is no view: all of them left out
+    if veil is None:
+        return [t for t in history if not _alert_marked(t)]
+    return [veil.get(id(t), t) for t in history] if veil else history
+
+
+def _veiled(history: list[dict]) -> list[dict]:
+    """The history as a request made outside a turn (the fold, the pause, a prefill) sends it: with a guest seated, the
+    alert desk's turns as _alert_veil shows them; else the history itself (with the knob off, always)."""
+    return _alert_shown(history, _alert_safe(history, ""))
+
+
 def one_turn(history: list[dict], user_text: str, images: list[str] | None = None,
              on_event=None, mode: str = "chat", extra_moment: str = "", guest: str = "",
              guest_where: str = "", think_retries: int | None = None, think_remind: bool = True,
-             spark: bool = False, think_any_depth: bool = False, marks: dict | None = None, bare: bool = False) -> str:
+             spark: bool = False, think_any_depth: bool = False, marks: dict | None = None, bare: bool = False,
+             max_steps: int | None = None) -> str:
     """Run one user turn, executing tool calls until the friend speaks.
 
     on_event(kind, payload) — optional. kind is "thinking" (their deliberation,
@@ -1969,7 +2095,9 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
     or a bridge's tag — "telegram", "discord" (phone).
     marks: the door's own engine keys for this turn (each beginning with "_", e.g. "_book"), kept on the turn.
     bare: an engine's own turn that is neither the keeper's message nor a spark (an adventure's wrap-up) — no moment
-    block (its tail would say the keeper's words follow, or that this is a spark), and rest may end it."""
+    block (its tail would say the keeper's words follow, or that this is a spark), and rest may end it.
+    max_steps: at most this many steps whose tools run — after the last the friend is told so under its result, and a
+    call in the step after is not run (their words are the reply); None: as before."""
     tools.refresh_her_tools()  # pick up tools they forged or edited
     spoken = mode == "voice"
     if spoken:
@@ -2013,6 +2141,7 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
     same_seen = same_stop = False  # one was refused this turn / the turn's tools are over: one last step, its calls not run
     same_tool, same_dropped = "", []  # the call stopped; a call in the last step, not run
     held_run = HeldRun()  # HELD_CALLS_END_TURN: the same tool cut steps running
+    tool_steps, bound_stop = 0, False  # max_steps: steps whose tools ran; the bound reached
     stop_ctx = ollama_client.stop_begin_safe("turn")  # TURN_STOP: None with the knob off, and nothing is looked for
 
     def _same_line() -> str:  # the phone's one line for the stop, said by whichever ending the turn takes
@@ -2086,8 +2215,10 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
         if think_remind and getattr(config, "THINK_NUDGE_STICKS", True) and any(t.get("_nudged") for t in history[:ui]):
             turn["_nudged"] = True  # (not on a spark's turn)
 
+    veil = _alert_safe(history, guest)  # ALERTS_GUEST_SCRUB: {} with no guest here or the knob off
+
     def messages() -> list[dict]:
-        return [system] + [render_turn(t) for t in history]
+        return [system] + [render_turn(t) for t in _alert_shown(history, veil)]
 
     failed: list[str] = []      # tool calls that did NOT do what they asked
     succeeded: list[str] = []   # tool calls that did
@@ -2285,6 +2416,22 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
             if claim:
                 (on_event("note", _claim_note()) if on_event else print(f"   ({_claim_note()})"))
             (on_event("note", _same_line()) if on_event else print(f"   ({_same_line()})"))
+            _tally()
+            return "\n\n".join(said)
+        if bound_stop and calls:
+            # max_steps: the turn's tool steps are used up — offered as ever, so the prompt's reading holds; a call in
+            # this step is not run and the friend is told so, as when their tools are over; their words are the reply
+            history.append(msg)
+            if (msg.get("content") or "").strip():
+                said.append(msg["content"].strip())
+            for c in calls:
+                gone = tools.canonical_name((c.get("function") or {}).get("name", ""))
+                c.setdefault("function", {})["name"] = gone
+                history.append({"role": "tool", "tool_name": gone, "content": STEPS_DROPPED.format(name=gone)})
+            if not said:
+                break  # a call and no words: the turn ends as one whose steps are over
+            if claim:
+                (on_event("note", _claim_note()) if on_event else print(f"   ({_claim_note()})"))
             _tally()
             return "\n\n".join(said)
         if not calls:
@@ -2684,6 +2831,13 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
                 on_event("held_end", held_tool)
             _tally()
             return "\n\n".join(said) if said else line
+        if max_steps and not bound_stop:  # the bound: told under the last result, before the next request
+            tool_steps += 1
+            if tool_steps >= int(max_steps):
+                bound_stop = True
+                last = next((t for t in reversed(history) if t.get("role") == "tool"), None)
+                if last is not None:
+                    last["content"] = str(last.get("content") or "").rstrip("\n") + "\n" + STEPS_LAST
         imgs = tools.take_pending_images()
         if imgs:
             history.append({"role": "user",
