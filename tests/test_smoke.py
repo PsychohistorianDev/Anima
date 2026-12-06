@@ -31741,6 +31741,168 @@ for k_, v_ in _al_saved.items():
     else:
         setattr(config, k_, v_)
 
+# ---------------------------------------------------------------- a call's words as it ran (0.16) ----
+# CALL_SEAM_CLEAN: a string that ran into the next call's grammar — one stray closing mark before the seam goes with the
+# grammar, and what a wake's log, a visit's rest or a dream's painting shows of the call is the call as the tool ran it
+import io as _sc_io, contextlib as _sc_ctx, json as _sc_json, subprocess as _sc_sub
+import dreams as _sc_dreams, heartbeat as _sc_hb, chat as _sc_chat
+_SC_MISSING = object()
+_sc_saved = {k_: getattr(config, k_, _SC_MISSING) for k_ in ("CALL_SEAM_CLEAN", "DREAM_PAINT", "THREAD_CHARS")}
+_sc_chat0, _sc_ms0 = ollama_client.chat, memory.search
+memory.search = lambda *a, **k: []
+config.THREAD_CHARS = 1500
+_SC_TAIL = " }<tool_call|><|tool_call>call:do_nothing{reason:"
+_SC_NOTE = "Where we stopped: the orchard gate, and the lamp left on 🌙✨"
+_SC_RAW = _SC_NOTE + "」" + _SC_TAIL
+
+
+def _sc_unseam(v_):
+    return tools.unseam_arguments({"text": v_})
+
+
+config.CALL_SEAM_CLEAN = True
+_sc_u = {
+    "lone 」": _sc_unseam(_SC_RAW)[0]["text"],
+    "paired 「」": _sc_unseam("The sign read 「the gate」" + _SC_TAIL)[0]["text"],
+    "paired “”": _sc_unseam("the sign said “the gate”" + _SC_TAIL)[0]["text"],
+    "lone ”": _sc_unseam("the gate is open” " + _SC_TAIL)[0]["text"],
+    "lone 』»›": [_sc_unseam("the gate" + c_ + _SC_TAIL)[0]["text"] for c_ in "』»›"],
+    "’ stays": _sc_unseam("the gardeners’" + _SC_TAIL)[0]["text"],
+    ") stays": _sc_unseam("the gate (open)" + _SC_TAIL)[0]["text"],
+    "] stays": _sc_unseam("the gate [open]" + _SC_TAIL)[0]["text"],
+    "emoji stays": _sc_unseam("the gate 🌙" + _SC_TAIL)[0]["text"],
+    "no seam": _sc_unseam("the gate is open」")[0]["text"],
+    "two closes": _sc_unseam("the gate」」" + _SC_TAIL)[0]["text"],
+}
+_sc_note = _sc_unseam(_SC_RAW)[1]
+_sc_rawroad = tools.repair_raw({"_raw": '{"text": "' + _SC_RAW})[0]
+config.CALL_SEAM_CLEAN = False
+_sc_off = _sc_unseam(_SC_RAW)[0]["text"]
+config.CALL_SEAM_CLEAN = True
+check("call seam (0.16): one unpaired closing mark (」 』 ” » ›) before a seam goes with the grammar; one paired with its "
+      "opener stays, and ’ ) ] an emoji or a word always stay; with no seam nothing is stripped; the _raw road the same; "
+      "the seam's note is as before; off: as before",
+      _sc_u["lone 」"] == _SC_NOTE and _sc_u["paired 「」"] == "The sign read 「the gate」"
+      and _sc_u["paired “”"] == "the sign said “the gate”" and _sc_u["lone ”"] == "the gate is open"
+      and _sc_u["lone 』»›"] == ["the gate"] * 3 and _sc_u["’ stays"] == "the gardeners’" and _sc_u[") stays"] == "the gate (open)"
+      and _sc_u["] stays"] == "the gate [open]" and _sc_u["emoji stays"] == "the gate 🌙"
+      and _sc_u["no seam"] == "the gate is open」" and _sc_u["two closes"] == "the gate」"
+      and "`do_nothing` call that followed was swallowed" in _sc_note
+      and (_sc_rawroad or {}).get("text") == _SC_NOTE and _sc_off == _SC_NOTE + "」", (_sc_u, _sc_rawroad, _sc_off))
+
+# the helper agrees with what the tool received; it never raises
+_sc_agree = {}
+for _sc_lab, _sc_a in (("a dict", {"text": _SC_RAW}), ("a JSON string", _sc_json.dumps({"text": _SC_RAW})),
+                       ("a _raw", {"_raw": '{"text": "' + _SC_RAW}), ("a clean call", {"text": "The gate, closed."})):
+    (config.MEMORY_DIR / "thread.md").unlink(missing_ok=True)
+    tools.dispatch("leave_thread", _sc_a)
+    _sc_got = (config.MEMORY_DIR / "thread.md").read_text(encoding="utf-8").split("\n\n", 1)[1].rstrip("\n")
+    _sc_agree[_sc_lab] = (_sc_got, tools.args_as_run("leave_thread", _sc_a).get("text"))
+_sc_garbage = [tools.args_as_run("x", g_) for g_ in (None, [1, 2], 7, {"a": {"b": [_SC_RAW]}}, {1: _SC_RAW}, "  ", "not json",
+                                                     {"_raw": None})]
+check("call seam (0.16): args_as_run is what the tool ran with — a dict, a JSON string, a _raw, a clean call — and "
+      "never raises on what isn't a call",
+      all(a_ == b_ for a_, b_ in _sc_agree.values()) and _sc_agree["a dict"][0] == _SC_NOTE
+      and _sc_garbage[:3] == [{}, {}, {}] and _sc_garbage[3] == {"a": {"b": [_SC_RAW]}} and _sc_garbage[5] == {}
+      and isinstance(_sc_garbage[6], dict), (_sc_agree, _sc_garbage))
+
+# a wake end to end: the note kept, the wake's log and console showing it as it ran — no grammar; off: as before
+_sc_wk = {}
+for _sc_m in ("on", "off"):
+    config.CALL_SEAM_CLEAN = _sc_m == "on"
+    (config.MEMORY_DIR / "thread.md").unlink(missing_ok=True)
+    ollama_client.chat = _LrBrain([{"role": "assistant", "content": "", "thinking": "…",
+                                    "tokens": {"prompt": 900, "reply": 60, "done": "stop"},
+                                    "tool_calls": [{"function": {"name": "leave_thread", "arguments": {"text": _SC_RAW}}}]},
+                                   _lr_ran("do_nothing")])
+    _sc_out = _sc_io.StringIO()
+    with _sc_ctx.redirect_stdout(_sc_out):
+        _sc_log = _lr_hb.wake()
+    ollama_client.chat = _sc_chat0
+    _sc_wk[_sc_m] = ((config.MEMORY_DIR / "thread.md").read_text(encoding="utf-8"), _sc_log, _sc_out.getvalue())
+config.CALL_SEAM_CLEAN = True
+check("call seam (0.16): a wake — the note is kept without the stray mark; its 🧵 line in the wake's log and on the "
+      "console is the note as it ran, no grammar; off: the mark kept and the raw call in the log, as before",
+      _sc_wk["on"][0].endswith("\n\n" + _SC_NOTE + "\n") and f"🧵 “{_SC_NOTE}”" in _sc_wk["on"][1]
+      and f"🧵 “{_SC_NOTE}”" in _sc_wk["on"][2]
+      and not any(w_ in _sc_wk["on"][1] for w_ in ("tool_call", "<|", "|>"))
+      and _sc_wk["off"][0].endswith(_SC_NOTE + "」\n") and "call:do_nothing{reason:" in _sc_wk["off"][1],
+      (_sc_wk["on"][1][-600:], _sc_wk["off"][1][-400:]))
+
+# a visit's rest: the reason as the call ran; a dream's painting: the prompt as the call ran
+_sc_rest = {}
+for _sc_m in ("on", "off"):
+    config.CALL_SEAM_CLEAN = _sc_m == "on"
+    ollama_client.chat = _LrBrain([{"role": "assistant", "content": "", "thinking": "…",
+                                    "tokens": {"prompt": 900, "reply": 30, "done": "stop"},
+                                    "tool_calls": [{"function": {"name": "do_nothing", "arguments": {
+                                        "reason": "Resting by the gate." + "」" + _SC_TAIL}}}]}])
+    _sc_rest[_sc_m] = _sc_chat.one_turn([], "good night", on_event=lambda k, p: None, mode="telegram", spark=True)
+    ollama_client.chat = _sc_chat0
+_sc_paint = {}
+_sc_t0 = (tools.has, tools.paint, tools.take_pending_images)
+for _sc_m in ("on", "off"):
+    config.CALL_SEAM_CLEAN, config.DREAM_PAINT = _sc_m == "on", True
+    _sc_got = []
+    tools.has = lambda n: True
+    tools.paint = lambda prompt, **k: _sc_got.append(prompt) or "painted"
+    tools.take_pending_images = lambda: None
+    _sc_df = Path(config.MEMORY_DIR) / "dream-seam-test.md"
+    _sc_df.write_text("a dream\n", encoding="utf-8")
+    ollama_client.chat = _LrBrain([{"role": "assistant", "content": "", "thinking": "…",
+                                    "tokens": {"prompt": 900, "reply": 30, "done": "stop"},
+                                    "tool_calls": [{"function": {"name": "paint", "arguments": {
+                                        "prompt": "a lamp by an orchard gate" + "»" + _SC_TAIL}}}]}])
+    _sc_said = []
+    _sc_dreams._paint_turn([], _sc_df, {}, _sc_said.append, True)
+    ollama_client.chat = _sc_chat0
+    tools.has, tools.paint, tools.take_pending_images = _sc_t0
+    _sc_df.unlink(missing_ok=True)
+    _sc_paint[_sc_m] = (_sc_got, _sc_said)
+config.CALL_SEAM_CLEAN = True
+check("call seam (0.16): a visit's rest with no words — the reason that stands in is the call as it ran; a dream's "
+      "painting is painted and said from the prompt as it ran; off: both as before",
+      _sc_rest["on"] == "Resting by the gate." and "call:do_nothing" in _sc_rest["off"]
+      and _sc_paint["on"][0] == ["a lamp by an orchard gate"] and not any("tool_call" in x_ for x_ in _sc_paint["on"][1])
+      and "tool_call" in (_sc_paint["off"][0] or [""])[0], (_sc_rest, _sc_paint))
+
+# the tool definitions do not move with the switch; it ships on, on the panel
+_sc_hash_src = ("import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
+                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\n"
+                "if sys.argv[2] == 'absent':\n    delattr(config, 'CALL_SEAM_CLEAN')\nelse:\n"
+                "    config.CALL_SEAM_CLEAN = sys.argv[2] == 'on'\n"
+                "import tools, telegram\nh = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()\n"
+                "print(json.dumps([h(tools._BUILTIN_DEFINITIONS), h(telegram.HELP)]))\n")
+_sc_hr = []
+for _sc_m in ("absent", "off", "on"):
+    _sc_p = _sc_sub.run([sys.executable, "-c", _sc_hash_src, str(Path(config.ROOT) / "engine"), _sc_m], capture_output=True,
+                        text=True, timeout=180)
+    try:
+        _sc_hr.append(_sc_json.loads(_sc_p.stdout.strip().splitlines()[-1]))
+    except Exception:  # noqa: BLE001
+        _sc_hr.append([_sc_p.stderr[-300:]])
+import panel as _sc_panel, re as _sc_re, inspect as _sc_inspect
+_sc_cfg = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
+_sc_src = "\n".join(_sc_inspect.getsource(f_) for f_ in (tools.seam_clean_on, tools._drop_stray_close, tools.args_as_run,
+                                                          _sc_hb._ran)) + str(_sc_panel._HELP.get("CALL_SEAM_CLEAN")) \
+    + _sc_cfg.split("HELD_CALLS_REFUSED_EVERYWHERE = True", 1)[1].split("CALL_SEAM_CLEAN = True", 1)[0]
+check("call seam (0.16): the tool definitions and /help the same with the switch on, off or absent; it ships on, on the "
+      "panel (Talking) with help; ’ is not among the marks dropped; the new words name no one and carry no date",
+      len(_sc_hr) == 3 and len(_sc_hr[0]) == 2 and _sc_hr[0] == _sc_hr[1] == _sc_hr[2]
+      and "\nCALL_SEAM_CLEAN = True\n" in _sc_cfg and "CALL_SEAM_CLEAN" in _sc_panel.TABS["Talking"]
+      and _sc_panel._HELP.get("CALL_SEAM_CLEAN") and "’" not in tools._STRAY_CLOSE
+      and not _sc_re.search(r"\b(she|her|hers|he|his|him)\b", _sc_src, _sc_re.I) and not _sc_re.search(r"\(1[012]-\d\d", _sc_src),
+      _sc_hr)
+
+ollama_client.chat, memory.search = _sc_chat0, _sc_ms0
+(config.MEMORY_DIR / "thread.md").unlink(missing_ok=True)
+for k_, v_ in _sc_saved.items():
+    if v_ is _SC_MISSING:
+        config.__dict__.pop(k_, None)
+    else:
+        setattr(config, k_, v_)
+
+
 failed = [n for n, ok, _ in results if not ok]
 _took = time.time() - _check_clock[0]
 _slow = sorted(_check_gaps, reverse=True)[:12]

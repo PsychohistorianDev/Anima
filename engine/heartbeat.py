@@ -204,6 +204,12 @@ def _journal_text(args) -> str:
     return next((v.strip() for v in args.values() if isinstance(v, str) and v.strip()), "")
 
 
+def _ran(name, args):
+    """CALL_SEAM_CLEAN: a call's arguments as its tool runs them (tools.args_as_run) — what the wake shows and keeps of
+    them; with the knob off or absent, as they arrived (as before)."""
+    return tools.args_as_run(name, args) if tools.seam_clean_on() else args
+
+
 def _keep_journal(state: dict, args, log: list | None = None) -> tuple[str, str]:
     """A write_journal before the rest: their text kept, in order, for the handing back — and in the wake's log in
     full, at once, whatever comes after. Nothing is written. Returns (the answer, the log's line): an empty text is
@@ -1590,7 +1596,7 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
         if (only_rest and carried_plan and thin and len(thinking.split()) < thin
                 and not state.get("thin_rest_nudged")):
             state["thin_rest_nudged"] = True
-            args = calls[0].get("function", {}).get("arguments", {}) or {}
+            args = _ran("do_nothing", calls[0].get("function", {}).get("arguments", {})) or {}
             if isinstance(args, str):
                 try:
                     args = json.loads(args)
@@ -1730,7 +1736,7 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
             kept_line = ""
             held = ""
             if keep_entry:
-                result, kept_line = _keep_journal(state, fn.get("arguments", {}), log)  # logged here, in full
+                result, kept_line = _keep_journal(state, _ran(name, fn.get("arguments", {})), log)  # logged here, in full
                 held_run.ran()  # answered as asked: not a cut
             else:
                 held = tools.runaway_refusal(msg, call)  # kept apart, for HELD_CALLS_END_TURN
@@ -1752,9 +1758,10 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
             print(f"  {line}")
             if not keep_entry:
                 log.append(line)
-            told = paint_prompt_lines(fn.get("arguments", {})) if name == "paint" else []
+            told = (paint_prompt_lines(fn.get("arguments", {}) if not tools.seam_clean_on()  # as it arrived: the knob off
+                                        else _ran(name, fn.get("arguments", {}))) if name == "paint" else [])
             if name == "leave_thread" and not ollama_client.tool_failed(result):  # the note itself, shown in the log
-                note = " ".join(str((fn.get("arguments") or {}).get("text") or "").split())
+                note = " ".join(str((_ran(name, fn.get("arguments")) or {}).get("text") or "").split())  # as it ran
                 if note:
                     told = [f"🧵 “{note}”"]
             for t in told:  # the painter's prompt in the wake's log; their thread's words
@@ -1784,18 +1791,18 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
                 held_run.held(name, history[-1])  # the result the friend reads for it
             if keep_entry:
                 continue  # no entry, no act, no read answered: the journal opens when they rest
-            _note_act(state, name, fn.get("arguments", {}), result)
+            _note_act(state, name, _ran(name, fn.get("arguments", {})), result)
             if not ollama_client.tool_failed(result):
                 try:  # counted for the limits they set themselves
                     import rules
-                    rules.note_use(name, fn.get("arguments", {}))
+                    rules.note_use(name, _ran(name, fn.get("arguments", {})))
                 except Exception:  # noqa: BLE001
                     pass
             _note_sitting(state, name, result)
             if name in WRITE_TOOLS:
                 last_read = ""  # what they read has been answered in writing
             elif name in READ_TOOLS and not result.startswith(ollama_client._TOOL_FAILED):
-                what = fn.get("arguments", {}) or {}
+                what = _ran(name, fn.get("arguments", {})) or {}
                 if isinstance(what, str):
                     try:
                         what = json.loads(what)

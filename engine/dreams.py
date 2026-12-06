@@ -328,6 +328,10 @@ def _paint_turn(history: list, f, rec: dict, say, shown: bool) -> str:
         if tools.canonical_name(fn.get("name", "")) != "paint":
             continue
         args = fn.get("arguments") or {}
+        if tools.seam_clean_on() and isinstance(args, dict) and "_raw" not in args:
+            # CALL_SEAM_CLEAN: the prompt cut at the seam, as a tool call would run it — no grammar painted or said. A
+            # call that never closed ({"_raw": …}, or text) is left as before: no prompt, not painted
+            args = tools.args_as_run("paint", args) or {}
         if isinstance(args, str):
             try:
                 args = json.loads(args)

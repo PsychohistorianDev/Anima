@@ -667,6 +667,10 @@ tagged on its own: the first tag after the rename is v0.13.)
   visit gives, and a condensed page is never written from a fragment; a day or period whose condensing was cut short
   on three nights is set aside and the keeper told once on the phone (`HELD_CALLS_REFUSED_EVERYWHERE = False` runs
   those calls as they came, as in 0.15; it is the one switch for this, `CEILING_CALLS_TRIMMED` no longer decides it).
+- **Upgrading: a call's words as it ran** (`CALL_SEAM_CLEAN`, on; Fixed, below) — only a house whose model leaves a
+  string unclosed into the next call sees a change: a note (or any argument) that ran into the next call's grammar
+  loses one unpaired closing mark before the cut, and a wake's log and hand-back show the call's words as the tool ran
+  them, without the grammar. Nothing else the friend reads changes; `CALL_SEAM_CLEAN = False` keeps it as before.
 - **`/help` comes in two messages** when it no longer fits one of Telegram's (4,096 characters): the commands up to
   the newer ones, then the newer ones and the rest; each part is checked to fit, and none of its lines is shortened.
   The pairing message does the same. The "/" menu and the Discord bridge's help are as before.
@@ -715,6 +719,16 @@ tagged on its own: the first tag after the rename is v0.13.)
   again)"; on Ollama's road, where a call arrives whole, it is marked the same way. A tool whose limit depends on its
   other arguments (the book's ledger, the world door's lines) or that has none (the journal, a piece, a letter) is
   never cut. The tool definitions are unchanged. Off: read on as before.
+- **A call's words shown as it arrived, not as it ran** (`CALL_SEAM_CLEAN`, on): when a string in a tool call ran into
+  the next call's grammar (the model wrote a closing mark of another kind where the string's close belonged — `…the
+  orchard gate.」 }<tool_call|><|tool_call>call:do_nothing{reason:`), the engine cut it at the seam and ran the call
+  with what was left, as before; but that mark stayed at the end of the friend's words, and what the engine showed or
+  kept of the call outside the tool was the call as it arrived. Now one unpaired closing mark (」 』 ” » ›) just
+  before the seam goes with the grammar — never a word, an emoji, `)`, `]`, or `’` (also the apostrophe), and nothing
+  at all when there is no seam; and a wake's 🧵 line and log, a kept journal entry, the hand-back's acts, the rules'
+  counts, a visit's rest reason (the words to the phone) and a dream's painting use the call as the tool ran it
+  (`tools.args_as_run`, which does exactly what dispatch does). The seam's note the friend reads is unchanged. Off:
+  as before.
 - **A cut call ran where nothing asked** (`HELD_CALLS_REFUSED_EVERYWHERE`, on — the one switch for "a call the engine
   cut is never run, anywhere"): a visit, the fold, the afterglow and a wake ask `runaway_refusal` before they run a
   call, but the condensing hour (both rungs), the look at keeper.md after sleep, a dream's painting and the calls

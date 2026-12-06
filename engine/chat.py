@@ -2671,6 +2671,8 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
                 # Looping back to the brain here produced an empty "(…)"
                 # after their goodbye — a door closing twice.
                 args = fn.get("arguments", {}) or {}
+                if tools.seam_clean_on():  # CALL_SEAM_CLEAN: the reason as the call ran — no grammar to the phone
+                    args = tools.args_as_run(name, args) or {}
                 if isinstance(args, str):
                     try:
                         args = json.loads(args)

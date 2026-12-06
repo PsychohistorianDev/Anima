@@ -7651,6 +7651,57 @@ _GRAMMAR_SEAM_RE = re.compile(r"<\|tool_call>|<tool_call\|>|<\|\"\|>|<\|channel>
 _SWALLOWED_CALL_RE = re.compile(r"call:\s*([a-z][a-z0-9_]*)\s*[{(]")
 
 
+# CALL_SEAM_CLEAN: a string the sampler did not close — a closing mark of another kind written where the string's close
+# belonged (`…the gate.」 }` and then the next call's grammar). The seam was cut as ever, but that mark stayed at the end
+# of the friend's words, and what the engine showed or kept of the call outside the tool (a wake's log line) was the call
+# as it ARRIVED, grammar and all. With the knob on: one stray closing mark is dropped before the seam (only before a
+# seam; never a word, an emoji, ")" or "]"), and what the engine shows or keeps of a call's words outside the tool is
+# the call as it RAN (args_as_run). Off or absent: as before.
+# ’ is left out on purpose: it is also the apostrophe ("the kings’"), and a mark wrongly kept harms nothing, while one
+# wrongly dropped would change the friend's words.
+_STRAY_CLOSE = {"」": "「", "』": "『", "”": "“", "»": "«", "›": "‹"}
+
+
+def seam_clean_on() -> bool:
+    return bool(getattr(config, "CALL_SEAM_CLEAN", False))
+
+
+def _drop_stray_close(kept: str) -> str:
+    """kept ending in ONE closing mark of a quoting kind whose closers outnumber its openers in kept: that mark, and the
+    blanks before it, dropped. Anything else: kept as it is."""
+    if not kept or kept[-1] not in _STRAY_CLOSE:
+        return kept
+    close = kept[-1]
+    if kept.count(close) <= kept.count(_STRAY_CLOSE[close]):
+        return kept  # paired with an opener: the friend's own
+    return kept[:-1].rstrip()
+
+
+def args_as_run(name, arguments) -> dict:
+    """CALL_SEAM_CLEAN: the arguments a call's tool is run with — what _dispatch does to them before the tool sees them:
+    a string read as JSON (one that is not a finished object kept as {"_raw": …}), a `_raw` through repair_raw, then
+    unseam_arguments. Pure: nothing run, nothing written, nothing said. Never raises: on any fault, or when a `_raw`
+    can't be read, the arguments as given (a dict, or {} for anything that is not one)."""
+    try:
+        a = arguments
+        if isinstance(a, str):
+            try:
+                a = json.loads(a) if a.strip() else {}
+            except json.JSONDecodeError:
+                a = {"_raw": a}
+        if isinstance(a, dict) and "_raw" in a:
+            fixed, _note = repair_raw(a)
+            if fixed is None:
+                return a if isinstance(arguments, dict) else {}
+            a = fixed
+        if isinstance(a, dict):
+            a, _seam = unseam_arguments(a)
+            return a
+        return {}
+    except Exception:  # noqa: BLE001 — the arguments as given
+        return arguments if isinstance(arguments, dict) else {}
+
+
 def unseam_arguments(args: dict) -> tuple[dict, str]:
     """A string argument that runs into tool grammar is cut at the seam; (the arguments as meant, a line saying
     what was cut and which call after it was lost — "" when nothing was). The words are theirs; only the grammar
@@ -7663,6 +7714,8 @@ def unseam_arguments(args: dict) -> tuple[dict, str]:
         if not m:
             continue
         kept, tail = v[:m.start()].rstrip().rstrip("`'\",} \t\n").rstrip(), v[m.start():]
+        if seam_clean_on():
+            kept = _drop_stray_close(kept)  # one closing mark the sampler wrote where the string's close belonged
         out[k] = kept
         lost = _SWALLOWED_CALL_RE.search(tail)
         lost_s = (f" — and the `{lost.group(1)}` call that followed was swallowed with it: make it again"

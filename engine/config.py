@@ -970,6 +970,11 @@ CALL_STREAM_CAPS = True
 # because its calls were cut, on CONDENSE_CUT_NIGHTS nights, is set aside — not asked for again, you are told once
 # (memory/condense_cut.json; take its entry out to make it due again). False: those places run every call as it came.
 HELD_CALLS_REFUSED_EVERYWHERE = True
+# CALL_SEAM_CLEAN: a call whose string ran into the next call's grammar (its close went missing) — what the engine shows
+# or keeps of its words outside the tool (a wake's 🧵 line and log, a kept entry, a rest's reason, a dream's painting)
+# is the call as it RAN (tools.args_as_run); and one stray closing mark (」 』 ” » ›, not paired with its opener; never
+# ’, which is also the apostrophe) just before the seam is dropped with the grammar. False: as before.
+CALL_SEAM_CLEAN = True
 CONDENSE_CUT_NIGHTS = 3
 # TURN_STOP: /stop from the phone (Telegram) stops a running turn or wake (memory/.stop-turn; while a turn
 # runs the bridge looks at Telegram for it without taking anything from the queue). False: no /stop, no watcher.

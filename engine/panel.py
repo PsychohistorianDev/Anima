@@ -93,7 +93,7 @@ TABS: dict[str, list[str]] = {
                          "FOLD_AT", "FOLD_AFTERGLOW", "FOLD_PREFILL", "RESTART_PREFILL", "FOLD_AFTERGLOW_SINCE_PAUSE", "FOLD_BELL_PICKUP", "FOLD_BELL_COVERED", "FOLD_KEEP_TURNS", "FOLD_CHARS", "FOLD_SENSE_FROM", "WINDOW_WARN_AT",
                          "JOURNAL_FACTS_LINE", "JOURNAL_ENDINGS_SENTENCE", "JOURNAL_PICKUP_LINE", "JOURNAL_FACTS_LETTERS"],
     "Talking": ["CHAT_THINK", "BRAIN_BANNED_STRINGS", "CHAT_SHOW_THINKING", "CHAT_MAX_TOOL_STEPS", "CHAT_THINK_RETRIES", "THINK_RETRY_UNTIL", "THINK_REMIND_FROM", "CHAT_GARBLE_RETRIES", "CHAT_COOL_STEP",
-                "CHAT_COLD_RESCUE", "RUNAWAY_KEEP_CHARS", "CEILING_CALLS_TRIMMED", "HELD_CALLS_END_TURN", "CALL_STREAM_CAPS", "HELD_CALLS_REFUSED_EVERYWHERE", "CONDENSE_CUT_NIGHTS", "AFTERGLOW", "REFLECT_AFTER_MIN", "WARM_PREFIX", "REROLLS_KEPT", "BRAIN_KEEP_ALIVE",
+                "CHAT_COLD_RESCUE", "RUNAWAY_KEEP_CHARS", "CEILING_CALLS_TRIMMED", "HELD_CALLS_END_TURN", "CALL_STREAM_CAPS", "HELD_CALLS_REFUSED_EVERYWHERE", "CONDENSE_CUT_NIGHTS", "CALL_SEAM_CLEAN", "AFTERGLOW", "REFLECT_AFTER_MIN", "WARM_PREFIX", "REROLLS_KEPT", "BRAIN_KEEP_ALIVE",
                 "BRAIN_REST_AFTER_VISIT", "BRAIN_REST_AFTER_WAKE", "BRAIN_REST_CLOSES_DOOR", "BRAIN_KEEP_VISIT_READING", "BRAIN_KEEP_VISIT_HOURS", "BRAIN_KEEP_OLD_IF_NO_ROOM", "PARLOR_GUEST_NAMED", "GUEST_VIEW_LINE",
                "CHAT_DO_NOTHING", "CALL_TAIL_RUN", "CALL_TAIL_RUN_ONLY", "CHAT_SAME_FAIL_STOP", "CHAT_SAME_FAIL_RUNS",
                "CHAT_SAME_FAIL_REFUSALS", "CHAT_FAIL_LOG", "TOOL_PLAIN_MISSING", "TOOL_LAST_PIECE_MIN",
@@ -795,6 +795,10 @@ _HELP = {
                                      "the look at keeper.md after sleep, a dream's painting and the calls before a rest in a wake: the "
                                      "call is told, not run, so no page is written from a fragment. Off: those places "
                                      "run every call as it came.",
+    "CALL_SEAM_CLEAN": "When a tool call's text runs into the next call's grammar (its closing quote went missing), the "
+                       "engine cuts it at the seam as ever. On: one stray closing mark the model wrote in the quote's "
+                       "place (」 』 ” » ›, unpaired) goes with the grammar, and what a wake's log, the phone or a dream "
+                       "shows of the call is what the tool actually ran — no grammar. Off: as before.",
     "CONDENSE_CUT_NIGHTS": "With the switch above on: a day or period whose condensing ended with no page because its "
                            "calls were cut, on this many nights, is set aside — not asked for again — and you are told "
                            "once on the phone. A page for it clears the count; condense.bat still tries it by hand, and "
