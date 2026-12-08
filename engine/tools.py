@@ -7702,6 +7702,71 @@ def args_as_run(name, arguments) -> dict:
         return arguments if isinstance(arguments, dict) else {}
 
 
+# CALL_SEAM_HISTORY: the call kept in the history is the call as it RAN. A call whose string ran into the next call's
+# grammar (cut at the seam) or never closed (a `_raw` repair_raw could read) has its arguments in the stored message
+# replaced, once, by what the tool ran with — when the call is run, before any later request is built — so the friend
+# does not re-read the slip, grammar and all, for the rest of the turn. A clean call, a held call (not run) and a `_raw`
+# that can't be read are never touched. Works whatever CALL_SEAM_CLEAN says (the seam is cut either way; with it off the
+# stray mark simply stays, in the history as in the tool). Off or absent: as before.
+def seam_history_on() -> bool:
+    return bool(getattr(config, "CALL_SEAM_HISTORY", False))
+
+
+_RAN = _threading.local()  # whether the last dispatch on this thread reached the tool itself
+
+
+def dispatch_ran() -> bool:
+    """True when the last tools.dispatch on this thread entered the tool (a built-in's function, or one of the friend's
+    own tools) — False when _dispatch answered for it first: offline, no stone, a `_raw` it couldn't read or whose words
+    were cut (_words_cut), an unknown tool, a missing argument said plainly, arguments the tool could not take
+    (TypeError). Read only by CALL_SEAM_HISTORY."""
+    return bool(getattr(_RAN, "v", False))
+
+
+def kept_as_run(arguments, name=""):
+    """args_as_run(arguments) when that differs from what arrived because a seam was cut or a `_raw` was repaired — else
+    None (a clean call, a `_raw` that can't be read, anything else). A repaired `_raw` that _words_cut refuses for
+    `name` (the name dispatch was given: _words_cut takes its canonical name itself, as _dispatch calls it) is None too
+    — the tool never ran it. Never raises (a fault: None)."""
+    try:
+        a = arguments
+        if isinstance(a, str):
+            try:
+                a = json.loads(a) if a.strip() else {}
+            except json.JSONDecodeError:
+                a = {"_raw": a}
+        if not isinstance(a, dict):
+            return None
+        if "_raw" in a:
+            fixed, _note = repair_raw(a)
+            if fixed is None or _words_cut(name, fixed):
+                return None
+            return args_as_run(None, arguments)
+        _kept, seam = unseam_arguments(a)
+        return args_as_run(None, arguments) if seam else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def keep_as_run(fn, given=None, name=None):
+    """With CALL_SEAM_HISTORY on, right after tools.dispatch: the call's arguments in its stored message (fn, the call's
+    "function" dict) replaced by kept_as_run(given) when there is one AND the tool itself ran (dispatch_ran) — a call
+    _dispatch answered for stays as it arrived. name: the name dispatch was given (default: fn's name, which every
+    caller still holds unchanged at that moment). Returns the new arguments, or None. Contained."""
+    if not seam_history_on() or not isinstance(fn, dict):
+        return None
+    try:
+        if not dispatch_ran():
+            return None
+        new = kept_as_run(fn.get("arguments", {}) if given is None else given,
+                          fn.get("name", "") if name is None else name)
+        if new is not None:
+            fn["arguments"] = new
+        return new
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def unseam_arguments(args: dict) -> tuple[dict, str]:
     """A string argument that runs into tool grammar is cut at the seam; (the arguments as meant, a line saying
     what was cut and which call after it was lost — "" when nothing was). The words are theirs; only the grammar
@@ -8479,6 +8544,7 @@ def dispatch(name: str, arguments: dict | str) -> str:
         doing.mark(f"tool {_bare_tool_name(name)}")
     except Exception:  # noqa: BLE001
         doing = None
+    _RAN.v = False  # CALL_SEAM_HISTORY: set where the tool itself is entered
     try:
         return ollama_client.defang(_dispatch(name, arguments))[0]
     finally:
@@ -8556,6 +8622,7 @@ def _dispatch(name: str, arguments: dict | str) -> str:
                                              f"taken as `{bare}`)")
     if name in _HER_TOOLS:
         try:
+            _RAN.v = True  # CALL_SEAM_HISTORY: the tool itself is entered
             return _run_her_tool(name, arguments or {})
         except Exception as e:
             return f"(your tool {name} failed oddly: {e})"
@@ -8609,8 +8676,10 @@ def _dispatch(name: str, arguments: dict | str) -> str:
                     said = said[:-1] + gone + ")"
             return said
     try:
+        _RAN.v = True  # CALL_SEAM_HISTORY: the tool itself is entered
         result = fn(**arguments)
     except TypeError as e:
+        _RAN.v = False  # arguments the tool could not take: not run (a TypeError inside it: kept as it came)
         return _keep_told(f"(bad arguments for {name}: {e})", kept, name, writes)
     except ValueError as e:
         return _keep_told(f"(refused: {e})", kept, name, writes)

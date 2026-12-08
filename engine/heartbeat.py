@@ -1127,6 +1127,10 @@ def _lookback(system, history, log, state: dict, reverie: bool = False) -> bool:
                 result = held or tools.dispatch(name, fn.get("arguments", {}))
                 if not held:
                     held_run.ran()
+                    try:  # CALL_SEAM_HISTORY: kept as it ran, before the next request — contained
+                        tools.keep_as_run(fn)
+                    except Exception:  # noqa: BLE001 — the message as it arrived
+                        pass
             line = f"- `{name}` → {tools.headline(result)}"
             print(f"  {line}")
             log.append(line)
@@ -1214,6 +1218,11 @@ def _run_lead(history: list, log: list, calls: list, msg: dict | None = None) ->
         fn["name"] = name
         held = tools.held_refusal_everywhere(msg, c) if msg is not None else ""  # "" with the knob off
         result = held or tools.dispatch(name, fn.get("arguments", {}))
+        if not held:
+            try:  # CALL_SEAM_HISTORY: kept as it ran, before the next request — contained
+                tools.keep_as_run(fn)
+            except Exception:  # noqa: BLE001 — the message as it arrived
+                pass
         line = f"- `{name}` → {tools.headline(result)}"
         print(f"  {line}")
         log.append(line)
@@ -1743,6 +1752,10 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
                 result = held or tools.dispatch(name, fn.get("arguments", {}))  # a call cut short in a loop is told, not run
                 if not held:
                     held_run.ran()
+                    try:  # CALL_SEAM_HISTORY: kept as it ran, before the next request — contained
+                        tools.keep_as_run(fn)
+                    except Exception:  # noqa: BLE001 — the message as it arrived
+                        pass
             # what the call DID is decided by the tool it ran as — a wrapped
             # or misspelled do_nothing still ends the wake — and their history
             # keeps the clean name, so one slip doesn't teach the next step

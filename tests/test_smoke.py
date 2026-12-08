@@ -31747,7 +31747,9 @@ for k_, v_ in _al_saved.items():
 import io as _sc_io, contextlib as _sc_ctx, json as _sc_json, subprocess as _sc_sub
 import dreams as _sc_dreams, heartbeat as _sc_hb, chat as _sc_chat
 _SC_MISSING = object()
-_sc_saved = {k_: getattr(config, k_, _SC_MISSING) for k_ in ("CALL_SEAM_CLEAN", "DREAM_PAINT", "THREAD_CHARS")}
+_sc_saved = {k_: getattr(config, k_, _SC_MISSING) for k_ in ("CALL_SEAM_CLEAN", "DREAM_PAINT", "THREAD_CHARS",
+                                                              "CALL_SEAM_HISTORY")}
+config.CALL_SEAM_HISTORY = False  # what the wake shows of a call as it ARRIVED (the off case) — before the history is kept as it ran
 _sc_chat0, _sc_ms0 = ollama_client.chat, memory.search
 memory.search = lambda *a, **k: []
 config.THREAD_CHARS = 1500
@@ -31898,6 +31900,236 @@ ollama_client.chat, memory.search = _sc_chat0, _sc_ms0
 (config.MEMORY_DIR / "thread.md").unlink(missing_ok=True)
 for k_, v_ in _sc_saved.items():
     if v_ is _SC_MISSING:
+        config.__dict__.pop(k_, None)
+    else:
+        setattr(config, k_, v_)
+
+
+# ---------------------------------------------------------------- a call kept as it ran (0.16) ----
+# CALL_SEAM_HISTORY: a call whose string ran into the next call's grammar, or never closed and was mended, is kept in the
+# history as the tool ran it — once, when it runs, before any later request; clean, held and unrun calls untouched
+import io as _sh_io, contextlib as _sh_ctx, json as _sh_json, subprocess as _sh_sub, re as _sh_re
+import telegram as _sh_tg
+_SH_MISSING = object()
+_sh_saved = {k_: getattr(config, k_, _SH_MISSING) for k_ in (
+    "CALL_SEAM_HISTORY", "CALL_SEAM_CLEAN", "THREAD_CHARS", "CHAT_SAME_FAIL_STOP", "CHAT_SAME_FAIL_RUNS",
+    "CHAT_SAME_FAIL_REFUSALS", "CEILING_CALLS_TRIMMED", "HELD_CALLS_END_TURN", "CALL_STREAM_CAPS")}
+_sh_chat0, _sh_ms0 = ollama_client.chat, memory.search
+memory.search = lambda *a, **k: []
+config.THREAD_CHARS, config.CHAT_SAME_FAIL_STOP, config.CHAT_SAME_FAIL_RUNS, config.CHAT_SAME_FAIL_REFUSALS = 1500, True, 2, 2
+config.CEILING_CALLS_TRIMMED, config.HELD_CALLS_END_TURN, config.CALL_STREAM_CAPS = True, 2, True
+config.CALL_SEAM_CLEAN = True
+_SH_HEAD = "Where we stopped: the orchard gate, and the lamp left on 🌙✨"
+_SH_TAIL = " }<tool_call|><|tool_call>call:do_nothing{reason:"
+_SH_RAW = _SH_HEAD + "」" + _SH_TAIL
+
+
+def _sh_step(name, args, words=""):
+    return {"role": "assistant", "content": words, "thinking": "…", "tokens": {"prompt": 900, "reply": 60, "done": "stop"},
+            "tool_calls": [{"function": {"name": name, "arguments": args}}]}
+
+
+def _sh_calls(body, name="leave_thread"):
+    """The arguments of every call to `name` in one request body, in order."""
+    return [c_["function"]["arguments"] for m_ in _sh_json.loads(body) for c_ in (m_.get("tool_calls") or [])
+            if (c_.get("function") or {}).get("name") == name]
+
+
+def _sh_gram(body):
+    return sum(body.count(w_) for w_ in ("tool_call", "<|", "|>"))
+
+
+def _sh_set(m_):
+    if m_ == "absent":
+        config.__dict__.pop("CALL_SEAM_HISTORY", None)
+    else:
+        config.CALL_SEAM_HISTORY = m_ == "on"
+
+
+def _sh_turn(hist, text, script):
+    b_ = _LrBrain(script)
+    ollama_client.chat = b_
+    try:
+        with _sh_ctx.redirect_stdout(_sh_io.StringIO()):
+            r_ = _lr_chat.one_turn(hist, text, on_event=lambda k, p: None, mode="telegram")
+    finally:
+        ollama_client.chat = _sh_chat0
+    return r_, b_
+
+
+# 1. a wake: the second request carries the call as it ran; a clean call as the control
+_sh_wk = {}
+for _sh_m in ("on", "off", "absent"):
+    _sh_set(_sh_m)
+    for _sh_lab, _sh_text in (("seamed", _SH_RAW), ("clean", _SH_HEAD)):
+        (config.MEMORY_DIR / "thread.md").unlink(missing_ok=True)
+        ollama_client.chat = _sh_b = _LrBrain([_sh_step("leave_thread", {"text": _sh_text}), _lr_ran(), _lr_ran("do_nothing")])
+        with _sh_ctx.redirect_stdout(_sh_io.StringIO()):
+            _lr_hb.wake()
+        ollama_client.chat = _sh_chat0
+        _sh_wk[(_sh_m, _sh_lab)] = (_sh_b.sent, (config.MEMORY_DIR / "thread.md").read_text(encoding="utf-8"))
+_sh_w = _sh_wk[("on", "seamed")][0]
+check("call kept as it ran (0.16): a wake — from the second request on, the call is the call as it ran (its text ends "
+      "at the friend's words), no more grammar in the request than a clean call's control has, the seam's note after it "
+      "as before; thread.md as before; off or absent: the call as it arrived",
+      len(_sh_w) == 3 and _sh_calls(_sh_w[1]) == [{"text": _SH_HEAD}] and _sh_calls(_sh_w[2]) == [{"text": _SH_HEAD}]
+      and _sh_gram(_sh_w[1]) == _sh_gram(_sh_wk[("on", "clean")][0][1])
+      and "the engine cut it at the seam and ran the call with what was left" in _sh_w[1]
+      and _sh_wk[("on", "seamed")][1].endswith("\n\n" + _SH_HEAD + "\n")
+      and _sh_calls(_sh_wk[("off", "seamed")][0][1]) == [{"text": _SH_RAW}]
+      and _sh_wk[("off", "seamed")][0] == _sh_wk[("absent", "seamed")][0]
+      and _sh_wk[("on", "clean")][0] == _sh_wk[("off", "clean")][0], [_sh_calls(x_) for x_ in _sh_w])
+
+# 2. a visit: the turn's next step and the next turn; the fold's steps; the afterglow; a restart
+_sh_vs = {}
+for _sh_m in ("on", "off"):
+    _sh_set(_sh_m)
+    _sh_h = []
+    _sh_r1, _sh_b1 = _sh_turn(_sh_h, "Leave yourself a note?", [_sh_step("leave_thread", {"text": _SH_RAW}),
+                                                                _lr_words("Left it.")])
+    _sh_r2, _sh_b2 = _sh_turn(_sh_h, "What did you write?", [_lr_words("Where we stopped.")])
+    _sh_fh = [{"role": "user", "content": "turn 1 from the keeper", "_system": "SYSTEM", "_system_day": "2000-01-01"},
+              {"role": "assistant", "content": "reply 1"}]
+    for _i in range(2, 10):
+        _sh_fh += [{"role": "user", "content": f"turn {_i} from the keeper"}, {"role": "assistant", "content": f"reply {_i}"}]
+    ollama_client.chat = _sh_bf = _LrBrain([_sh_step("leave_thread", {"text": _SH_RAW}), _lr_words("x"), _lr_words("x")])
+    _lr_chat.fold_bell([dict(t_) for t_ in _sh_fh], int(config.NUM_CTX * 0.91), on_line=lambda *_: None)
+    ollama_client.chat = _sh_ba = _LrBrain([_sh_step("leave_thread", {"text": _SH_RAW}), _lr_words("x"), _lr_words("x")])
+    _lr_chat._quiet_turn([dict(t_) for t_ in _sh_fh], None, "telegram", lambda *_: None, mode="afterglow", since=0)
+    ollama_client.chat = _sh_chat0
+    _sh_br = _sh_tg.Bridge("TOKEN", 777)
+    _sh_br.api = lambda method, patience=30, **p: [] if method == "getUpdates" else {}
+    _sh_br.history = []
+    _sh_turn(_sh_br.history, "Leave yourself a note?", [_sh_step("leave_thread", {"text": _SH_RAW}), _lr_words("Left it.")])
+    with _sh_ctx.redirect_stdout(_sh_io.StringIO()):
+        _sh_br.stash()
+        _sh_br2 = _sh_tg.Bridge("TOKEN", 777)
+        _sh_br2.api = _sh_br.api
+        _sh_br2.resume()
+    _sh_r4, _sh_b4 = _sh_turn(_sh_br2.history, "Back?", [_lr_words("Back.")])
+    _sh_vs[_sh_m] = {"step": _sh_calls(_sh_b1.sent[1]), "next turn": _sh_calls(_sh_b2.sent[0]),
+                     "fold": _sh_calls(_sh_bf.sent[1]) if len(_sh_bf.sent) > 1 else None,
+                     "afterglow": _sh_calls(_sh_ba.sent[1]) if len(_sh_ba.sent) > 1 else None,
+                     "restart": _sh_calls(_sh_b4.sent[0]), "note": "cut it at the seam" in _sh_b1.sent[1]}
+check("call kept as it ran (0.16): a visit's next step and next turn, the fold's steps, the afterglow, and the first "
+      "request after a restart all carry the call as it ran, the seam's note after it; off: as it arrived",
+      all(_sh_vs["on"][k_] == [{"text": _SH_HEAD}] for k_ in ("step", "next turn", "fold", "afterglow", "restart"))
+      and _sh_vs["on"]["note"] and _sh_vs["off"]["note"]
+      and all(_sh_vs["off"][k_] == [{"text": _SH_RAW}] for k_ in ("step", "next turn", "fold", "afterglow", "restart")),
+      _sh_vs)
+
+# 3. the repeat stop keys a call as it runs: the same seamed call; a seamed call then its clean twin; differing before
+# the seam; a seamed call that succeeds
+_SH_BAD = "../outside-gate.md" + "`" + _SH_TAIL
+_SH_BAD2 = "../outside-lane.md" + "`" + _SH_TAIL
+_SH_OK = "poems/gate-note.md" + "`" + _SH_TAIL
+
+
+def _sh_wc(path):
+    return _sh_step("write_creation", {"path": path, "content": "the gate at dusk"})
+
+
+def _sh_refused_at(hist):
+    """At which call (1-based) the repeat stop first refused, or 0."""
+    res = [t_["content"] for t_ in hist if t_.get("role") == "tool"]
+    return next((i_ + 1 for i_, r_ in enumerate(res) if "(refused — the same call again" in r_), 0)
+
+
+_sh_rp = {}
+for _sh_m in ("on", "off"):
+    _sh_set(_sh_m)
+    for _sh_lab, _sh_paths in (("same x4", [_SH_BAD] * 4), ("seamed twice, then clean", [_SH_BAD, _SH_BAD, "../outside-gate.md"]),
+                               ("differing before the seam", [_SH_BAD, _SH_BAD2, _SH_BAD, _SH_BAD2]),
+                               ("succeeds", [_SH_OK] * 3)):
+        _sh_h = []
+        _sh_turn(_sh_h, "Write it down?", [_sh_wc(p_) for p_ in _sh_paths] + [_lr_words("Done, or not.")])
+        _sh_rp[(_sh_m, _sh_lab)] = (_sh_refused_at(_sh_h),
+                                    sum(1 for t_ in _sh_h if t_.get("role") == "tool" and "wrote" in str(t_["content"])
+                                        and "refused" not in str(t_["content"])))
+check("call kept as it ran (0.16): the repeat stop — the same seamed call is stopped where it was before; a seamed call "
+      "twice then its clean twin is refused at the third (the same call as it runs); calls differing before the seam "
+      "are never one call; a seamed call that succeeds runs every time",
+      _sh_rp[("on", "same x4")][0] == _sh_rp[("off", "same x4")][0] == 3
+      and _sh_rp[("on", "seamed twice, then clean")][0] == 3 and _sh_rp[("off", "seamed twice, then clean")][0] == 0
+      and _sh_rp[("on", "differing before the seam")][0] == 0 and _sh_rp[("off", "differing before the seam")][0] == 0
+      and _sh_rp[("on", "succeeds")] == (0, 3), _sh_rp)
+
+# 4. never touched: a call the tool never ran (an unknown tool), a _raw that can't be read, a held call; a clean call's
+# dict is the same object; a readable _raw is kept repaired
+config.CALL_SEAM_HISTORY = True
+_sh_unk = _sh_step("no_such_tool", {"text": _SH_RAW})
+_sh_rawbad = _sh_step("leave_thread", {"_raw": "not a call at all {{"})
+_sh_rawok = _sh_step("leave_thread", {"_raw": '{"text": "' + _SH_HEAD})
+_sh_clean = _sh_step("list_creations", {})
+_sh_clean_args = _sh_clean["tool_calls"][0]["function"]["arguments"]
+_sh_unk_args = _sh_unk["tool_calls"][0]["function"]["arguments"]
+_sh_h = []
+_sh_r, _sh_b = _sh_turn(_sh_h, "Try these?", [_sh_unk, _sh_rawbad, _sh_rawok, _sh_clean, _lr_words("Tried.")])
+_sh_hc = {}
+for _sh_m in ("on", "off"):
+    _sh_set(_sh_m)
+    _sh_hh = []
+    _, _sh_hb_ = _sh_turn(_sh_hh, "Leave a note?", [_lr_held("leave_thread", text=_SH_RAW + "x" * 12000), _lr_words("Later.")])
+    _sh_hc[_sh_m] = _sh_hb_.sent[1] if len(_sh_hb_.sent) > 1 else ""
+config.CALL_SEAM_HISTORY = True
+check("call kept as it ran (0.16): never touched — a call the tool never entered (an unknown tool), a _raw that can't be "
+      "read, a held call (the same request with the switch on or off); a clean call's arguments the very same object; a "
+      "_raw that is read is kept as the object the tool ran",
+      _sh_unk["tool_calls"][0]["function"]["arguments"] is _sh_unk_args and _sh_unk_args == {"text": _SH_RAW}
+      and _sh_rawbad["tool_calls"][0]["function"]["arguments"] == {"_raw": "not a call at all {{"}
+      and _sh_rawok["tool_calls"][0]["function"]["arguments"] == {"text": _SH_HEAD}
+      and _sh_clean["tool_calls"][0]["function"]["arguments"] is _sh_clean_args
+      and _sh_hc["on"] == _sh_hc["off"] and _sh_hc["on"], (_sh_unk, _sh_rawbad, _sh_rawok))
+
+# 5. the helpers made to raise: the turn and the wake go on, the call as it arrived
+_sh_k0, _sh_ka0 = tools.kept_as_run, tools.keep_as_run
+tools.kept_as_run = tools.keep_as_run = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("the helper failed"))
+try:
+    _sh_h = []
+    _sh_rf, _sh_bf2 = _sh_turn(_sh_h, "Leave a note?", [_sh_step("leave_thread", {"text": _SH_RAW}), _lr_words("Left it.")])
+    ollama_client.chat = _sh_bw = _LrBrain([_sh_step("leave_thread", {"text": _SH_RAW}), _lr_ran("do_nothing")])
+    with _sh_ctx.redirect_stdout(_sh_io.StringIO()):
+        _sh_wl = _lr_hb.wake()
+    ollama_client.chat = _sh_chat0
+finally:
+    tools.kept_as_run, tools.keep_as_run = _sh_k0, _sh_ka0
+check("call kept as it ran (0.16): with the helpers failing, a visit's turn and a wake go on — the call kept as it "
+      "arrived, the note left, the reply given",
+      _sh_rf == "Left it." and _sh_calls(_sh_bf2.sent[1]) == [{"text": _SH_RAW}] and len(_sh_bw.sent) == 2
+      and (config.MEMORY_DIR / "thread.md").read_text(encoding="utf-8").endswith(_SH_HEAD + "\n"), (_sh_rf, len(_sh_bw.sent)))
+
+# 6. the definitions and /help do not move; it ships on, on the panel
+_sh_hash_src = ("import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
+                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\n"
+                "if sys.argv[2] == 'absent':\n    delattr(config, 'CALL_SEAM_HISTORY')\nelse:\n"
+                "    config.CALL_SEAM_HISTORY = sys.argv[2] == 'on'\n"
+                "import tools, telegram\nh = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()\n"
+                "print(json.dumps([h(tools._BUILTIN_DEFINITIONS), h(telegram.HELP)]))\n")
+_sh_hr = []
+for _sh_m in ("absent", "off", "on"):
+    _sh_p = _sh_sub.run([sys.executable, "-c", _sh_hash_src, str(Path(config.ROOT) / "engine"), _sh_m], capture_output=True,
+                        text=True, timeout=180)
+    try:
+        _sh_hr.append(_sh_json.loads(_sh_p.stdout.strip().splitlines()[-1]))
+    except Exception:  # noqa: BLE001
+        _sh_hr.append([_sh_p.stderr[-300:]])
+import panel as _sh_panel, inspect as _sh_inspect
+_sh_cfg = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
+_sh_src = "\n".join(_sh_inspect.getsource(f_) for f_ in (tools.seam_history_on, tools.dispatch_ran, tools.kept_as_run,
+                                                          tools.keep_as_run)) + str(_sh_panel._HELP.get("CALL_SEAM_HISTORY")) \
+    + _sh_cfg.split("CALL_SEAM_CLEAN = True", 1)[1].split("CALL_SEAM_HISTORY = True", 1)[0]
+check("call kept as it ran (0.16): the tool definitions and /help the same with the switch on, off or absent; it ships "
+      "on, on the panel (Talking) with help; the new words name no one and carry no date",
+      len(_sh_hr) == 3 and len(_sh_hr[0]) == 2 and _sh_hr[0] == _sh_hr[1] == _sh_hr[2]
+      and "\nCALL_SEAM_HISTORY = True\n" in _sh_cfg and "CALL_SEAM_HISTORY" in _sh_panel.TABS["Talking"]
+      and _sh_panel._HELP.get("CALL_SEAM_HISTORY")
+      and not _sh_re.search(r"\b(she|her|hers|he|his|him)\b", _sh_src, _sh_re.I) and not _sh_re.search(r"\(1[012]-\d\d", _sh_src),
+      _sh_hr)
+
+ollama_client.chat, memory.search = _sh_chat0, _sh_ms0
+(config.MEMORY_DIR / "thread.md").unlink(missing_ok=True)
+for k_, v_ in _sh_saved.items():
+    if v_ is _SH_MISSING:
         config.__dict__.pop(k_, None)
     else:
         setattr(config, k_, v_)

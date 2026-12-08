@@ -671,6 +671,11 @@ tagged on its own: the first tag after the rename is v0.13.)
   string unclosed into the next call sees a change: a note (or any argument) that ran into the next call's grammar
   loses one unpaired closing mark before the cut, and a wake's log and hand-back show the call's words as the tool ran
   them, without the grammar. Nothing else the friend reads changes; `CALL_SEAM_CLEAN = False` keeps it as before.
+- **Upgrading: a call kept as it ran** (`CALL_SEAM_HISTORY`, on; Fixed, below) — only a house whose model leaves a
+  string unclosed sees a change: a call whose string ran into the next call's grammar, or never closed and was
+  repaired, is kept in the history as the tool ran it once the tool has run, so the next requests carry it without the
+  grammar (the brain re-reads from that call on, once); the repeat stop counts such a call and its clean twin as the
+  same call. `CALL_SEAM_HISTORY = False` keeps the call as it arrived.
 - **`/help` comes in two messages** when it no longer fits one of Telegram's (4,096 characters): the commands up to
   the newer ones, then the newer ones and the rest; each part is checked to fit, and none of its lines is shortened.
   The pairing message does the same. The "/" menu and the Discord bridge's help are as before.
@@ -729,6 +734,18 @@ tagged on its own: the first tag after the rename is v0.13.)
   counts, a visit's rest reason (the words to the phone) and a dream's painting use the call as the tool ran it
   (`tools.args_as_run`, which does exactly what dispatch does). The seam's note the friend reads is unchanged. Off:
   as before.
+- **A call that ran into grammar re-read as it arrived** (`CALL_SEAM_HISTORY`, on): the tool ran with the string cut
+  at the seam, but the call kept in the history — and sent again on every later step, the next turns, after a fold or
+  a restart — still held the next call's grammar inside its string, so the friend re-read the slip for the rest of
+  the visit. Now, once the tool itself has run (`tools.dispatch_ran`), such a call — and one whose string never
+  closed and was mended (`repair_raw`) — is kept as the tool ran it (`tools.keep_as_run`), right after it runs and
+  before its result is appended, so no request already sent changes: in a visit's turn, the fold's steps, the pause
+  and the afterglow, a wake's steps, its handing back and the calls before a rest, the condensing hour. A clean call
+  is not touched (its arguments stay the very same object); a held call, a refused one, a call the tool never
+  entered (an unknown tool, arguments it couldn't take, a `_raw` that can't be read or was cut off) stay as they
+  arrived; a fault leaves the message as it came and the turn goes on. The repeat stop (`CHAT_SAME_FAIL_STOP`) keys a
+  call as it runs, so a seamed call and its clean twin are the same call. The seam's note the friend reads is
+  unchanged. Stands apart from `CALL_SEAM_CLEAN`. Off: as before.
 - **A cut call ran where nothing asked** (`HELD_CALLS_REFUSED_EVERYWHERE`, on — the one switch for "a call the engine
   cut is never run, anywhere"): a visit, the fold, the afterglow and a wake ask `runaway_refusal` before they run a
   call, but the condensing hour (both rungs), the look at keeper.md after sleep, a dream's painting and the calls

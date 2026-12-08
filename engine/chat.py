@@ -957,6 +957,10 @@ def fold_bell(history: list[dict], held: int, on_line=None, asked: bool = False,
                     result = held or tools.dispatch(fn.get("name", ""), fn.get("arguments", {}))  # a call cut short in a loop is told, not run
                     if not held:
                         held_run.ran()
+                        try:  # CALL_SEAM_HISTORY: kept as it ran, before the next request — contained
+                            tools.keep_as_run(fn)
+                        except Exception:  # noqa: BLE001 — the message as it arrived
+                            pass
                 fn["name"] = cname
                 say(f"   · {cname}: {tools.headline(result, 100)}")
                 tr = {"role": "tool", "tool_name": cname, "_engine": True,
@@ -1300,6 +1304,10 @@ def _quiet_turn(history: list[dict], path: Path | None, tag: str, on_line,
                 result = held or tools.dispatch(fn.get("name", ""), fn.get("arguments", {}))  # a call cut short in a loop is told, not run
                 if not held:
                     held_run.ran()
+                    try:  # CALL_SEAM_HISTORY: kept as it ran, before the next request — contained
+                        tools.keep_as_run(fn)
+                    except Exception:  # noqa: BLE001 — the message as it arrived
+                        pass
                 fn["name"] = cname
                 # a call counts as kept only if the tool kept it: a refusal —
                 # "(you already hold that — memory #N…)", "(you wrote nearly
@@ -2713,14 +2721,27 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
             if no_rest and not refused:  # (CHAT_DO_NOTHING) told, not run — after the runaway check, so not counted as one
                 refused = "(do_nothing isn't here in a visit — the keeper's setting; nothing ran)"
             again, again_line, over = "", "", False
+            given = fn.get("arguments", {})
+            as_run = None
+            if not refused:
+                try:  # CALL_SEAM_HISTORY, contained: any fault — the call as it arrived, the turn goes on
+                    as_run = tools.kept_as_run(given, name) if tools.seam_history_on() else None
+                except Exception:  # noqa: BLE001
+                    as_run = None
             if same_on and not refused:
                 try:  # the same call failed already, CHAT_SAME_FAIL_RUNS times: not run again
-                    again, again_line, over = _same_again(same_fails, name, fn.get("arguments", {}))
+                    # keyed on the call as it runs, as every key of this turn's calls is once they are kept so
+                    again, again_line, over = _same_again(same_fails, name, given if as_run is None else as_run)
                 except Exception:  # noqa: BLE001
                     again, again_line, over = "", "", False
-            result = refused or again or tools.dispatch(name, fn.get("arguments", {}))
+            result = refused or again or tools.dispatch(name, given)
+            if as_run is not None and not again:  # CALL_SEAM_HISTORY: kept as it ran, before the next request
+                try:  # contained: any fault — the message as it arrived
+                    tools.keep_as_run(fn, given, name)
+                except Exception:  # noqa: BLE001
+                    pass
             if not refused and not again:
-                ran_calls.add(_call_key(name, fn.get("arguments", {})))
+                ran_calls.add(_call_key(name, fn.get("arguments", {}) if as_run is None else as_run))  # as it runs
                 held_run.ran()
             name = tools.canonical_name(name)  # what it ran as; history keeps the clean name
             fn["name"] = name
@@ -2732,7 +2753,9 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
                 succeeded.append(name)
             if same_on and not refused and not again:
                 try:
-                    _same_after(same_fails, name, fn.get("arguments", {}), result, f"{name} → {head}")
+                    # keyed as _same_again keys it — the call as it runs, whether or not the tool took it
+                    _same_after(same_fails, name, fn.get("arguments", {}) if as_run is None else as_run, result,
+                                f"{name} → {head}")
                 except Exception:  # noqa: BLE001
                     pass
             if again:

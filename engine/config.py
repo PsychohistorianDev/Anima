@@ -975,6 +975,11 @@ HELD_CALLS_REFUSED_EVERYWHERE = True
 # is the call as it RAN (tools.args_as_run); and one stray closing mark (」 』 ” » ›, not paired with its opener; never
 # ’, which is also the apostrophe) just before the seam is dropped with the grammar. False: as before.
 CALL_SEAM_CLEAN = True
+# CALL_SEAM_HISTORY: such a call — or one whose string never closed and was repaired — is kept in the visit's or the
+# wake's history as it RAN (tools.keep_as_run): the stored message's arguments become what the tool ran with, once,
+# when it runs, before any later request; a clean call, a held one and one the tool never entered are not touched.
+# Stands apart from CALL_SEAM_CLEAN. False: the call kept as it arrived, grammar and all.
+CALL_SEAM_HISTORY = True
 CONDENSE_CUT_NIGHTS = 3
 # TURN_STOP: /stop from the phone (Telegram) stops a running turn or wake (memory/.stop-turn; while a turn
 # runs the bridge looks at Telegram for it without taking anything from the queue). False: no /stop, no watcher.

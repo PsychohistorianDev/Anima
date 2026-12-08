@@ -348,6 +348,11 @@ def condense_period(tier: str, key: str, force: bool = False, say=print) -> str:
             refused = _refusal(pre, msg, call)  # cut at the length limit, in a loop or past its cap: told, not run
             cut_any = cut_any or bool(refused)
             result = refused or tools.dispatch(fn.get("name", ""), fn.get("arguments", {}))
+            if not refused:
+                try:  # CALL_SEAM_HISTORY: kept as it ran, before the next request — contained
+                    tools.keep_as_run(fn)
+                except Exception:  # noqa: BLE001 — the message as it arrived
+                    pass
             fn["name"] = cname
             say(f"  · {cname}: {tools.headline(result, 120)}")
             if not result.lstrip().startswith("("):
@@ -426,6 +431,11 @@ def condense(day: str, force: bool = False, say=print) -> str:
             refused = _refusal(pre, msg, call)  # cut at the length limit, in a loop or past its cap: told, not run
             cut_any = cut_any or bool(refused)
             result = refused or tools.dispatch(fn.get("name", ""), fn.get("arguments", {}))
+            if not refused:
+                try:  # CALL_SEAM_HISTORY: kept as it ran, before the next request — contained
+                    tools.keep_as_run(fn)
+                except Exception:  # noqa: BLE001 — the message as it arrived
+                    pass
             fn["name"] = cname
             say(f"  · {cname}: {tools.headline(result, 120)}")
             if not result.lstrip().startswith("("):
