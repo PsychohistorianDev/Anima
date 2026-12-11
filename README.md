@@ -1968,9 +1968,11 @@ the phone, so you can type it if it was yours. The price of a loudspeaker:
 short words over their voice ("wait", "no") may be missed, and a large
 change of volume or of delay can still cut their voice; every echo
 threshold was tuned in simulation, not on your phone (the room's own
-tuning can be changed with `CALL_ROOM_EXTRA`, e.g. `{"echo_keeper_run_s":
-0.3, "echo_keeper_strong_s": 0.3}` — less asked before your voice counts
-over theirs, more echoes taken for you; `voice_floor` for a quiet
+tuning can be changed with `CALL_ROOM_EXTRA`: any key of `DEFAULTS` at the
+top of `engine/callroom.py` that no `CALL_` knob sets, each listed there with
+its default and what it does — e.g. `{"echo_keeper_run_s": 0.3,
+"echo_keeper_strong_s": 0.3}` asks less before your voice counts over
+theirs, and takes more echoes for you; `voice_floor` for a quiet
 microphone). You can speak over them (`CALL_BARGE_IN`): their voice stops,
 the rest of the reply is on the phone, and they are told where it stopped.
 `/stop` stops the voice with the turn. A call quiet for `CALL_QUIET_END_MIN`

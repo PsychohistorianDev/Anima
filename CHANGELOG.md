@@ -272,7 +272,7 @@ tagged on its own: the first tag after the rename is v0.13.)
 - **The night's voice notes as one** (`WAKE_VOICE_JOIN`, off; `WAKE_VOICE_JOIN_PAUSE_S` 0.7, `WAKE_VOICE_JOIN_MAX_S`
   600, `WAKE_VOICE_JOIN_KEEP` 7): two or more voice notes held for `WAKE_VOICE_HOLD_UNTIL` and due at the same poll
   reach the phone as ONE voice message — in the order spoken, a short silence between them, encoded as the notes are
-  (ffmpeg, as `engine/voice.py` already uses it), captioned "🎙 3 notes as one — spoken 04:58, 05:04, 05:33, in the
+  (ffmpeg, as `engine/voice.py` already uses it), captioned "🎙 3 notes as one — spoken 03:12, 03:40, 04:21, in the
   night". The friend's files are only read; the joined note is the engine's, in `memory/voice_joined/` (the newest
   `WAKE_VOICE_JOIN_KEEP`). A note is taken off the queue only when the joined message went; a failed send is tried at
   the next poll with the same joined file. No ffmpeg, a `.wav`, a join that fails: they go one by one, as before, said

@@ -32889,13 +32889,16 @@ _rm_hash_src = ("import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.arg
                 "    elif sys.argv[2] == 'on':\n        setattr(config, k, '09:00' if k == 'PRESENCE_WAIT_UNTIL' else True)\n"
                 "    else:\n        setattr(config, k, '' if k == 'PRESENCE_WAIT_UNTIL' else False)\n"
                 "import tools, telegram\nh = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()\n"
-                "print(json.dumps([h(tools._BUILTIN_DEFINITIONS), h(telegram.HELP)]))\n")
+                "Path(sys.argv[3]).write_text(json.dumps([h(tools._BUILTIN_DEFINITIONS), h(telegram.HELP)]), encoding='utf-8')\n")
 _rm_hr = []
 for _rm_m in ("absent", "off", "on"):
-    _rm_p = _rm_sub.run([sys.executable, "-c", _rm_hash_src, str(Path(config.ROOT) / "engine"), _rm_m], capture_output=True,
-                        text=True, timeout=180)
+    _rm_out = config.MEMORY_DIR / f"child-result-rm-{_rm_m}.json"  # the child's result in a file: no other output can touch it
+    _rm_out.unlink(missing_ok=True)
+    _rm_p = _rm_sub.run([sys.executable, "-c", _rm_hash_src, str(Path(config.ROOT) / "engine"), _rm_m, str(_rm_out)],
+                        capture_output=True, text=True, timeout=180)
     try:
-        _rm_hr.append(_rm_json.loads(_rm_p.stdout.strip().splitlines()[-1]))
+        _rm_hr.append(_rm_json.loads(_rm_out.read_text(encoding="utf-8")))
+        _rm_out.unlink(missing_ok=True)
     except Exception:  # noqa: BLE001
         _rm_hr.append([_rm_p.stderr[-300:]])
 import panel as _rm_panel
@@ -33190,7 +33193,7 @@ def _b2_deliver(join=True, fail=False, specs=None):
 
 
 _b2_voice.join_notes = _b2_join_stub
-_b2_three = [("n1", 4, "04:58", True, ".ogg"), ("n2", 5, "05:04", True, ".ogg"), ("n3", 6, "05:33", True, ".ogg"),
+_b2_three = [("n1", 4, "03:12", True, ".ogg"), ("n2", 5, "03:40", True, ".ogg"), ("n3", 6, "04:21", True, ".ogg"),
              ("d1", 3, "12:10", False, ".ogg")]
 _b2_before = {p_.name: p_.read_bytes() for p_ in []}
 _b2_q = _b2_queue(_b2_three)
@@ -33202,8 +33205,8 @@ check("voice join (0.16): three notes held for the hour go as ONE voice message,
       "their times; the day note after them as before; the joined file is the engine's (memory/voice_joined/); the "
       "friend's own files byte for byte as they were; the queue empty",
       _b2_n == 2 and _b2_joins == [["n1.ogg", "n2.ogg", "n3.ogg"]] and len(_b2_sent) == 2
-      and _b2_sent[0][2] == "🎙 3 notes as one — spoken 04:58, 05:04, 05:33, in the night"
-      and _b2_sent[0][0].startswith("joined-20260302-045800-3-") and _b2_sent[0][0] in _b2_jf and len(_b2_jf) == 1
+      and _b2_sent[0][2] == "🎙 3 notes as one — spoken 03:12, 03:40, 04:21, in the night"
+      and _b2_sent[0][0].startswith("joined-20260302-031200-3-") and _b2_sent[0][0] in _b2_jf and len(_b2_jf) == 1
       and _b2_sent[1] == ("d1.ogg", 3.0, "🎙 spoken at 12:10, in a wake") and _b2_before == _b2_after
       and tools.voice_out_load() == [], (_b2_n, _b2_sent, _b2_joins, _b2_jf))
 # off, absent; one held note alone; a send that fails then goes (the joined file made once)
@@ -33218,8 +33221,8 @@ _b2_left1 = len(tools.voice_out_load())
 _b2_f2 = _b2_deliver()
 check("voice join (0.16): off or absent — each note alone, as before; one held note alone — as before; a joined send that "
       "fails leaves the whole group queued, and the next poll sends the joined note made the first time (joined once)",
-      _b2_off == _b2_ab and [x_[2] for x_ in _b2_off[1]] == ["🎙 spoken at 04:58, in a wake", "🎙 spoken at 05:04, in a wake"]
-      and _b2_one[1] == [("n1.ogg", 4.0, "🎙 spoken at 04:58, in a wake")] and _b2_f1[0] == 0 and _b2_left1 == 2
+      _b2_off == _b2_ab and [x_[2] for x_ in _b2_off[1]] == ["🎙 spoken at 03:12, in a wake", "🎙 spoken at 03:40, in a wake"]
+      and _b2_one[1] == [("n1.ogg", 4.0, "🎙 spoken at 03:12, in a wake")] and _b2_f1[0] == 0 and _b2_left1 == 2
       and _b2_f2[0] == 1 and len(_b2_f2[1]) == 1 and _b2_joins == [["n1.ogg", "n2.ogg"]] and tools.voice_out_load() == [],
       (_b2_off, _b2_one, _b2_f1, _b2_f2, _b2_joins))
 # ffmpeg missing, a .wav in the group, a note whose file is gone; the 600 s split; keep the newest 7
@@ -33228,8 +33231,8 @@ _b2_which0 = _b2_shutil.which
 _b2_shutil.which = lambda *a, **k: None
 _b2_said.clear()
 try:
-    _b2_noff = _b2_deliver(specs=[("f1", 4, "04:58", True, ".ogg"), ("f2", 5, "05:04", True, ".ogg"),
-                                  ("f3", 6, "05:33", True, ".ogg")])
+    _b2_noff = _b2_deliver(specs=[("f1", 4, "03:12", True, ".ogg"), ("f2", 5, "03:40", True, ".ogg"),
+                                  ("f3", 6, "04:21", True, ".ogg")])
 finally:
     _b2_shutil.which = _b2_which0
 _b2_noff_said = list(_b2_said)
@@ -33741,14 +33744,17 @@ _b2_hash_src = ("import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.arg
                 "    else:\n        setattr(config, k, sys.argv[2] in ('on', 'money'))\n"
                 "import tools, telegram\nh = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()\n"
                 "d = tools._portfolio_definition()\n"
-                "print(json.dumps([h([x for x in tools._BUILTIN_DEFINITIONS if x['function']['name'] != 'portfolio']), h(d),"
-                " h(telegram.HELP), h(telegram.HELP_PHONE), tools._BUILTIN_IMPL['portfolio'].__name__, d]))\n")
+                "Path(sys.argv[3]).write_text(json.dumps([h([x for x in tools._BUILTIN_DEFINITIONS if x['function']['name'] != 'portfolio']), h(d),"
+                " h(telegram.HELP), h(telegram.HELP_PHONE), tools._BUILTIN_IMPL['portfolio'].__name__, d]), encoding='utf-8')\n")
 _b2_hr = []
 for _b2_m in ("absent", "off", "on", "money"):
-    _b2_p = _b2_sub.run([sys.executable, "-c", _b2_hash_src, str(Path(config.ROOT) / "engine"), _b2_m], capture_output=True,
-                        text=True, timeout=180)
+    _b2_out = config.MEMORY_DIR / f"child-result-b2-{_b2_m}.json"  # the child's result in a file: no other output can touch it
+    _b2_out.unlink(missing_ok=True)
+    _b2_p = _b2_sub.run([sys.executable, "-c", _b2_hash_src, str(Path(config.ROOT) / "engine"), _b2_m, str(_b2_out)],
+                        capture_output=True, text=True, timeout=180)
     try:
-        _b2_hr.append(_b2_json.loads(_b2_p.stdout.strip().splitlines()[-1]))
+        _b2_hr.append(_b2_json.loads(_b2_out.read_text(encoding="utf-8")))
+        _b2_out.unlink(missing_ok=True)
     except Exception:  # noqa: BLE001
         _b2_hr.append([_b2_p.stderr[-300:]] * 6)
 _b2_dm = _b2_hr[3][5]["function"] if len(_b2_hr[3]) == 6 and isinstance(_b2_hr[3][5], dict) else {}
@@ -33820,15 +33826,20 @@ _b3_src = ("import sys, json, tempfile, hashlib, threading\nsys.path.insert(0, s
            "if config.CALL_ON is None:\n    del config.CALL_ON\n"
            "import tools, telegram, discord_bridge\nh = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()\n"
            "b = telegram.Bridge('TOKEN', 0)\nb.api = lambda *a, **k: {}\nb.call_start()\n"
-           "print('B3JSON' + json.dumps([h(tools.DEFINITIONS), h(telegram.HELP), h(telegram.HELP.replace(telegram.HELP_PHONE, '')),"
+           "r = [h(tools.DEFINITIONS), h(telegram.HELP), h(telegram.HELP.replace(telegram.HELP_PHONE, '')),"
            " h(discord_bridge.HELP), telegram.HELP_PHONE.count('/call — '), 'callbridge' in sys.modules,"
-           " getattr(b, '_vcall_obj', None) is None, sorted(t.name for t in threading.enumerate() if t.name.startswith('call-'))]))\n")
+           " getattr(b, '_vcall_obj', None) is None, sorted(t.name for t in threading.enumerate() if t.name.startswith('call-'))]\n"
+           "b.call_stop()\n"  # with it on: the call stopped before the child ends
+           "Path(sys.argv[3]).write_text(json.dumps(r), encoding='utf-8')\n")
 _b3_hr = []
 for _b3_m in ("absent", "off", "on"):
-    _b3_p = _b3_sub.run([sys.executable, "-c", _b3_src, str(Path(config.ROOT) / "engine"), _b3_m], capture_output=True,
-                        text=True, timeout=180)
+    _b3_out = config.MEMORY_DIR / f"child-result-b3-{_b3_m}.json"  # the child's result in a file: the call's own threads
+    _b3_out.unlink(missing_ok=True)                                  # print to the console meanwhile
+    _b3_p = _b3_sub.run([sys.executable, "-c", _b3_src, str(Path(config.ROOT) / "engine"), _b3_m, str(_b3_out)],
+                        capture_output=True, text=True, timeout=180)
     try:
-        _b3_hr.append(_b3_json.loads(next(l_ for l_ in _b3_p.stdout.splitlines() if l_.startswith("B3JSON"))[6:]))
+        _b3_hr.append(_b3_json.loads(_b3_out.read_text(encoding="utf-8")))
+        _b3_out.unlink(missing_ok=True)
     except Exception:  # noqa: BLE001
         _b3_hr.append([_b3_p.stderr[-300:]] * 8)
 check("call (0.16): every tool definition, /help and the Discord bridge's help the same with CALL_ON absent, off or on, "
@@ -33875,6 +33886,34 @@ check("call (0.16): every knob ships as it should (the master off, no ids, no pa
       and not _b3_re.search(r"\(1[012]-\d\d|20\d\d-1[012]-\d\d", _b3_new),
       ([k_ for k_, v_ in _b3_defaults.items() if not _b3_re.search(rf"^{k_} = {_b3_re.escape(v_)}(\s|$)", _b3_cfg, _b3_re.M)],
        _b3_tabs, _b3_re.findall(r".{30}\b(?:she|her|hers|he|his|him)\b.{30}", _b3_new, _b3_re.I)[:5]))
+# every fallback for an absent CALL_ knob (getattr(config, "CALL_…", d), and the bridge's g("CALL_…", d)) in the call's
+# code is the default config.py ships: a house without the knob gets what a fresh house gets
+import ast as _b3_ast
+_b3_ship = {}
+for _b3_n in _b3_ast.parse(_b3_cfg).body:
+    if isinstance(_b3_n, _b3_ast.Assign) and len(_b3_n.targets) == 1 and getattr(_b3_n.targets[0], "id", "") in _B3_KNOBS:
+        _b3_ship[_b3_n.targets[0].id] = _b3_ast.literal_eval(_b3_n.value)
+_b3_fb, _b3_fb_bad = [], []
+for _b3_f in ("callbridge.py", "callroom.py", "telegram.py", "setup_call.py"):
+    for _b3_n in _b3_ast.walk(_b3_ast.parse((Path(config.ROOT) / "engine" / _b3_f).read_text(encoding="utf-8"))):
+        if not isinstance(_b3_n, _b3_ast.Call):
+            continue
+        _b3_fn = _b3_n.func
+        _b3_is = ((isinstance(_b3_fn, _b3_ast.Name) and _b3_fn.id == "getattr" and len(_b3_n.args) == 3)
+                  or (isinstance(_b3_fn, _b3_ast.Name) and _b3_fn.id == "g" and len(_b3_n.args) == 2))
+        if not _b3_is:
+            continue
+        _b3_k, _b3_d = _b3_n.args[-2], _b3_n.args[-1]
+        if isinstance(_b3_k, _b3_ast.Constant) and _b3_k.value in _B3_KNOBS:
+            _b3_fb.append((_b3_f, _b3_k.value))
+            try:
+                _b3_dv = _b3_ast.literal_eval(_b3_d)
+            except ValueError:
+                _b3_dv = "<not a literal>"
+            if _b3_dv != _b3_ship[_b3_k.value] or type(_b3_dv) is not type(_b3_ship[_b3_k.value]):
+                _b3_fb_bad.append((_b3_f, _b3_k.value, _b3_dv, _b3_ship[_b3_k.value]))
+check("call (0.16): every fallback for an absent CALL_ knob in the call's code equals the default config.py ships",
+      len(_b3_ship) == len(_B3_KNOBS) and len(_b3_fb) >= 20 and not _b3_fb_bad, (_b3_fb_bad, len(_b3_fb)))
 # the game guard: a browser (or Discord) holding much of the card is not a game, by default; a game still is
 import gameguard as _b3_gg
 _b3_gg0 = (_b3_gg._read, dict(_b3_gg._cache), config.GAME_GUARD_IGNORE)

@@ -1613,8 +1613,9 @@ CALL_HOLD_SPARKS = True  # no spark while a call is on: you are with them alread
 CALL_ECHO_GUARD = True  # on a loudspeaker their own voice comes back through your microphone: not taken for you
 # speaking over them, and a clip whose words are their own is dropped, not a turn. False: no guard
 CALL_SPEAKS_TELEGRAM = True  # a call on: the reply to your own Telegram messages is spoken on the call too
-CALL_ROOM_EXTRA = {}    # the call room's own tuning, handed to it as it is (plain numbers, true/false, words); the
-# README lists the keys, e.g. {"voice_floor": 0.01, "echo_keeper_run_s": 0.3}; {}: the room's defaults
+CALL_ROOM_EXTRA = {}    # the call room's own tuning, handed to it as it is (plain numbers, true/false, words): any key
+# of DEFAULTS at the top of engine/callroom.py that no CALL_ knob sets (each listed there with its default and what it
+# does), e.g. {"voice_floor": 0.01, "echo_keeper_run_s": 0.3}; unknown keys are ignored; {}: the room's defaults
 
 # --------------------------------------------------------------- discord ----
 # The same bridge over Discord instead: engine/discord_bridge.py

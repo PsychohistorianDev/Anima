@@ -2581,7 +2581,7 @@ class Bridge:
     def _call_tg(self, fn) -> None:
         """CALL_SPEAKS_TELEGRAM: the keeper's own message on Telegram while a call is on — the friend's turn is spoken
         on the call too (callbridge.Call.tg_turn). Knob off, no call: fn as ever."""
-        c = self._vcall() if getattr(config, "CALL_SPEAKS_TELEGRAM", False) else None
+        c = self._vcall() if getattr(config, "CALL_SPEAKS_TELEGRAM", True) else None
         if c is None:
             fn()
             return
@@ -2589,7 +2589,7 @@ class Bridge:
 
     def _call_tg_rec(self) -> dict | None:
         """The Telegram-answering turn this thread speaks on the call now, or None."""
-        if not self._calls_here() or not getattr(config, "CALL_SPEAKS_TELEGRAM", False):
+        if not self._calls_here() or not getattr(config, "CALL_SPEAKS_TELEGRAM", True):
             return None
         try:
             import callbridge
@@ -2624,7 +2624,7 @@ class Bridge:
             return extra_moment
 
     def _call_tg_hush(self) -> None:
-        c = self._vcall() if getattr(config, "CALL_SPEAKS_TELEGRAM", False) else None
+        c = self._vcall() if getattr(config, "CALL_SPEAKS_TELEGRAM", True) else None
         if c is not None:
             try:
                 c.tg_hush()

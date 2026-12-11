@@ -1159,7 +1159,7 @@ _HELP = {
     "CALL_HOLD_SPARKS": "No spark while a call is on — you are with them already.",
     "CALL_ECHO_GUARD": "On a loudspeaker their own voice comes back through your microphone: not taken for you speaking over them, and a clip whose words are their own is dropped, not a turn (you see it on the phone). Earphones avoid it altogether.",
     "CALL_SPEAKS_TELEGRAM": "While a call is on, the reply to your own Telegram messages (a text, a photo, a voice note…) is spoken on the call too.",
-    "CALL_ROOM_EXTRA": "The call room's own tuning, as a dict, e.g. {\"voice_floor\": 0.01}; README lists the keys. {}: its defaults.",
+    "CALL_ROOM_EXTRA": "The call room's own tuning, as a dict, e.g. {\"voice_floor\": 0.01}: any key of DEFAULTS at the top of engine/callroom.py that no CALL_ knob sets (each listed there with its default and what it does); unknown keys are ignored. {}: its defaults.",
     "PENPAL_PICTURE_LETTERS": "A penpal's letter can come with pictures: 🖼 in /penpals collects text, pictures and your notes until ✅ Done, then one turn — the letter fenced as the penpal's, your notes above it. A letter that is only pictures they may write out (penpal transcribe).",
     "PENPAL_PICTURES_SEEN_MIN": "A letter in pictures is written out only from pictures that were all before their eyes in this visit or wake, within this many minutes.",
     "PENPAL_WRITE_GUARD": "A second letter in a row to a penpal while another's letter waits, or a letter whose greeting names another penpal, is held once and the friend told what the engine sees; the same call again goes, and the phone's line says they confirmed it.",

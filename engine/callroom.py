@@ -97,8 +97,9 @@ FAIL_NOT_CONNECTED = "not connected"
 
 STANDALONE_VOICE = "am_michael"  # a stock Kokoro voice, and the test says it is a test: nobody takes it for the friend
 
-# Every value the room reads from `welcome` (and its default). The first block is the contract's;
-# the second are room-only knobs, read from the same config when the bridge sends them.
+# Every value the room reads from `welcome` (and its default). The first block, and "echo_guard", "voice" and
+# "speed", the bridge sets from its CALL_ knobs and its own constants. Every other key — from "# room-only" on — can be
+# set with CALL_ROOM_EXTRA in engine/config.py (unknown keys are ignored; a value out of _BOUNDS is held to them).
 DEFAULTS: dict = {
     "user_id": None,
     "guild_id": None,

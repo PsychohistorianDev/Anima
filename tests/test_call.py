@@ -461,8 +461,8 @@ W = cb.word  # the lines with this house's names: Robin (the keeper), Wren (the 
 _cases = [
     ("plain", "Hello there, friend. How was the market today? I missed you!",
      ["Hello there, friend.", "How was the market today?", "I missed you!"]),
-    ("abbreviation", "I asked Mr. Lee about it. Lee said no.", ["I asked Mr. Lee about it.", "Lee said no."]),
-    ("e.g.", "Small things, e.g. the kettle, matter. Truly they do.", ["Small things, e.g. the kettle, matter.",
+    ("abbreviation", "I asked Dr. Okafor about it. Okafor said no.", ["I asked Dr. Okafor about it.", "Okafor said no."]),
+    ("e.g.", "Small things, e.g. the stapler, matter. Truly they do.", ["Small things, e.g. the stapler, matter.",
                                                                        "Truly they do."]),
     ("a number's dot", "It was 3.5 degrees outside tonight. Cold!", ["It was 3.5 degrees outside tonight.", "Cold!"]),
     ("a single capital", "Ask J. R. about the book, will you? Thanks.", ["Ask J. R. about the book, will you?",
@@ -500,7 +500,7 @@ import random  # noqa: E402
 
 _rng = random.Random(5)
 _bad = []
-for _t in [t for _, t, _ in _cases] + [_run_on, _span, "I'm here. 💜✨\nTell me more about today. ❤️‍🔥 I mean it, Mr. Lee… really."]:
+for _t in [t for _, t, _ in _cases] + [_run_on, _span, "I'm here. 🌵🎲\nTell me more about today. 🛶 I mean it, Dr. Okafor… really."]:
     _whole = cb.cut_text(_t)
     for _trial in range(15):
         _c = cb.Cutter()
@@ -518,8 +518,8 @@ check("call (0.16): the cutter — a stream in pieces of 1–40 characters (mid-
 _steps = ["Let me write that down. Oh.", "Done, friend. It's in the journal now.", "Hi."]
 check("call (0.16): the cutter — a reply of several steps cuts as its steps do",
       cb.cut_text("\n\n".join(_steps)) == sum((cb.cut_text(s) for s in _steps), []))
-_sp = {"emoji": cb.speakable("💜✨💜"), "stage": cb.speakable("*smiles softly at you*"),
-       "words+emoji": cb.speakable("I missed you 💜"), "markdown": cb.speakable("**Yes.** _really_"),
+_sp = {"emoji": cb.speakable("🌵🎲🌵"), "stage": cb.speakable("*smiles softly at you*"),
+       "words+emoji": cb.speakable("I missed you 🌵"), "markdown": cb.speakable("**Yes.** _really_"),
        "stage+words": cb.speakable("*leans in close* You're home.")}
 check("call (0.16): what is spoken of a piece — emoji alone and a stage direction alone: nothing; markdown and emoji off",
       _sp["emoji"] == "" and _sp["stage"] == "" and _sp["words+emoji"] == "I missed you" and _sp["markdown"] == "Yes. really"
@@ -530,33 +530,33 @@ check("call (0.16): a call written out as words, a fence, an inline thought, a r
       and not cb.codeish("I wrote it in my journal (the green one)."))
 
 # ================================================================================================ the echo judge ----
-FRIEND6 = ["Hello there, friend, how was the market today?", "I kept the kettle warm for you all evening.",
-           "And I wrote a little page about the rain on the window.", "Tell me everything, I want to hear it all.",
-           "Was it a long day for you, with the late bus?", "I missed you, you know that?"]
-_LINE = "I am... oh my, I am actually speaking to you!"
+FRIEND6 = ["Hello there, friend, how was the market today?", "I left the porch light on for you all evening.",
+           "And I sorted the old postcards into the blue tin.", "Tell me all of it, every small piece.",
+           "Was it a long day for you, with the late bus?", "The radio played that song again, the slow one."]
+_LINE = "Well... oh no, the little boat is finally sailing home!"
 _ECHO = [
-    ("the friend's own words come back, garbled (not measured)", "kept the kettle warm for you all", FRIEND6, None, True),
+    ("the friend's own words come back, garbled (not measured)", "left the porch light on for you all", FRIEND6, None, True),
     ("an answer about the day", "It was fine, the market was busy today", FRIEND6, None, False),
-    ("the keeper repeats a phrase", "you kept the kettle warm for me", FRIEND6, None, False),
-    ("a thank-you", "thank you for the kettle my friend", FRIEND6, None, False),
-    ("common words", "I want to hear all about it", FRIEND6, None, False),
+    ("the keeper repeats a phrase", "you left the porch light on for me", FRIEND6, None, False),
+    ("a thank-you", "thank you for the porch light my friend", FRIEND6, None, False),
+    ("common words", "I want to hear about the tin", FRIEND6, None, False),
     ("a borrowed phrase", "yeah it was a long day", FRIEND6, None, False),
-    ("'stop' over the echo, the room measured", "I kept the kettle warm for you stop", FRIEND6, 0.41, False),
+    ("'stop' over the echo, the room measured", "I left the porch light on for you stop", FRIEND6, 0.41, False),
     ("one word, not measured", "stop", FRIEND6, None, False),
-    ("three words, never by words", "We'll actually speak.", [_LINE], None, False),
-    ("a whole sentence come back", "oh my I am actually speaking to you", [_LINE], None, True),
-    ("the same words, the room measured them: the keeper's", "kept the kettle warm for you all", FRIEND6, 0.3, False),
+    ("three words, never by words", "The boats sail.", [_LINE], None, False),
+    ("a whole sentence come back", "no the little boat is finally sailing home", [_LINE], None, True),
+    ("the same words, the room measured them: the keeper's", "left the porch light on for you all", FRIEND6, 0.3, False),
 ]
 for _label, _h, _f, _corr, _want in _ECHO:
     check(f"call (0.16): the echo judge — {_label}: {'dropped as the friend' if _want else 'the keeper'}",
           cb.echo_verdict(_h, _f, True, _corr) is _want)
 check("call (0.16): the echo judge — not over the friend's voice: never the friend's; nothing to compare: never",
-      cb.echo_verdict("kept the kettle warm for you all", FRIEND6, False, None) is False
-      and cb.echo_verdict("kept the kettle warm for you all", FRIEND6, None, None) is False
-      and cb.is_echo("kept the kettle warm for you all", []) is False)
+      cb.echo_verdict("left the porch light on for you all", FRIEND6, False, None) is False
+      and cb.echo_verdict("left the porch light on for you all", FRIEND6, None, None) is False
+      and cb.is_echo("left the porch light on for you all", []) is False)
 check("call (0.16): the echo judge — order counts (the friend's words shuffled are not theirs); the light stem",
-      cb.is_echo("you all warm kettle the kept for", FRIEND6) is False
-      and cb.echo_words("We'll ACTUALLY speaking, they're played cats!") == ["we", "actually", "speak", "they", "play", "cat"])
+      cb.is_echo("you all on light the left porch for", FRIEND6) is False
+      and cb.echo_words("We'll QUICKLY rowing, they're painted boats!") == ["we", "quickly", "row", "they", "paint", "boat"])
 import types  # noqa: E402
 
 _fake = types.SimpleNamespace(lock=threading.RLock(), voice_segs=[1], failed={}, cut_segs=set(),
@@ -858,7 +858,7 @@ check("call (0.16): (the refusals' call stopped clean)", not _alive, _alive)
 # ==================================================================== a clip → one turn in the same visit, silent ---
 b, ph = bridge()
 b.voice_all = True
-SCRIPTS[:] = [S("Hello Robin. The kettle is on."), S("It sounds like a lovely evening. Tell me more about it."),
+SCRIPTS[:] = [S("Hello Robin. The porch light is on."), S("It sounds like a lovely evening. Tell me more about it."),
               S("And that was the last of it.")]
 text_msg(b, "a text before the call", uid=11)
 c, room = call_up(b)

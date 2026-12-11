@@ -1397,7 +1397,7 @@ class Call:
 
     @staticmethod
     def echo_on() -> bool:
-        return bool(getattr(config, "CALL_ECHO_GUARD", False))
+        return bool(getattr(config, "CALL_ECHO_GUARD", True))
 
     def voice_at(self, start) -> list[str]:
         """What the friend's voice was saying when a clip began (start: the room's clock; None: not known): the sentence playing
@@ -1535,18 +1535,18 @@ class Call:
         return {"user_id": int(g("CALL_USER_ID", 0) or 0), "guild_id": int(g("CALL_GUILD_ID", 0) or 0),
                 "end_silence_s": float(g("CALL_END_SILENCE_S", 1.0)), "min_speech_s": MIN_SPEECH_S,
                 "max_utterance_s": MAX_UTTERANCE_S, "barge_in": bool(g("CALL_BARGE_IN", True)), "barge_min_s": BARGE_MIN_S,
-                "think_sound": bool(g("CALL_THINK_SOUND", True)),
+                "think_sound": bool(g("CALL_THINK_SOUND", False)),
                 "think_sound_after_s": float(g("CALL_THINK_SOUND_AFTER_S", 1.5)),
                 "quiet_end_min": float(g("CALL_QUIET_END_MIN", 30)), "tmp_dir": str(tmp), "sound_dir": str(sound),
                 "keep_sound": bool(g("CALL_KEEP_SOUND", True)), "voice": self.voice_of()[0], "speed": self.voice_of()[1],
-                "echo_guard": bool(g("CALL_ECHO_GUARD", False)),  # echo_corr_min, echo_tail_s: CALL_ROOM_EXTRA's
+                "echo_guard": bool(g("CALL_ECHO_GUARD", True)),  # echo_corr_min, echo_tail_s: CALL_ROOM_EXTRA's
                 **self.room_extra()}
 
     @staticmethod
     def room_extra() -> dict:
         """CALL_ROOM_EXTRA: the room's own tuning (voice_floor, pre_roll_s…) — plain numbers, true/false and words only,
         never over a value the bridge sets itself. Empty, absent or not a dict: nothing."""
-        raw = getattr(config, "CALL_ROOM_EXTRA", None)
+        raw = getattr(config, "CALL_ROOM_EXTRA", {})
         if not isinstance(raw, dict):
             return {}
         own = {"user_id", "guild_id", "end_silence_s", "min_speech_s", "max_utterance_s", "barge_in", "barge_min_s",
@@ -2193,7 +2193,7 @@ class Call:
     # ---- the friend's answer to the keeper's own Telegram message, spoken on the call ----
     @staticmethod
     def speaks_telegram_on() -> bool:
-        return bool(getattr(config, "CALL_SPEAKS_TELEGRAM", False))
+        return bool(getattr(config, "CALL_SPEAKS_TELEGRAM", True))
 
     def tg_turn(self, fn) -> None:
         """The keeper's own message on Telegram (a text, a photo, a file, a voice note…) while a call is on: the friend's turn is spoken on
