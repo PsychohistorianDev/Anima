@@ -274,6 +274,47 @@ class stop_window:
         return False
 
 
+class words_window:
+    """CALL_ON: around one step's request in a visit's turn (chat.one_turn): the friend's words, as the brain writes
+    them, are handed to the call armed on this thread (_TL.call_words, set by the call for a call's turn). The stream
+    readers call _TL.on_words with None as a reply begins, True once when a thought came first in its own channel (a
+    mark, never its words), and each piece of the friend's words — never a thought, never a call's arguments. Only a
+    step's request: a tool that asks the brain, a fold, a mend hand nothing on. Nothing armed: nothing is set, and
+    every reader reads as before."""
+
+    def __init__(self, step: int):
+        self.step, self.on = step, False
+
+    def __enter__(self):
+        cb = getattr(_TL, "call_words", None)
+        if cb is not None:
+            step = self.step
+            _TL.on_words = lambda x, cb=cb, step=step: cb(step, x)
+            self.on = True
+        return self
+
+    def __exit__(self, *exc):
+        if self.on:
+            _TL.on_words = None
+        return False
+
+
+def words_give(cb, what) -> None:
+    """CALL_ON: the stream readers' hand-off — never raises into the reader (the call hands it to a queue)."""
+    try:
+        cb(what)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def words_kept(step: int, msg: dict) -> None:
+    """CALL_ON: a step's message as the turn keeps it (chat.one_turn, before its tools run), for the call armed on
+    this thread; nothing armed: nothing."""
+    cb = getattr(_TL, "call_words", None)
+    if cb is not None:
+        words_give(lambda m: cb(step, {"kept": m}), msg)
+
+
 def turn_stop_due() -> bool:
     """TURN_STOP: the stream reader's look, inside a stop window: True when a /stop was taken now for this request."""
     ctx = getattr(_TL, "stop", None)
@@ -323,6 +364,9 @@ def _drink(resp) -> dict:
     capped = None  # CALL_STREAM_CAPS: (which call, its cap): a call that arrived far past what its tool holds
     cut_early = False  # closed at its first word: no thought came first, and a think re-roll is coming
     stop_on = getattr(_TL, "stop", None) is not None  # TURN_STOP: a stop window around this request
+    words = getattr(_TL, "on_words", None)  # CALL_ON: a call's turn — the friend's words handed on as they come
+    if words is not None:
+        words_give(words, None)  # a reply begins
     for raw in resp:
         raw = raw.strip()
         if not raw:
@@ -334,7 +378,11 @@ def _drink(resp) -> dict:
         msg = chunk.get("message") or {}
         if msg.get("content"):
             content.append(msg["content"])
+            if words is not None:
+                words_give(words, msg["content"])  # to a queue: the reader never waits on the call
         if msg.get("thinking"):
+            if words is not None and not content and not thinking:
+                words_give(words, True)  # the thought came first, in its own channel — a mark, never its words
             # Gemma thinks first and speaks after; a thought that starts
             # once the words have begun is a stray channel token in the
             # middle of the reply, and everything after it is the rest of

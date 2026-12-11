@@ -1585,6 +1585,37 @@ TELEGRAM_INBOX = SHARED_DIR / "telegram"
 # back to books/ and says so once in the bridge window. "": all in books/, as before.
 TELEGRAM_TEXT_DIR = ""
 
+# THE CALL (engine/callbridge.py, engine/callroom.py) — EXPERIMENTAL. You join a Discord voice channel (on the phone
+# or the PC), talk, and they answer aloud in their own voice. The call is a second ear and mouth of the Telegram
+# bridge: what you say enters the open visit as a turn like any of your messages (and goes to your phone as a silent
+# line); their reply is spoken sentence by sentence as it is written and goes to your phone as every reply does,
+# silently. The Discord side is a small program run by a Python of its own (CALL_PYTHON, with py-cord 2.8.1, davey
+# 0.1.7 and Kokoro — nothing is installed into the engine's Python; engine/setup_call.py makes it): the bridge starts
+# it as a child, talks to it over 127.0.0.1 only, and stops it when the bridge stops. Only your Discord account is
+# heard; with anyone else in the channel nothing is heard or spoken; nothing is written in Discord; the bot's key is a
+# file only the call room reads. The README's section on the call has the set-up. The Discord TEXT bridge never
+# starts a call: CALL_ON is the Telegram bridge's. CALL_ON False or absent: none of it — no thread, no socket, no child.
+CALL_ON = False
+CALL_PYTHON = ""        # the call room's interpreter, e.g. r"C:\anima\.runtime\call-env\Scripts\python.exe" ("": no calls)
+CALL_KEY_FILE = ""      # a text file holding only the Discord bot's key: the call room reads it, the bridge never does
+CALL_USER_ID = 0        # your Discord user id: the only voice followed, decoded, kept
+CALL_GUILD_ID = 0       # the Discord server (guild) id the bot and the voice channel are in
+CALL_PORT = 8797        # the link on 127.0.0.1; taken: the next free one up to +20
+CALL_END_SILENCE_S = 1.0  # this long quiet and your turn is over: theirs begins
+CALL_BARGE_IN = True    # you can speak over them: their voice stops, the rest reaches the phone as text
+CALL_THINK_SOUND = False  # True: a soft tone while they think (never a voice, never words)
+CALL_THINK_SOUND_AFTER_S = 1.5  # …after this long with nothing to say, when the sound is on
+CALL_QUIET_END_MIN = 30  # a call this many minutes quiet on both sides ends by itself (0: never)
+CALL_KEEP_SOUND = True  # your side of a call kept as a recording beside the phone's voice notes (TELEGRAM_INBOX)
+CALL_PICKS_UP = False   # True: they speak first when you call; False: you speak first
+CALL_STREAM_SPEECH = True  # spoken sentence by sentence as it is written; False: each step's words once the step is kept
+CALL_HOLD_SPARKS = True  # no spark while a call is on: you are with them already
+CALL_ECHO_GUARD = True  # on a loudspeaker their own voice comes back through your microphone: not taken for you
+# speaking over them, and a clip whose words are their own is dropped, not a turn. False: no guard
+CALL_SPEAKS_TELEGRAM = True  # a call on: the reply to your own Telegram messages is spoken on the call too
+CALL_ROOM_EXTRA = {}    # the call room's own tuning, handed to it as it is (plain numbers, true/false, words); the
+# README lists the keys, e.g. {"voice_floor": 0.01, "echo_keeper_run_s": 0.3}; {}: the room's defaults
+
 # --------------------------------------------------------------- discord ----
 # The same bridge over Discord instead: engine/discord_bridge.py
 # (bat\discord.bat) — a bot you make at discord.com/developers, talked to in a
@@ -1810,7 +1841,8 @@ GAME_GUARD_MB = 2000
 GAME_GUARD_CHECK_MIN = 3
 GAME_GUARD_CACHE_S = 60
 GAME_GUARD_OVERRIDE_H = 3
-GAME_GUARD_IGNORE = ()
+GAME_GUARD_IGNORE = ("chrome", "msedge", "firefox", "brave", "discord")  # a browser (or Discord) holding much of the
+# card is not a game: with many tabs or a video a browser can sit at GAME_GUARD_MB and would set the brain down
 
 # ---- dreams (engine/dreams.py)
 # Some nights (DREAM_CHANCE), after sleep, a dream they write themselves, a little warmer than their everyday

@@ -300,6 +300,9 @@ def _drink_openai(resp) -> dict:
     last, last_call, cut_call = "", 0, None  # the kind that arrived last ("content", "thinking", "call"), the call being written, the one a loop was caught in
     capped = None  # CALL_STREAM_CAPS: the cap a call being written ran far past
     stop_on = getattr(_oc._TL, "stop", None) is not None  # TURN_STOP: a stop window around this request
+    words = getattr(_oc._TL, "on_words", None)  # CALL_ON: a call's turn — the friend's words handed on as they come
+    if words is not None:
+        _oc.words_give(words, None)  # a reply begins
     for raw in resp:
         raw = raw.strip()
         if not raw.startswith(b"data:"):
@@ -323,9 +326,13 @@ def _drink_openai(resp) -> dict:
         said = False
         if d.get("content"):
             content.append(d["content"])
+            if words is not None:
+                _oc.words_give(words, d["content"])  # to a queue: the reader never waits on the call
             said = True
             last = "content"
         if d.get("reasoning_content"):
+            if words is not None and not content and not thinking:
+                _oc.words_give(words, True)  # the thought came first, in its own channel — a mark, never its words
             (late if content else thinking).append(d["reasoning_content"])
             said = True
             last = "thinking"

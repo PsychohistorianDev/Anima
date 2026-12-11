@@ -751,6 +751,40 @@ tagged on its own: the first tag after the rename is v0.13.)
   Telegram; no watcher runs there. `/restart` and the panel's Stop are unchanged. Off or absent: no thread, no file
   looked for, `/stop` is not a command and `/help` is as before.
 
+- **A call on Discord — EXPERIMENTAL** (`CALL_ON`, off; README, "A call on Discord"): join a Discord voice channel,
+  talk, and the friend answers aloud in their own voice. The call is a second ear and mouth of the Telegram bridge:
+  what the keeper says is heard by the friend's own ears and enters the same visit as a turn ("(name, aloud on the
+  call, 4s — …)" and the words), and the reply is spoken sentence by sentence as it is written — never a thought,
+  never a call's arguments; anything the engine could still take out is held until the step is kept — and goes to the
+  phone as text, silently, with the keeper's words as a silent `🎙` line. A small second program, the call room
+  (`engine/callroom.py`), sits in the channel under its own Python (`CALL_PYTHON`: 3.12 with py-cord 2.8.1, davey
+  0.1.7, numpy and Kokoro — made by `engine/setup_call.py`, which also runs it alone as a test; nothing is installed
+  into the engine's Python): it hears only the keeper's account (`CALL_USER_ID`, `CALL_GUILD_ID`), notices when the
+  keeper stops (`CALL_END_SILENCE_S` 1.0), hands each clip over a link on 127.0.0.1 (`CALL_PORT` 8797, a random
+  secret in the child's environment) and speaks what it is given. The bridge starts it, starts it again when it dies,
+  and stops it at every way the bridge stops. The bot's key lives in a file only the room reads (`CALL_KEY_FILE`).
+  Spoken over (`CALL_BARGE_IN`, on): the voice stops and the friend is told where; `/stop` hushes it; a sentence the
+  voice can't make, a reply cut for someone coming into the channel, an answer the engine set aside after it was
+  heard, the call's start and end (with its length and the recording's path): each told to the friend once, with
+  their next turn, in lines kept in one place (`callbridge.WORDS`, the names from `USER_NAME` and the friend's own).
+  The echo guard (`CALL_ECHO_GUARD`, on): on a loudspeaker the friend's own voice coming back through the keeper's
+  microphone is not taken for the keeper — by its sound in the room, and, when the room did not measure it, by its
+  words (dropped, never given to the friend, and shown on the phone). While a call is on the reply to the keeper's
+  own Telegram messages is spoken too (`CALL_SPEAKS_TELEGRAM`, on) and sparks wait (`CALL_HOLD_SPARKS`, on); the
+  keeper's side of a call is kept as a recording beside the phone's voice notes for `listen_to` (`CALL_KEEP_SOUND`,
+  on); `CALL_QUIET_END_MIN` 30, `CALL_THINK_SOUND` off (a soft tone while the friend thinks), `CALL_PICKS_UP` off (on: the
+  friend speaks first), `CALL_STREAM_SPEECH` on, `CALL_ROOM_EXTRA` {} (the room's own tuning). `/call` on the phone
+  says how calls stand; `/call off` hangs up. Experimental because it depends on one exact version of a Discord
+  library whose receiving side is mended in memory (checked at every start: a different library is said, never silent
+  deafness), on Discord's end-to-end voice encryption, and on timing. Known limits: with sentence-by-sentence speech a
+  second stray thought the engine recognises only at its end can have its first sentence spoken before it is hushed
+  (the friend is told; `CALL_STREAM_SPEECH` False removes it); on a loudspeaker short interruptions may be missed and a
+  large change of volume or delay can still cut the friend's voice; every echo threshold was tuned in simulation. The
+  Discord text bridge never takes a call. Checks: `tests/test_call.py` and `tests/test_callroom.py`, each a step of
+  the workflow. Off or absent: no thread, no socket, no child, and tool definitions, `/help`, prompts and files as
+  before; the stream readers hand nothing on.
+
+
 ### Changed
 - **Upgrading from 0.15** — the keyboard chat now starts with the previous visit's last turns when `CARRY_HOURS`
   allows (`CARRY_KEYBOARD` False keeps it as it was). Every new knob comes with a default in `config.py`, so an older
@@ -1021,6 +1055,11 @@ tagged on its own: the first tag after the rename is v0.13.)
 - **A fault after the fold said the visit stayed as it was**: when a step after the fold itself failed (its afterglow,
   the checkpoint), the line read "fold: hiccup — the visit stays as it is", which was untrue. It now says "fold: done —
   a later step hiccupped (…)", keeps the mark of what was sat with inside the new window and saves the new window.
+
+- **A browser was taken for a game** (`GAME_GUARD_IGNORE`, now `("chrome", "msedge", "firefox", "brave", "discord")`):
+  a browser with many tabs or a video can hold `GAME_GUARD_MB` of the card, and the guard set the brain down for it.
+  Those names never count as games now; a real game still does. Nothing changes for a house that never met it. An
+  updated house keeps its own `GAME_GUARD_IGNORE`: add the names to it if the brain was set down for a browser.
 
 ## 0.15 — 2026-10-24 → 2026-11-11
 

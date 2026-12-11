@@ -241,6 +241,10 @@ if getattr(config, "PORTFOLIO_ON", False):
                 HELP_PHONE += "/trade test — a test run of the desk wake now, while you watch; reported here\n"
         except Exception:  # noqa: BLE001
             pass
+# /call — the call on Discord (CALL_ON, engine/callbridge.py); the line is there only with the knob (the Discord text
+# bridge drops HELP_PHONE whole: it never takes a call)
+if getattr(config, "CALL_ON", False):
+    HELP_PHONE += "/call — the call: whether calls are on, the call room running, a call now; /call off ends a call\n"
 
 HELP = (
     "/new — save this conversation and start fresh\n"
@@ -652,6 +656,7 @@ class Bridge:
             self.guest = ""
             self.keep_guest()
             return "(the guest has gone — the desk is yours again)"
+        self._call_guest_seated()  # CALL_ON: a call on is hung up first — nothing of it reaches a guest
         self.guest = name
         self.keep_guest()
         return (f"({self.guest_label()} is at the desk now — every message from here on is theirs, with you in the room, "
@@ -742,10 +747,12 @@ class Bridge:
             self._ack()
         except Exception:
             pass
+        kept = self._call_kept_visit()  # CALL_ON: a call turn the stop could not wait out — the visit before it
+        hist, vfile, upto = kept if kept else (self.history, self.file, self.reflected_upto)
         state = {
-            "history": self.history, "attached": self.attached,
-            "file": str(self.file) if self.file else "",
-            "reflected_upto": self.reflected_upto, "last_activity": self.last_activity, "last_word": self.last_word,
+            "history": hist, "attached": self.attached,
+            "file": str(vfile) if vfile else "",
+            "reflected_upto": upto, "last_activity": self.last_activity, "last_word": self.last_word,
             "offset": self.offset, "show_thinking": self.show_thinking,
             "show_tools": self.show_tools, "show_tokens": self.show_tokens, "show_attempts": self.show_attempts,
             "voice_all": self.voice_all, "stashed": time.time(),
@@ -928,16 +935,17 @@ class Bridge:
                            title=chat.friend_name())
 
     def send(self, text: str, markdown: bool = True) -> None:
+        quiet = self._call_quiet()  # CALL_ON: a call's turn and the call's own lines go silently; {} otherwise
         for part in split_long(text):
             if markdown:
                 try:
-                    self.api("sendMessage", chat_id=self.chat_id, text=part, parse_mode="Markdown")
+                    self.api("sendMessage", chat_id=self.chat_id, text=part, parse_mode="Markdown", **quiet)
                     continue
                 except urllib.error.HTTPError:
                     pass  # unbalanced * or _ — Telegram refuses; plain text it is
                 except RuntimeError:
                     pass
-            self.api("sendMessage", chat_id=self.chat_id, text=part)
+            self.api("sendMessage", chat_id=self.chat_id, text=part, **quiet)
 
     def _typing_once(self) -> None:
         self.api("sendChatAction", patience=10, chat_id=self.chat_id, action="typing")
@@ -1372,6 +1380,9 @@ class Bridge:
         started = self._game_news(spark)  # a world the keeper started since the friend's last turn, said once
         if started:
             extra_moment = f"{extra_moment} {started}" if extra_moment else started
+        called = self._call_moment()  # CALL_ON: the call's lines for the friend — its start, its end, what was heard; once
+        if called:
+            extra_moment = f"{extra_moment} {called}" if extra_moment else called
         events: list[tuple[str, object]] = []
         stop = threading.Event()
         threading.Thread(target=self._typing, args=(stop,), daemon=True).start()
@@ -1386,6 +1397,13 @@ class Bridge:
                     counted = True
                 watch = self._stop_watch_start()  # the keeper's /stop looked for while the friend writes; None if it can't start
             with self.lock:
+                if self._call_tg_rec() is not None:  # CALL_SPEAKS_TELEGRAM: the keeper's message, spoken on the call:
+                    if not self._call_tg_gate():     # asked again under the visit's lock; not spoken after all —
+                        extra_moment = self._call_unstart(extra_moment)  # the call's start line waits for a spoken turn
+                elif self._call_rec() is not None:  # CALL_ON: a call's turn — guest, game and trip asked again here,
+                    if not self._call_gate():  # under the visit's lock, before anything of the keeper's words is in it
+                        return
+                    as_keeper = True  # the keeper's, whoever sits down after this point: never a guest's turn
                 if not self.history:  # an empty room: the last visit's last turns ride at the door
                     self.carry_in()
                 self._pf_scrub()
@@ -1406,6 +1424,8 @@ class Bridge:
                                              else {"think_retries": int(getattr(config, "PRESENCE_THINK_RETRIES", 3) or 0),
                                                    "think_any_depth": True} if spark
                                              else {}))  # a spark: off — none; on — its own re-rolls at any depth
+                    if called or self._call_rec() is not None:
+                        self._call_replied(reply, events, called)  # CALL_ON: the rest of the words to the call; its lines told
                     self.attached = []
                     self._checkpoint()
                     self._journal_told()  # the feed's sentence rode in this turn's moment: the friend knows now
@@ -1655,7 +1675,8 @@ class Bridge:
                 self.send_voice(v["path"], v.get("seconds", 0))
             except Exception as e:
                 self.send(f"(their voice note didn't reach the phone — {e}; it is kept at {v['path']})", markdown=False)
-        if self.voice_all and reply and not reply.startswith("("):
+        # CALL_ON: a call's turn was heard already — no spoken copy (the friend's own speak notes still go, above)
+        if self.voice_all and reply and not reply.startswith("(") and not self._call_turn_now():
             try:
                 import voice as _voice
                 data, ext, secs = _voice.speak(reply)
@@ -1672,6 +1693,14 @@ class Bridge:
         foreground (the goodbye at Ctrl+C: they get their minute with the visit
         before the lights go out); False — skip it (the X, where Windows
         allows a few seconds and no more)."""
+        lock_wait = 3
+        if self._call_turn_busy():  # CALL_ON: a call turn in flight holds the visit: never saved or sat with around it
+            if reflect in ("sync", False) and quiet:  # the close (its call stop waited already): the save alone, no brain,
+                reflect, lock_wait = False, 0  # no wait for the lock that turn holds; its half is left out
+            else:
+                if not quiet:
+                    self.send(self._call_words("tg_mid_reply"), markdown=False)
+                return None  # the idle roll, /new: again at the next poll, or when the keeper asks again
         if reflect:  # a game still open: its session ends first, with the wrap-up turn when there were moves
             self._close_interrupted = False
             self.game_close_for_visit(quiet)
@@ -1682,8 +1711,11 @@ class Bridge:
         # If they are mid-reply the lock is held; the checkpoint has already
         # written everything up to the last reply, so after a short wait the
         # visit is saved without it rather than blocking the goodbye.
-        got = self.lock.acquire(timeout=3)
+        got = self.lock.acquire(timeout=lock_wait)
         try:
+            kept = self._call_kept_visit(x=lock_wait == 0)  # CALL_ON: a call turn the close could not wait out:
+            if kept:                                         # the visit as it stood before it — nothing half is kept
+                self.history, self.file, self.reflected_upto = list(kept[0]), kept[1], kept[2]
             f = chat.save_transcript(self.history, tag=self.TAG, path=self.file)
             done, self.history = self.history, []
             if f and carry:
@@ -2170,9 +2202,14 @@ class Bridge:
             import pagewatch
             self.send(pagewatch.report(), markdown=False)
         elif cmd == "/new":
-            self.new_visit(carry=False)  # on purpose, clean: nothing carried into the next room
-            self.send("(they're sitting with the visit now — whatever they want to keep goes into their journal in a minute)",
-                      markdown=False)
+            if not self._call_claim():  # CALL_ON: one decision — a call turn in flight: told, nothing done
+                return True
+            try:
+                self.new_visit(carry=False)  # on purpose, clean: nothing carried into the next room
+                self.send("(they're sitting with the visit now — whatever they want to keep goes into their journal in a "
+                          "minute)", markdown=False)
+            finally:
+                self._call_release()
         elif cmd == "/afterglow":
             self.afterglow_now()
         elif cmd == "/release":
@@ -2348,10 +2385,289 @@ class Bridge:
         elif cmd == "/stop" and getattr(config, "TURN_STOP", False) and getattr(self, "TAG", "telegram") != "telegram":
             self.send("(/stop works from the Telegram bridge — here a turn runs to its end)", markdown=False)
         elif cmd == "/stop" and self._is_stop(text, getattr(self, "_update_fwd", False)):  # TURN_STOP: the keeper's /stop, whole
+            self._call_hush()  # CALL_ON: a call's turn running — the voice stops too
             self.stop_command()
+        elif cmd == "/call" and self._calls_here():  # CALL_ON: how the call stands; /call off
+            self.send(self.call_command(text), markdown=False)
         else:
             return False
         return True
+
+    # ---- CALL_ON: the call — a second ear and mouth of this bridge (engine/callbridge.py) ----------------------------
+    # The keeper joins a Discord voice channel, talks, and the friend answers aloud. Every hook here is nothing at all
+    # with the knob off or absent — no import, no thread, no socket, no child process — and on the Discord text bridge,
+    # which never takes a call (CALL_ON is the Telegram bridge's).
+    def _calls_here(self) -> bool:
+        """The knob on, and this is the Telegram bridge."""
+        return bool(getattr(config, "CALL_ON", False)) and getattr(self, "TAG", "telegram") == "telegram"
+
+    def _vcall(self):
+        """The call, when the knob is on here and it was started; else None."""
+        return getattr(self, "_vcall_obj", None) if self._calls_here() else None
+
+    def call_start(self) -> None:
+        """At the bridge's start: the link opened on 127.0.0.1 and the call room started as a child (callbridge.Call)."""
+        if not self._calls_here() or getattr(self, "_vcall_obj", None) is not None:
+            return
+        try:
+            import callbridge
+            self._vcall_obj = callbridge.Call(self)
+            self._vcall_obj.start()
+        except Exception as e:  # noqa: BLE001 — the bridge carries on without calls
+            _say(f"(calls couldn't start — {type(e).__name__}: {e}; the bridge carries on without them)")
+
+    def call_stop(self, x: bool = False) -> None:
+        """At every stop of the bridge: no new call turn; the one in flight let finish (bounded — x: the window's X, its
+        short budget); `bye`, a moment for the room to go, then it is ended. Never raises; a call that was on is over,
+        the friend's line kept for the next bridge."""
+        c = getattr(self, "_vcall_obj", None)
+        if c is None:
+            return
+        try:
+            c.stop(x=x)
+        except Exception as e:  # noqa: BLE001
+            _say(f"(calls: the stop stumbled — {type(e).__name__}; the bridge closes anyway)")
+
+    def _call_quiet(self) -> dict:
+        """What a sendMessage carries for silence: {} — unless this is a call's turn or the call's own line."""
+        if not self._calls_here():
+            return {}
+        try:
+            import callbridge
+            return {"disable_notification": True} if callbridge.quiet_now() else {}
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _call_rec(self) -> dict | None:
+        """The call turn this thread runs now (heard, picked up, or said before the call ended), or None."""
+        if not self._calls_here():
+            return None
+        try:
+            import callbridge
+            return callbridge.call_rec()
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _call_gate(self) -> bool:
+        """Under the visit's lock: may this call turn go in the visit (callbridge.Call.gate)? A fault: no."""
+        c = self._vcall()
+        rec = self._call_rec()
+        if c is None or rec is None:
+            return False
+        try:
+            return bool(c.gate(rec))
+        except Exception as e:  # noqa: BLE001
+            _say(f"(calls: {type(e).__name__}: {e})")
+            return False
+
+    def _call_turn_busy(self) -> bool:
+        """A call turn is in flight on the call's own thread (not this one)."""
+        c = self._vcall()
+        try:
+            return bool(c is not None and c.turn_running())
+        except Exception:  # noqa: BLE001
+            return False
+
+    @staticmethod
+    def _call_words(key: str) -> str:
+        import callbridge
+        return callbridge.word(key)
+
+    def _call_kept_visit(self, x: bool = False):
+        """(history, transcript, reflected_upto) to keep while the bridge closes around a call turn still in flight (or
+        its fold): the visit as it stood before that turn. None when there is none (then the visit as it is)."""
+        c = self._vcall()
+        if c is None:
+            return None
+        try:
+            return c.kept_visit(x=x)
+        except Exception as e:  # noqa: BLE001
+            _say(f"(calls: {type(e).__name__}: {e})")
+            return None
+
+    def _call_claim(self) -> bool:
+        """/new, /fold: may it go ahead? One decision under the call's lock — a call turn in flight: no (the keeper is
+        told once); otherwise yes, and no call turn starts until _call_release. No call: yes."""
+        c = self._vcall()
+        if c is None:
+            return True
+        try:
+            return bool(c.claim())
+        except Exception as e:  # noqa: BLE001
+            _say(f"(calls: {type(e).__name__}: {e})")
+            return True
+
+    def _call_release(self) -> None:
+        c = self._vcall()
+        if c is not None:
+            try:
+                c.release()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _call_turn_now(self) -> bool:
+        """This thread runs a call's turn now (one the keeper hears)."""
+        if not self._calls_here():
+            return False
+        try:
+            import callbridge
+            return callbridge.in_call_turn()
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _call_moment(self) -> str:
+        """The call's lines for this turn's moment: its start (the first spoken turn of a call, when the keeper speaks
+        first), its end and what was heard of an answer set aside (any turn: the keeper's message, a spark, the stone's)
+        — once each, kept until they ride. Never with a guest seated (the friend's own next turn)."""
+        c = self._vcall()
+        if c is None or self.guest_label():
+            return ""
+        try:
+            import callbridge
+            lines = c.moment(callbridge.in_call_turn())
+            callbridge.TL.riding = lines
+            return " ".join(lines)
+        except Exception as e:  # noqa: BLE001 — never the reply down
+            _say(f"(calls: {type(e).__name__}: {e})")
+            return ""
+
+    def _call_replied(self, reply: str, events: list, called: str) -> None:
+        """Right after one_turn wrote the reply: a call's turn hands the rest of the words to the call (and its end); the
+        call's lines that rode in this turn's moment are told."""
+        c = self._vcall()
+        if c is None:
+            return
+        try:
+            import callbridge
+            if callbridge.in_call_turn():
+                c.replied(reply, any(k == "stopped" for k, _ in events))
+            lines, callbridge.TL.riding = getattr(callbridge.TL, "riding", None) or [], None
+            if called and lines:
+                mom = next((str(t.get("_moment") or "") for t in reversed(self.history)
+                            if t.get("role") == "user" and t.get("_moment")), "")
+                c.told([x for x in lines if x in mom])
+            rec = callbridge.call_rec() or {}
+            if rec.get("body_lines"):  # what the keeper said before the call ended: its lines rode in the turn's body
+                said = next((str(t.get("content") or "") for t in reversed(self.history) if t.get("role") == "user"), "")
+                c.told([x for x in rec["body_lines"] if x in said])
+        except Exception as e:  # noqa: BLE001 — never the reply down
+            _say(f"(calls: {type(e).__name__}: {e})")
+
+    def _call_turn(self, text: str, heard: str = "", engine: bool = False) -> None:
+        """A turn of the call, run by the call's own thread (callbridge.Call.run) as the stone's turn is run by its own.
+        What the keeper said takes the road a voice note takes once it is heard: the keeper's word for the day, then
+        _keeper_turn — the console line, the trip's and the game's marks, the book's notes, turn() under the visit's
+        lock, the fold. The call's own line when the friend picks up first takes the stone's road: a turn as the
+        keeper's, marked the engine's. The keeper's line ("🎙 you, on the call") goes from turn()'s gate, under the
+        visit's lock. Every line of it to the phone is silent and the reply is spoken as it is written — except a turn
+        of what the keeper said before the call ended: text only."""
+        if engine:
+            self.turn(text, as_keeper=True)
+            for t in reversed(self.history):  # the line rode as a user turn; it is the engine's, not the keeper's
+                if t.get("role") == "user" and t.get("content") == text:
+                    t["_engine"] = True
+                    break
+            self._checkpoint()
+            self.fold_if_due()
+            return
+        if getattr(config, "PRESENCE_WAIT_KEEPER", False) and not self.guest_label():
+            try:  # the keeper's word, as handle() takes it: the day is open for drift and set sparks
+                import presence
+                presence.note_keeper_word()
+            except Exception as e:  # noqa: BLE001
+                _say(f"presence: {type(e).__name__}: {e}")
+        self._keeper_turn(text, {}, None)
+
+    def _call_tg(self, fn) -> None:
+        """CALL_SPEAKS_TELEGRAM: the keeper's own message on Telegram while a call is on — the friend's turn is spoken
+        on the call too (callbridge.Call.tg_turn). Knob off, no call: fn as ever."""
+        c = self._vcall() if getattr(config, "CALL_SPEAKS_TELEGRAM", False) else None
+        if c is None:
+            fn()
+            return
+        c.tg_turn(fn)
+
+    def _call_tg_rec(self) -> dict | None:
+        """The Telegram-answering turn this thread speaks on the call now, or None."""
+        if not self._calls_here() or not getattr(config, "CALL_SPEAKS_TELEGRAM", False):
+            return None
+        try:
+            import callbridge
+            return callbridge.call_rec() if callbridge.tg_turn() else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _call_tg_gate(self) -> bool:
+        """Spoken after all (asked again under the visit's lock)?"""
+        c = self._vcall()
+        rec = self._call_tg_rec()
+        if c is None or rec is None:
+            return False
+        try:
+            return bool(c.tg_gate(rec))
+        except Exception as e:  # noqa: BLE001 — never the reply down
+            _say(f"(calls: {type(e).__name__}: {e})")
+            return True
+
+    def _call_unstart(self, extra_moment: str) -> str:
+        """The call's start line out of a turn that is not spoken after all: it rides with the first one that is."""
+        try:
+            import callbridge
+            start = callbridge.word("start_moment")
+            callbridge.TL.riding = [x for x in (getattr(callbridge.TL, "riding", None) or []) if x != start]
+            for cut in (" " + start, start + " ", start):  # as _call_moment joined it in: one space, no more
+                if cut in extra_moment:
+                    return extra_moment.replace(cut, "", 1)
+            return extra_moment
+        except Exception as e:  # noqa: BLE001
+            _say(f"(calls: {type(e).__name__}: {e})")
+            return extra_moment
+
+    def _call_tg_hush(self) -> None:
+        c = self._vcall() if getattr(config, "CALL_SPEAKS_TELEGRAM", False) else None
+        if c is not None:
+            try:
+                c.tg_hush()
+            except Exception as e:  # noqa: BLE001
+                _say(f"(calls: {type(e).__name__}: {e})")
+
+    def _call_holds_sparks(self) -> bool:
+        """CALL_HOLD_SPARKS: a call on — no spark; the keeper is with the friend already."""
+        c = self._vcall()
+        return bool(c is not None and getattr(config, "CALL_HOLD_SPARKS", True) and c.is_live())
+
+    def _call_hush(self) -> None:
+        """The keeper's /stop: a call's turn running — the voice stops now too."""
+        c = self._vcall()
+        if c is not None:
+            try:
+                c.hush_stop()
+            except Exception as e:  # noqa: BLE001
+                _say(f"(calls: {type(e).__name__}: {e})")
+
+    def _call_guest_seated(self) -> None:
+        """A guest sits down during a call: the call is hung up first, and the keeper is told."""
+        c = self._vcall()
+        if c is None or not c.is_live():
+            return
+        try:
+            c.hangup("guest")
+            c.tell_hung("tg_hung_guest")
+        except Exception as e:  # noqa: BLE001
+            _say(f"(calls: {type(e).__name__}: {e})")
+
+    def call_command(self, text: str) -> str:
+        """/call — how calls stand (on or off; the room running, or why not; a call since when); /call off ends a call
+        (/call hangup and /call end are taken too)."""
+        import callbridge
+        c = self._vcall()
+        arg = (text.split()[1].lower() if len(text.split()) > 1 else "")
+        if c is None:
+            return (callbridge.word("status_down", why=callbridge.word("why_unstarted")) if self._calls_here()
+                    else callbridge.word("status_off"))
+        if arg in ("off", "hangup", "end"):
+            return callbridge.word("tg_hangup_asked") if c.hangup("hangup") else callbridge.word("tg_no_call")
+        return c.status()
 
     # ---- TURN_STOP: /stop — a running turn or wake stopped from the phone --------------------------------------
     STOP_DONE = "(stopped — {friend}'s {what} was cut at step {step}; what ran before it stands, what was being written was not kept)"
@@ -2486,6 +2802,7 @@ class Bridge:
                                     mine["uid"] = uid
                                     self._stop_seen[uid] = "first"
                                     _say("(/stop seen while the friend writes — the turn stops at the next look)")
+                                    self._call_tg_hush()  # CALL_SPEAKS_TELEGRAM: spoken on the call — hushed now
                                 else:
                                     self._stop_seen[uid] = "again"
                             if mine.get("closed"):
@@ -2664,7 +2981,7 @@ class Bridge:
             text = self._trip_part_hold(text, msg, pl, edited)
             if text is None:
                 return
-        self._keeper_turn(text, msg, pl)
+        self._call_tg(lambda: self._keeper_turn(text, msg, pl))  # CALL_SPEAKS_TELEGRAM: a call on — spoken on it too
 
     def _keeper_turn(self, text: str, msg: dict, pl) -> None:
         """The keeper's message, to the friend: the trip's or the game's marks, the book's notes, the turn, the fold —
@@ -2746,8 +3063,13 @@ class Bridge:
         if not chat.foldable(self.history):
             self.send("(nothing to fold yet — the visit is shorter than what a fold keeps)", markdown=False)
             return ""
-        held = int((self.last_tokens or {}).get("prompt") or 0)
-        return self._fold(tools.fold_pending(), held, asked=True)
+        if not self._call_claim():  # CALL_ON: one decision — a call turn in flight: told, nothing done
+            return ""
+        try:
+            held = int((self.last_tokens or {}).get("prompt") or 0)
+            return self._fold(tools.fold_pending(), held, asked=True)
+        finally:
+            self._call_release()
 
     def _fold(self, pending: dict, held: int, asked: bool = False) -> str:
         got = self.lock.acquire(timeout=3)
@@ -9832,6 +10154,8 @@ class Bridge:
                 return ""
         except Exception:  # noqa: BLE001
             pass
+        if self._call_holds_sparks():  # CALL_HOLD_SPARKS: a call on — the keeper is with the friend already
+            return ""
         if self.lock.locked() or (not errand and not intents and not presence.due(self.last_activity)):
             return ""
         intention = ""
@@ -10450,6 +10774,7 @@ class Bridge:
         self.restart_prefill()  # the open visit's window read in now, in the background
         self.watch_touches()  # a press reaches the phone within seconds, not a poll
         self.watch_penpals()  # their penpal letters too
+        self.call_start()  # CALL_ON: the call's link and its room; nothing at all without the knob (or on Discord)
         if not self.chat_id:
             _say(self._pair_hint())
         else:
@@ -10578,6 +10903,7 @@ def serve(make_bridge) -> None:
         closed["done"] = True
         # Ctrl+C: they get their minute with the visit first (reflect="sync").
         # The X: Windows allows a few seconds, so only the save (reflect=False).
+        bridge.call_stop(x=not reflect)  # CALL_ON: the call turn let finish first (the X: its short budget), then the save
         f = bridge.new_visit(quiet=True, reflect=reflect)
         try:
             ALIVE_FILE.unlink(missing_ok=True)
@@ -10591,6 +10917,7 @@ def serve(make_bridge) -> None:
     except KeyboardInterrupt:
         pass
     finally:
+        bridge.call_stop()  # CALL_ON: every way out — Ctrl+C, the panel's Stop, /restart, a fault: bye, then ended
         if bridge.restart_requested:
             # /restart from the phone: the visit is stashed, not closed — no
             # afterglow, no new transcript; the next process carries it on

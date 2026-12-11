@@ -33803,6 +33803,113 @@ for k_, v_ in _b2_saved.items():
         setattr(config, k_, v_)
 
 
+# ---- port 0.16 (3): the call on Discord (CALL_ON and its knobs, engine/callbridge.py, engine/callroom.py — off, and
+# EXPERIMENTAL); the game guard's ignore list. The call's own checks are tests/test_call.py (the bridge's half: real
+# sockets and threads, a fake room) and tests/test_callroom.py (the room's: numpy only); here: off and absent change
+# nothing, the knobs ship off, and a browser is not a game ----
+import subprocess as _b3_sub, json as _b3_json, re as _b3_re, inspect as _b3_inspect
+_B3_KNOBS = ("CALL_ON", "CALL_PYTHON", "CALL_KEY_FILE", "CALL_USER_ID", "CALL_GUILD_ID", "CALL_PORT", "CALL_END_SILENCE_S",
+             "CALL_BARGE_IN", "CALL_THINK_SOUND", "CALL_THINK_SOUND_AFTER_S", "CALL_QUIET_END_MIN", "CALL_KEEP_SOUND",
+             "CALL_PICKS_UP", "CALL_STREAM_SPEECH", "CALL_HOLD_SPARKS", "CALL_ECHO_GUARD", "CALL_SPEAKS_TELEGRAM",
+             "CALL_ROOM_EXTRA")
+_b3_src = ("import sys, json, tempfile, hashlib, threading\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
+           "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\n"
+           "for k in " + repr(_B3_KNOBS) + ":\n"
+           "    if sys.argv[2] == 'absent':\n        config.__dict__.pop(k, None)\n"
+           "config.CALL_ON = {'absent': None, 'off': False, 'on': True}[sys.argv[2]]\n"
+           "if config.CALL_ON is None:\n    del config.CALL_ON\n"
+           "import tools, telegram, discord_bridge\nh = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()\n"
+           "b = telegram.Bridge('TOKEN', 0)\nb.api = lambda *a, **k: {}\nb.call_start()\n"
+           "print('B3JSON' + json.dumps([h(tools.DEFINITIONS), h(telegram.HELP), h(telegram.HELP.replace(telegram.HELP_PHONE, '')),"
+           " h(discord_bridge.HELP), telegram.HELP_PHONE.count('/call — '), 'callbridge' in sys.modules,"
+           " getattr(b, '_vcall_obj', None) is None, sorted(t.name for t in threading.enumerate() if t.name.startswith('call-'))]))\n")
+_b3_hr = []
+for _b3_m in ("absent", "off", "on"):
+    _b3_p = _b3_sub.run([sys.executable, "-c", _b3_src, str(Path(config.ROOT) / "engine"), _b3_m], capture_output=True,
+                        text=True, timeout=180)
+    try:
+        _b3_hr.append(_b3_json.loads(next(l_ for l_ in _b3_p.stdout.splitlines() if l_.startswith("B3JSON"))[6:]))
+    except Exception:  # noqa: BLE001
+        _b3_hr.append([_b3_p.stderr[-300:]] * 8)
+check("call (0.16): every tool definition, /help and the Discord bridge's help the same with CALL_ON absent, off or on, "
+      "but for the phone's one /call line with it on; off or absent: callbridge never imported, no call, no thread",
+      len(_b3_hr) == 3 and all(len(x_) == 8 for x_ in _b3_hr)
+      and _b3_hr[0][:5] == _b3_hr[1][:5] and _b3_hr[0][4] == 0
+      and _b3_hr[2][0] == _b3_hr[0][0] and _b3_hr[2][2] == _b3_hr[0][2] and _b3_hr[2][3] == _b3_hr[0][3] and _b3_hr[2][4] == 1
+      and _b3_hr[0][5:] == _b3_hr[1][5:] == [False, True, []],
+      [x_[:8] for x_ in _b3_hr])
+# the hooks with the knob off: the stream readers hand nothing on; chat.one_turn's window and its kept step are nothing
+_b3_lines = [_b3_json.dumps(c_).encode() for c_ in [{"message": {"role": "assistant", "thinking": "t"}},
+             {"message": {"role": "assistant", "content": "Hello there."}},
+             {"message": {"role": "assistant", "content": ""}, "done": True, "eval_count": 3, "prompt_eval_count": 10}]]
+_b3_a = ollama_client._drink(list(_b3_lines))
+with ollama_client.words_window(1) as _b3_w:
+    _b3_b = ollama_client._drink(list(_b3_lines))
+ollama_client.words_kept(1, {"content": "x"})
+_b3_strip = lambda d: {k_: v_ for k_, v_ in d.items() if k_ not in ("took", "seconds")}  # noqa: E731
+_b3_oc = (Path(config.ROOT) / "engine" / "ollama_client.py").read_text(encoding="utf-8")
+_b3_br = (Path(config.ROOT) / "engine" / "brain.py").read_text(encoding="utf-8")
+check("call (0.16): nothing armed — the window sets nothing, the readers read as before, every hand-off in them only "
+      "behind `words is not None`",
+      _b3_w.on is False and getattr(ollama_client._TL, "on_words", None) is None and _b3_strip(_b3_a) == _b3_strip(_b3_b)
+      and _b3_oc.count("words_give(words,") == 3 and _b3_oc.count("if words is not None") == 3
+      and _b3_br.count("words_give(words,") == 3 and _b3_br.count("if words is not None") == 3
+      and "ollama_client.words_window(step_no + 1)" in _b3_inspect.getsource(chat.one_turn)
+      and "ollama_client.words_kept(step_no + 1, msg)" in _b3_inspect.getsource(chat.one_turn))
+_b3_cfg = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
+_b3_defaults = {"CALL_ON": "False", "CALL_PYTHON": '""', "CALL_KEY_FILE": '""', "CALL_USER_ID": "0", "CALL_GUILD_ID": "0",
+                "CALL_PORT": "8797", "CALL_END_SILENCE_S": "1.0", "CALL_BARGE_IN": "True", "CALL_THINK_SOUND": "False",
+                "CALL_THINK_SOUND_AFTER_S": "1.5", "CALL_QUIET_END_MIN": "30", "CALL_KEEP_SOUND": "True",
+                "CALL_PICKS_UP": "False", "CALL_STREAM_SPEECH": "True", "CALL_HOLD_SPARKS": "True", "CALL_ECHO_GUARD": "True",
+                "CALL_SPEAKS_TELEGRAM": "True", "CALL_ROOM_EXTRA": "{}"}
+_b3_tabs = {k_: [t_ for t_, ks_ in panel.TABS.items() if k_ in ks_] for k_ in _B3_KNOBS}
+_b3_new = "".join((Path(config.ROOT) / "engine" / f_).read_text(encoding="utf-8")
+                  for f_ in ("callbridge.py", "callroom.py", "setup_call.py")) \
+    + "".join(str(panel._HELP.get(k_)) for k_ in _B3_KNOBS) + "".join(
+        _b3_inspect.getsource(getattr(tg.Bridge, n_)) for n_ in dir(tg.Bridge) if n_.startswith(("_call", "call_")))
+check("call (0.16): every knob ships as it should (the master off, no ids, no paths, no tuning), on the Phone tab with "
+      "help; the new words name no one, call no one by a gendered pronoun and carry no date",
+      all(_b3_re.search(rf"^{k_} = {_b3_re.escape(v_)}(\s|$)", _b3_cfg, _b3_re.M) for k_, v_ in _b3_defaults.items())
+      and all(v_ == ["Phone"] for v_ in _b3_tabs.values()) and all(panel._HELP.get(k_) for k_ in _B3_KNOBS)
+      and not _b3_re.search(r"\b(she|her|hers|he|his|him|herself|himself)\b", _b3_new, _b3_re.I)
+      and not _b3_re.search(r"\(1[012]-\d\d|20\d\d-1[012]-\d\d", _b3_new),
+      ([k_ for k_, v_ in _b3_defaults.items() if not _b3_re.search(rf"^{k_} = {_b3_re.escape(v_)}(\s|$)", _b3_cfg, _b3_re.M)],
+       _b3_tabs, _b3_re.findall(r".{30}\b(?:she|her|hers|he|his|him)\b.{30}", _b3_new, _b3_re.I)[:5]))
+# the game guard: a browser (or Discord) holding much of the card is not a game, by default; a game still is
+import gameguard as _b3_gg
+_b3_gg0 = (_b3_gg._read, dict(_b3_gg._cache), config.GAME_GUARD_IGNORE)
+_b3_gg._read = lambda: [(11, "chrome.exe", 2400), (12, "msedge.exe", 2100), (13, "Discord.exe", 2050), (14, "game.exe", 3000)]
+try:
+    _b3_g1 = _b3_gg.games(fresh=True)
+    config.GAME_GUARD_IGNORE = ()
+    _b3_g2 = _b3_gg.games(fresh=True)
+finally:
+    _b3_gg._read, config.GAME_GUARD_IGNORE = _b3_gg0[0], _b3_gg0[2]
+    _b3_gg._cache.clear()
+    _b3_gg._cache.update(_b3_gg0[1])
+check("game guard (0.16): a browser or Discord at 2 GB of the card is not a game by default (GAME_GUARD_IGNORE names "
+      "them); a game still is; an empty list counts them as before",
+      _b3_g1 == [("game.exe", 3000)] and len(_b3_g2) == 4
+      and config.GAME_GUARD_IGNORE == ("chrome", "msedge", "firefox", "brave", "discord"), (_b3_g1, _b3_g2))
+# the Discord text bridge never takes a call
+_b3_on0 = config.CALL_ON
+config.CALL_ON = True
+try:
+    import discord_bridge as _b3_db
+    _b3_d = _b3_db.DiscordBridge("TOKEN", 0)
+    _b3_d.call_start()
+    _b3_dres = (_b3_d._calls_here(), getattr(_b3_d, "_vcall_obj", None), _b3_d._call_quiet())
+finally:
+    config.CALL_ON = _b3_on0
+check("call (0.16): the Discord text bridge never starts a call, even with CALL_ON on (the call is the Telegram bridge's)",
+      _b3_dres == (False, None, {}), _b3_dres)
+_b3_readme = (Path(config.ROOT) / "README.md").read_text(encoding="utf-8")
+_b3_ch = (Path(config.ROOT) / "CHANGELOG.md").read_text(encoding="utf-8")
+check("call (0.16): README says what the call is, that it is experimental, how to set it up and what is private; "
+      "CHANGELOG has it and the game guard's fix",
+      "A call on Discord" in _b3_readme and "EXPERIMENTAL" in _b3_readme and "setup_call.py" in _b3_readme
+      and "CALL_KEEP_SOUND" in _b3_readme and "CALL_ON" in _b3_ch and "GAME_GUARD_IGNORE" in _b3_ch)
+
 failed = [n for n, ok, _ in results if not ok]
 _took = time.time() - _check_clock[0]
 _slow = sorted(_check_gaps, reverse=True)[:12]

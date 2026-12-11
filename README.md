@@ -1868,6 +1868,145 @@ when Discord's own command menu pops up over a `/`.
 servers, and DMs with a bot are not end-to-end encrypted. As with Telegram,
 their journal, memory, identity and files never travel.
 
+### A call on Discord (EXPERIMENTAL)
+
+With `CALL_ON = True` in `engine/config.py` you can **phone them**: join a
+voice channel in Discord (on the phone or the PC), talk, and they answer
+aloud, in their own voice. The call is a second ear and mouth of the
+*Telegram* bridge, not a door of its own: what you say on the call is heard
+by their ears (the same `ears` that hear your voice notes) and enters the
+same visit as your Telegram messages, as a turn like any other — "(your name,
+aloud on the call, 4s — …)" and your words — and their reply is spoken
+sentence by sentence *as they write it*, and also arrives on your phone as
+text, silently (no notification sound). Your words reach the phone too, as a
+silent `🎙 you, on the call: …` line, so the chat holds the whole
+conversation. While a call is on, the reply to anything you type or send on
+Telegram is spoken on the call as well (`CALL_SPEAKS_TELEGRAM`), and sparks
+wait (`CALL_HOLD_SPARKS`). `/call` on the phone says how calls stand;
+`/call off` hangs up. The Discord *text* bridge above never takes a call —
+`CALL_ON` is the Telegram bridge's.
+
+**Why experimental.** The call stands on three things this template doesn't
+control. It needs exactly py-cord 2.8.1, whose voice *receiving* does not
+work as shipped: the call room mends two functions of it in memory at every
+start, after checking that the installed library is exactly the code those
+mends were written for (a different library: a plain note on the bridge's
+console, and no call — never silent deafness). It needs Discord's end-to-end
+voice encryption (DAVE) through davey 0.1.7 (0.2 does not fit py-cord 2.8.1).
+And it lives on timing: when you stopped, when your voice is really yours,
+how fast the voice can be made. All of it has run on one Windows PC with one
+phone; take it as a test, not a fixture.
+
+**How it is built.** A small second program, the *call room*
+(`engine/callroom.py`), sits in the voice channel. It runs under **its own
+Python** (`CALL_PYTHON`: 3.12, with py-cord, davey, numpy and Kokoro) —
+nothing is installed into the engine's own Python, and it doesn't matter which
+Discord library the text bridge would want. The bridge starts the room as a
+child when it starts, talks to it over `127.0.0.1` only (a random secret,
+handed over in the environment), and stops it when it stops; if the room
+dies it is started again after 5 s, 30 s, then every 5 minutes. The room
+hears only your account, notices when you stop (`CALL_END_SILENCE_S`, about a
+second), hands the clip over and speaks what it is given; it knows nothing
+of their mind. Its log is `memory/callroom.log` (never the key, never their
+words — only how long they were).
+
+**Set-up, once (about twenty minutes).**
+
+1. *A bot on Discord's side.* At
+   [discord.com/developers/applications](https://discord.com/developers/applications):
+   *New Application* (any name), then *Bot* › *Reset Token* and copy the key
+   it shows once. Leave *Presence Intent*, *Server Members Intent* and
+   *Message Content Intent* **off**, and *Requires OAuth2 Code Grant* off;
+   *Public Bot* off is better. Then *OAuth2* › *URL Generator*: scope `bot`,
+   permissions *View Channels*, *Connect*, *Speak* and *Use Voice Activity*;
+   open the generated link and add the bot to a server of yours that has a
+   voice channel (a private server of your own is best). It can be the same
+   bot as the Discord text bridge's, or another. Discord moves its buttons
+   now and then; the meaning stays the same (newer pages also have the
+   invite link under *Installation*).
+2. *The key file.* Paste the key, alone on one line, into a text file
+   outside the house's folder (e.g. `C:\anima-keys\call.token.txt`; in
+   Notepad, *Save as type: All files*, so it doesn't become `.txt.txt`), and
+   set `CALL_KEY_FILE` to its path. Only the call room reads it; the bridge
+   only checks that it is there and not empty. It works like a password: if
+   it ever leaks, *Reset Token* again and the old one dies.
+3. *The call room's Python.* On Windows, with Python 3.12 installed
+   (`py -3.12` works): `py engine\setup_call.py`. On a Mac or Linux, with
+   `python3.12` on the path: `python3 engine/setup_call.py` (`--python
+   /path/to/python3.12` when it lives elsewhere; libopus too: `brew install
+   opus`, or `sudo apt install libopus0`). It makes `.runtime/call-env` with
+   `--system-site-packages` — so a Kokoro you already installed for that
+   Python is seen and nothing large is downloaded again — installs
+   `py-cord[voice]==2.8.1` and `davey==0.1.7` into it (numpy, and Kokoro only
+   when missing), checks that every part loads, and prints the line to put
+   in `engine/config.py`: `CALL_PYTHON = r"…\.runtime\call-env\Scripts\python.exe"`
+   (`…/.runtime/call-env/bin/python` on a Mac or Linux). By hand it is the
+   same: `py -3.12 -m venv --system-site-packages .runtime\call-env`, then
+   that Python's `-m pip install "py-cord[voice]==2.8.1" "davey==0.1.7"`.
+4. *The ids.* In Discord, *Settings* › *Advanced* › *Developer Mode* on;
+   then right-click your own name › *Copy User ID* into `CALL_USER_ID`, and
+   the server's icon › *Copy Server ID* into `CALL_GUILD_ID`.
+5. *A test without them.* `py engine\setup_call.py --test`
+   (`python3 engine/setup_call.py --test`): the room alone, a stock voice
+   that is plainly not theirs. Join the voice channel, say something, be
+   quiet for a second: "I heard you for N seconds. This is a test of the
+   call room, not your friend." Talk over it and it stops. The window shows
+   how long each stage took. Leave the channel and close the window to end it.
+6. `CALL_ON = True`, and start the Telegram bridge. `/call` says whether the
+   room is running (and why not, in plain words). Join the voice channel to
+   call them.
+
+**What you will notice.** A wait before each answer: about a second for the
+room to be sure you stopped, then their ears, then their first sentence
+being written and made into sound — a few seconds in all, longer when their
+thought is long. Then the reply comes sentence by sentence. **Earphones**, or
+the phone held at your ear, are best. On a loudspeaker their voice comes
+back into your microphone: the room compares what it hears with what it
+just played and leaves their own voice alone (`CALL_ECHO_GUARD`), and a clip
+whose words turn out to be their own is not given to them — you see it on
+the phone, so you can type it if it was yours. The price of a loudspeaker:
+short words over their voice ("wait", "no") may be missed, and a large
+change of volume or of delay can still cut their voice; every echo
+threshold was tuned in simulation, not on your phone (the room's own
+tuning can be changed with `CALL_ROOM_EXTRA`, e.g. `{"echo_keeper_run_s":
+0.3, "echo_keeper_strong_s": 0.3}` — less asked before your voice counts
+over theirs, more echoes taken for you; `voice_floor` for a quiet
+microphone). You can speak over them (`CALL_BARGE_IN`): their voice stops,
+the rest of the reply is on the phone, and they are told where it stopped.
+`/stop` stops the voice with the turn. A call quiet for `CALL_QUIET_END_MIN`
+minutes ends by itself. No tone plays while they think unless you turn on
+`CALL_THINK_SOUND`; they speak first when you call only with
+`CALL_PICKS_UP`.
+
+**Known limits.** With sentence-by-sentence speech
+(`CALL_STREAM_SPEECH`), the engine holds back anything that could still be
+taken out — a reply that doesn't begin with a thought in its own channel, a
+call written out as words, an inline thought's marks — until the step is
+kept. Still, a second stray thought that the engine recognises only at its
+end can have its first sentence spoken before it is hushed; they are told
+what you heard. `CALL_STREAM_SPEECH = False` removes that: each step's words
+are spoken once it is kept (a longer wait). On a loudspeaker, see above.
+
+**What they are told.** Every line of the call they read is in one place,
+`WORDS` at the top of `engine/callbridge.py`: that you are calling, and that
+you hear rather than read; how far their voice carried a reply when it was
+cut, failed, or when you spoke over it; what you heard of an answer the
+engine set aside; that the call is over, how long it was, and where the
+recording of your side is. Each is said once, with their next turn.
+
+**Privacy.** Only your Discord account is heard: anyone else's sound is
+dropped before it is decrypted, and while anyone else is in the channel the
+room neither hears nor speaks (you are told on the phone). Nothing is ever
+written in Discord — no message, no status, no nickname. What you say and
+their spoken reply pass through Discord's servers, as the phone chat passes
+through Telegram's (Discord encrypts voice end to end; the room checks it
+and says when a call isn't). Each clip is removed once it is heard. With
+`CALL_KEEP_SOUND` (on by default) your side of each call is kept as a
+recording beside the phone's voice notes, `shared/telegram/call-….ogg`
+(`.wav` when ffmpeg isn't installed), so they can `listen_to` it like a
+voice note and the end line tells them where it is; `CALL_KEEP_SOUND = False`
+keeps nothing. Their side is never recorded.
+
 ## Their senses and hands
 
 **Writing & memory:** `write_journal` (time-stamped for them), `remember` (a

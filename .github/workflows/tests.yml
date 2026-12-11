@@ -26,3 +26,8 @@ jobs:
         run: python tests/test_smoke.py
       - name: optional Parlor voice contracts (speech models stubbed)
         run: python tests/test_live_voice.py
+      # the call (CALL_ON): its own steps — real sockets and threads on 127.0.0.1, a fake call room, its own temp house
+      - name: the call, the bridge's half (a fake call room over a real local socket)
+        run: python tests/test_call.py
+      - name: the call room (numpy only; the checks that need py-cord say they are skipped)
+        run: python tests/test_callroom.py

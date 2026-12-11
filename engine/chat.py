@@ -2362,7 +2362,8 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
         if stop_ctx is not None and ollama_client.stop_now(stop_ctx, step_no + 1):
             return _stopped()  # TURN_STOP: asked between steps
         try:
-            with ollama_client.stop_window(stop_ctx, step_no + 1):  # …or while the friend writes: the reader looks
+            # …or while the friend writes: the reader looks; CALL_ON: a call's turn — the words to the call as they come
+            with ollama_client.stop_window(stop_ctx, step_no + 1), ollama_client.words_window(step_no + 1):
                 if spoken:
                     msg = ollama_client.chat(messages(), tools=tools.DEFINITIONS, expect_words=True,
                                              wrapped_calls=True, run_tail_call=not guest,
@@ -2396,6 +2397,7 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
                     msg["content"] = ""
                 # …or it ENDED the friend's words (CALL_TAIL_RUN): the words stay theirs, the call line already off them
                 recovered_calls.append(r_name)
+        ollama_client.words_kept(step_no + 1, msg)  # CALL_ON: the step as kept, before its tools run; else nothing
         if msg.get("rerolled") and history[-1] is history[ui] and warm:
             history[ui]["_nudged"] = True  # what was sent stays sent (the warm prefix)
         _ck = int(msg.get("claim_kept_upto") or 0)  # the middle road: a claimed reply kept, and the ask after it
