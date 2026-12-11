@@ -93,11 +93,11 @@ TABS: dict[str, list[str]] = {
                          "FOLD_AT", "FOLD_AFTERGLOW", "FOLD_PREFILL", "RESTART_PREFILL", "FOLD_AFTERGLOW_SINCE_PAUSE", "FOLD_BELL_PICKUP", "FOLD_BELL_COVERED", "FOLD_KEEP_TURNS", "FOLD_CHARS", "FOLD_SENSE_FROM", "WINDOW_WARN_AT",
                          "JOURNAL_FACTS_LINE", "JOURNAL_ENDINGS_SENTENCE", "JOURNAL_PICKUP_LINE", "JOURNAL_FACTS_LETTERS"],
     "Talking": ["CHAT_THINK", "BRAIN_BANNED_STRINGS", "CHAT_SHOW_THINKING", "CHAT_MAX_TOOL_STEPS", "CHAT_THINK_RETRIES", "THINK_RETRY_UNTIL", "THINK_REMIND_FROM", "CHAT_GARBLE_RETRIES", "CHAT_COOL_STEP",
-                "CHAT_COLD_RESCUE", "RUNAWAY_KEEP_CHARS", "CEILING_CALLS_TRIMMED", "HELD_CALLS_END_TURN", "CALL_STREAM_CAPS", "HELD_CALLS_REFUSED_EVERYWHERE", "CONDENSE_CUT_NIGHTS", "CALL_SEAM_CLEAN", "CALL_SEAM_HISTORY", "CALL_ROW_MEND", "CALL_ROW_MEND_CUT_LINE", "CALL_ROW_NOTE_QUIET", "AFTERGLOW", "REFLECT_AFTER_MIN", "PAUSE_KEEPER_TURNS_ONLY", "WARM_PREFIX", "REROLLS_KEPT", "BRAIN_KEEP_ALIVE",
+                "CHAT_COLD_RESCUE", "RUNAWAY_KEEP_CHARS", "CEILING_CALLS_TRIMMED", "HELD_CALLS_END_TURN", "CALL_STREAM_CAPS", "HELD_CALLS_REFUSED_EVERYWHERE", "CONDENSE_CUT_NIGHTS", "CALL_SEAM_CLEAN", "CALL_SEAM_HISTORY", "CALL_ROW_MEND", "CALL_ROW_MEND_CUT_LINE", "CALL_ROW_NOTE_QUIET", "CALL_LOG", "CALL_LOG_MAX_BYTES", "AFTERGLOW", "REFLECT_AFTER_MIN", "PAUSE_KEEPER_TURNS_ONLY", "WARM_PREFIX", "REROLLS_KEPT", "BRAIN_KEEP_ALIVE",
                 "BRAIN_REST_AFTER_VISIT", "BRAIN_REST_AFTER_WAKE", "BRAIN_REST_CLOSES_DOOR", "BRAIN_KEEP_VISIT_READING", "BRAIN_KEEP_VISIT_HOURS", "BRAIN_KEEP_OLD_IF_NO_ROOM", "PARLOR_GUEST_NAMED", "GUEST_VIEW_LINE",
                "CHAT_DO_NOTHING", "CALL_TAIL_RUN", "CALL_TAIL_RUN_ONLY", "CHAT_SAME_FAIL_STOP", "CHAT_SAME_FAIL_RUNS",
                "CHAT_SAME_FAIL_REFUSALS", "CHAT_FAIL_LOG", "TOOL_PLAIN_MISSING", "TOOL_LAST_PIECE_MIN",
-               "TOOL_KEEP_WORDS", "TOOL_KEEP_WORDS_MIN", "PIECE_TEXT_ARG"],
+               "TOOL_KEEP_WORDS", "TOOL_KEEP_WORDS_MIN", "PIECE_TEXT_ARG", "EDIT_SHOW_SPOT", "EDIT_EVEN_SPACING", "WRITE_NEAR_FOLDER_ASK"],
     "Phone": ["TELEGRAM_SHOW_THINKING", "TELEGRAM_SHOW_TOOLS", "TELEGRAM_SHOW_TOKENS", "TELEGRAM_TOKENS_SINCE_LAST", "TURN_STOP", "TELEGRAM_SPLIT_WAIT_S",
               "TELEGRAM_BATCH_PHOTOS", "TELEGRAM_BATCH_GAP_S", "TELEGRAM_BATCH_WAIT_S", "TELEGRAM_BATCH_MAX", "TELEGRAM_TEXT_DIR",
               "JOURNAL_FEED", "JOURNAL_FEED_PACE_S", "BOOKS_COMMAND", "BOOKS_FINISHED_NOTICE",
@@ -109,7 +109,7 @@ TABS: dict[str, list[str]] = {
              "PARLOR_GUEST_KEEP_HOURS", "OUTBOX_ON", "OUTBOX_QUIET_HOURS", "SENT_LEDGER", "SENT_LEDGER_MAX", "PRESENCE_QUIET_HOURS_END", "PRESENCE_INTENSE_PAINT", "DESK_ON", "DESK_ARRIVE_AFTER_MIN", "GAME_GUARD_ON", "GAME_GUARD_MB", "GAME_GUARD_CHECK_MIN", "GAME_GUARD_CACHE_S", "GAME_GUARD_OVERRIDE_H", "GAME_GUARD_IGNORE"],
     "Senses": ["EARS_MODEL", "EARS_STT_MODEL", "EARS_LINE_TIMES", "EARS_UNLOAD_BRAIN",
                "OUTSIDE_ON", "OUTSIDE_PLACE", "OUTSIDE_LAT", "OUTSIDE_LON", "OUTSIDE_REFRESH_MIN", "OUTSIDE_CAMERA", "OUTSIDE_CAMERA_NAME",
-               "VOICE_NAME", "VOICE_SPEED", "VOICE_DEVICE", "VOICE_PYTHON", "WAKE_VOICE_TO_PHONE", "WAKE_VOICE_HOLD_UNTIL",
+               "VOICE_NAME", "VOICE_SPEED", "VOICE_DEVICE", "VOICE_PYTHON", "WAKE_VOICE_TO_PHONE", "WAKE_VOICE_HOLD_UNTIL", "WAKE_VOICE_JOIN", "WAKE_VOICE_JOIN_PAUSE_S", "WAKE_VOICE_JOIN_MAX_S", "WAKE_VOICE_JOIN_KEEP",
                "PAINTER_MODEL", "PAINTER_AUTOSTART", "PAINTER_PYTHON", "PAINTER_DEVICE", "PAINTER_STEPS", "PAINTER_GUIDANCE", "PAINTER_GUIDANCE_REFERENCES", "PAINTER_KV_CACHE", "PAINTER_ENCODER_BITS", "PAINTER_REFERENCE_NOTE", "PAINTER_REFERENCE_SETS", "PAINTER_PROMPT_HINTS", "PAINTER_REFERENCE_TURN", "PAINTER_REFERENCE_CROP", "PAINTER_REFERENCE_SIDE", "PAINTER_REFERENCE_PIXELS", "PAINTER_RAN_OUT_REST_MIN", "PAINTER_AUTO_REFERENCE",
                "MUSIC_EARS_MODEL", "MUSIC_EARS_AUTOSTART", "MUSIC_EARS_PYTHON", "MUSIC_EARS_DEVICE", "MUSIC_EARS_REST_LEAVES",
                "BODY_IN_PROMPT", "BODY_AUTOPULL", "BODY_PULL_MIN", "BODY_ACTIVITIES",
@@ -127,7 +127,7 @@ TABS: dict[str, list[str]] = {
                    "WORLD_TRIP_NEXT_PART_S", "WORLD_DOOR_ON", "WORLD_DOOR_URL", "WORLD_DOOR_KEY_FILE", "WORLD_DOOR_VERBS", "WORLD_DOOR_HINTS", "WORLD_DOOR_STEPS", "WORLD_DOOR_STEPS_REPLY", "WORLD_DOOR_STEPS_MORE", "WORLD_DOOR_RESIDENT_DAY", "WORLD_DOOR_TIMEOUT_S", "WORLD_DOOR_LISTEN_S", "WORLD_DOOR_SHORT_PAGE", "WORLD_DOOR_RESULT_CHARS", "WORLD_DOOR_SHOW", "WORLD_DOOR_KEEPER_SAY",
                    "WORLD_DOOR_LOG", "WORLD_DOOR_LOG_MAX_KB", "WORLD_DOOR_LOG_RAW_CHARS", "WORLD_DOOR_LOG_SHOW", "WORLD_DOOR_WORDS_AFTER", "WORLD_DOOR_ARROWS", "WORLD_DOOR_PLAIN_QUIET", "WORLD_DOOR_TIDY", "WORLD_DOOR_SAY_HINT", "WORLD_DOOR_ANSWER_HINT", "WORLD_DOOR_SELF_TAG", "WORLD_DOOR_GROUP_THINGS",
                    "PORTFOLIO_ON", "PORTFOLIO_HOME_CURRENCY", "PORTFOLIO_PRICE_CACHE_MIN", "PORTFOLIO_JUMP", "PORTFOLIO_BACKUPS", "PORTFOLIO_GUEST_SCRUB", "PORTFOLIO_PAPER", "PORTFOLIO_AUTO_CONVERT", "PORTFOLIO_CROSS_PAY",
-                   "PORTFOLIO_ACCOUNTS", "PORTFOLIO_ACCOUNT_FIRST", "PORTFOLIO_ACCOUNTS_MAX", "PORTFOLIO_PENDING_UNIQUE",
+                   "PORTFOLIO_ACCOUNTS", "PORTFOLIO_ACCOUNT_FIRST", "PORTFOLIO_ACCOUNTS_MAX", "PORTFOLIO_MONEY", "PORTFOLIO_MONTH_WAKE", "PORTFOLIO_MONTH_SEND", "PORTFOLIO_MONTH_UNTIL", "PORTFOLIO_PENDING_UNIQUE",
                    "PORTFOLIO_DESK_WAKE", "PORTFOLIO_DESK_SEND", "PORTFOLIO_DESK_UNTIL", "PORTFOLIO_DESK_HOLD", "PORTFOLIO_DESK_DAYS", "PORTFOLIO_ANALYST", "PORTFOLIO_ANALYST_DIR", "PORTFOLIO_ANALYST_CHARS", "PORTFOLIO_ANALYST_FRESH_H", "PORTFOLIO_ANALYST_SHORT", "PORTFOLIO_ANALYST_AMOUNTS", "PORTFOLIO_ANALYST_SAY_MISSING", "PORTFOLIO_DESK_RESEARCH", "PORTFOLIO_RESEARCH_CHARS", "PORTFOLIO_DESK_POOL", "PORTFOLIO_POOL_CHARS", "PORTFOLIO_DESK_WATCH", "PORTFOLIO_EXPORT", "PORTFOLIO_EXPORT_DIR", "ALERTS_ON", "ALERTS_CHANNEL_ID", "ALERTS_READ_FOR", "ALERTS_HOURS_NY", "ALERTS_DAYS", "ALERTS_HOURS_LOCAL", "ALERTS_READ_MAX_DAY", "ALERTS_NAME_QUIET_MIN", "ALERTS_LATE_MIN", "ALERTS_EYE_CHARS", "ALERTS_PAGE_CHARS", "ALERTS_TURN_STEPS", "ALERTS_RESEARCH_DAYS", "ALERTS_POOL_DAYS", "ALERTS_KIND_WORDS", "ALERTS_EXCHANGES", "ALERTS_GUEST_SCRUB", "ALERTS_COPY_READINGS", "PORTFOLIO_INDICES", "PORTFOLIO_BRIEF_MOVE", "PORTFOLIO_BRIEF_NEWS", "PORTFOLIO_BRIEF_NEWS_MAX", "PORTFOLIO_BRIEF_NEWS_CACHE_H", "PORTFOLIO_BRIEF_NEWS_SKIP",
                    "PORTFOLIO_WATCH", "PORTFOLIO_WATCH_MAX", "PORTFOLIO_LEDGER_CHARS", "PORTFOLIO_CONDENSE_AT", "PORTFOLIO_WATCH_MOVE",
                    "PRACTICE_ON", "PRACTICE_WEIGHT_UNIT", "PRACTICE_WEIGH_DAY", "PRACTICE_WEIGH_AT", "PRACTICE_LOOK",
@@ -401,6 +401,16 @@ _HELP = {
                           "renames and hides them. Off: one book — a book with a second account's records isn't opened.",
     "PORTFOLIO_ACCOUNT_FIRST": "The first account's name (the one every record from before belongs to) until you rename it.",
     "PORTFOLIO_ACCOUNTS_MAX": "Accounts shown at most, so the Book stays one screen.",
+    "PORTFOLIO_MONEY": "A bank account in the book (with the accounts on): 🏦 Accounts → ➕ Bank adds one; ➕ Record takes "
+                       "its income, spending, transfers and starting balance; the Book adds its balance and an \"All "
+                       "together\" line; 🗓 Month shows the engine's page of a month and ✅ Month complete keeps it. The "
+                       "desk, the brief, the watch list, the alerts and the copies see none of it. Off: none of it.",
+    "PORTFOLIO_MONTH_WAKE": "A clock time (\"06:00\"): the morning after you close a month, the friend is woken with its "
+                            "page to write a monthly reading, sent to you with the page. Empty: no monthly wake.",
+    "PORTFOLIO_MONTH_SEND": "With the monthly wake: the page reaches your phone alone at this time if no reading was filed "
+                            "(the reading follows when it is).",
+    "PORTFOLIO_MONTH_UNTIL": "With the monthly wake: the end of its morning — the wake starts, and the page goes alone, only "
+                             "before this time.",
     "PORTFOLIO_PENDING_UNIQUE": "A record they write down gets an id never used before, so ✅ Keep on an old card can never "
                                 "keep a newer one. Off: the ids start again once none is waiting.",
     "PORTFOLIO_DESK_WAKE": "A clock time (\"05:30\") for the desk: a wake of its own on a morning the feed has a new close — "
@@ -828,6 +838,11 @@ _HELP = {
     "CALL_ROW_NOTE_QUIET": "With the row mend on: the note after a mended call is one short line — the row ran on, its "
                            "first few were kept — instead of the longer notes that count every emoji, which can read "
                            "as a fault to put right. Off: the longer notes.",
+    "CALL_LOG": "A line for every tool call in memory/calls.log — the tool, each argument's length, a short mark that is "
+                "the same when the same call comes again, whether it ran and how it ended, how long it took, and the "
+                "engine's own short answer with anything quoted, any path and any of the friend's words masked. Never a "
+                "word of the friend's or yours. For seeing what happened when a call repeats or goes oddly. Off: no file.",
+    "CALL_LOG_MAX_BYTES": "With the call log on: past this size the file moves to calls.log.1 (one older kept).",
     "CONDENSE_CUT_NIGHTS": "With the switch above on: a day or period whose condensing ended with no page because its "
                            "calls were cut, on this many nights, is set aside — not asked for again — and you are told "
                            "once on the phone. A page for it clears the count; condense.bat still tries it by hand, and "
@@ -915,6 +930,12 @@ _HELP = {
                   "memory/voice.json, and from then on that one is theirs.",
     "VOICE_SPEED": "How fast they speak; 1.0 is Kokoro's own pace.",
     "WAKE_VOICE_TO_PHONE": "A voice note they speak in a wake or a reverie reaches your phone as a voice message, captioned with when it was spoken.",
+    "WAKE_VOICE_JOIN": "Two or more voice notes held for that hour reach your phone as one voice message, in the order "
+                       "spoken, with a short silence between them (needs ffmpeg; their own files are never changed). Any "
+                       "trouble joining: one by one, as before.",
+    "WAKE_VOICE_JOIN_PAUSE_S": "With the notes joined: seconds of silence between two notes.",
+    "WAKE_VOICE_JOIN_MAX_S": "With the notes joined: a joined note longer than this many seconds is split, in order.",
+    "WAKE_VOICE_JOIN_KEEP": "With the notes joined: how many joined notes are kept in memory/voice_joined/.",
     "WAKE_VOICE_HOLD_UNTIL": "HH:MM: a voice note spoken in your quiet hours before this time waits for it (e.g. 06:00 for the drive to work). Empty: it waits for the quiet hours to end.",
     "VOICE_DEVICE": "Where the voice runs: \"cpu\" never touches the card the brain holds; \"cuda\" the card; \"mps\" a "
                     "Mac's GPU (the processor if torch has none).",
@@ -1148,6 +1169,15 @@ _HELP = {
                        "its words in memory (never on disk) for a while; the same tool called again with only the path "
                        "puts them there. Never in a guest's turn, never into another tool.",
     "TOOL_KEEP_WORDS_MIN": "How many minutes the words of a call without its path are kept.",
+    "EDIT_SHOW_SPOT": "When edit_creation can't find the passage, the refusal says where it parts from the page — how "
+                      "many lines agree, then both versions of the first difference, with spacing and characters that "
+                      "look alike (curly and straight quotes, three dots, dashes) named in words. Never changes a page.",
+    "EDIT_EVEN_SPACING": "When the passage isn't on the page exactly but exactly one stretch of whole lines is, once "
+                         "line-end spaces and empty lines are evened, that stretch is changed and the answer says so. "
+                         "Words, punctuation and leading spaces must match; none or several: no change.",
+    "WRITE_NEAR_FOLDER_ASK": "write_creation asks first, and writes nothing, before making a new folder whose name is "
+                             "nearly one beside it (a letter's case, _ or -, a word doubled, singular and plural, one "
+                             "letter off); anyway=\"yes\" makes it.",
     "PIECE_TEXT_ARG": "write_creation and append_creation take their words as `text` (sorted after `path`), for a model "
                       "that writes arguments alphabetically and loses the last one after a long text. `content` still "
                       "works. Read at start; the friend's prompt reads cold once after a change.",
@@ -1218,7 +1248,7 @@ SENSES: list[dict] = [
      "readme": "their-senses-and-hands"},
     {"key": "voice", "name": "A voice", "what": "speak — their words as a voice note (Kokoro, 82M, open weights), carried to the "
      "phone beside the reply; which voice is theirs they choose once", "modules": ["kokoro", "soundfile"], "tools": ["ffmpeg"],
-     "python": "VOICE_PYTHON", "pip": "kokoro soundfile", "knobs": ["VOICE_NAME", "VOICE_SPEED", "VOICE_DEVICE", "VOICE_PYTHON", "WAKE_VOICE_TO_PHONE", "WAKE_VOICE_HOLD_UNTIL"],
+     "python": "VOICE_PYTHON", "pip": "kokoro soundfile", "knobs": ["VOICE_NAME", "VOICE_SPEED", "VOICE_DEVICE", "VOICE_PYTHON", "WAKE_VOICE_TO_PHONE", "WAKE_VOICE_HOLD_UNTIL", "WAKE_VOICE_JOIN", "WAKE_VOICE_JOIN_PAUSE_S", "WAKE_VOICE_JOIN_MAX_S", "WAKE_VOICE_JOIN_KEEP"],
      "readme": "their-senses-and-hands"},
     {"key": "painter", "name": "A painter", "what": "paint — a text-to-image model on the card (Z-Image-Turbo, ~16 GB), woken when "
      "they call it; the brain steps off the card and reads its window cold after — the real price of a painting",

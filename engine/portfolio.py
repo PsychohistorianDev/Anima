@@ -11,7 +11,9 @@ Everything lives in memory/portfolio/ and nowhere else:
     state.json     which book is open, what the friend last saw            backups/   one dated copy of a book a day it changed
     seated.json    who is seated at each door (the book is closed while a guest is)       .lock   the house lock
     accounts.json  the broker accounts of the book (PORTFOLIO_ACCOUNTS; paper-accounts.json the PAPER book's) —
-                   written only when the keeper first adds, renames or hides one
+                   written only when the keeper first adds, renames or hides one; with PORTFOLIO_MONEY a bank account
+                   too ("m<n>", kind "money")
+    months.json    the closed months' pages and the friend's monthly readings (PORTFOLIO_MONEY; engine/bookmonth.py)
 
 A book is {"records": [...], "next_id": n}. Records are never deleted: a correction is a new record that `replaces`
 the old one, which is `struck`. Each record: id, date (the trade's day), kind (buy, sell, deposit, withdraw, dividend,
@@ -565,7 +567,7 @@ def _bad_field(r: dict) -> str:
         int(r["id"])
     except (TypeError, ValueError, KeyError):
         return f"id {r.get('id')!r}"
-    if r.get("kind") not in KINDS:
+    if r.get("kind") not in (_kinds() if money_on() else KINDS):
         return f"kind {r.get('kind')!r}"
     try:
         date.fromisoformat(str(r.get("date")))
@@ -578,6 +580,10 @@ def _bad_field(r: dict) -> str:
         v = r.get("to_amount")
         if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or abs(v) == float("inf"):
             return f"to_amount {v!r}"
+    if money_on() and r.get("kind") in MONEY_REC_KINDS:  # PORTFOLIO_MONEY: a bank's records have fields of their own
+        no = _bad_money_field(r)
+        if no:
+            return no
     optional = {"fx", "fee"} | ({"price"} if r.get("kind") == "split" else set())
     for f in ("qty", "price", "fee", "fx"):
         v = r.get(f)
@@ -585,6 +591,34 @@ def _bad_field(r: dict) -> str:
             continue
         if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or abs(v) == float("inf"):
             return f"{f} {v!r}"
+    return ""
+
+
+def _bad_money_field(r: dict) -> str:
+    """PORTFOLIO_MONEY: the first field of a bank's record that isn't what it must be ("" — none): its currency a code,
+    its amount above zero, a label in words, a transfer's other side (an account other than its own, an amount, a
+    currency, the other side's rate a number or none)."""
+    if not re.fullmatch(r"[A-Z]{3}", str(r.get("currency") or "")):
+        return f"currency {r.get('currency')!r}"
+    v = r.get("price")
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or abs(v) == float("inf") or v <= 0:
+        return f"price {v!r}"
+    if r.get("label") is not None and (not isinstance(r["label"], str) or len(r["label"]) > LABEL_MAX):
+        return f"label {r.get('label')!r}"
+    if r.get("kind") == "transfer":
+        to = r.get("to_account")
+        if not _any_id(to) or to == acct_of(r):
+            return f"to_account {to!r}"
+        if not re.fullmatch(r"[A-Z]{3}", str(r.get("to_currency") or "")):
+            return f"to_currency {r.get('to_currency')!r}"
+        v = r.get("to_amount")
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or abs(v) == float("inf") or v <= 0:
+            return f"to_amount {v!r}"
+        v = r.get("to_fx")
+        if v is not None and (isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or abs(v) == float("inf")):
+            return f"to_fx {v!r}"
+    elif r.get("to_account") is not None:
+        return f"to_account {r.get('to_account')!r}"
     return ""
 
 
@@ -619,6 +653,11 @@ def load(which: str | None = None) -> dict:
                 pass
             raise BookUnreadable(f"the book could not be read — it was set aside as {aside.name}; nothing was written "
                                  "in its place (it needs a look by hand)") from None
+        if not money_on() and any(_money_rec(r) for r in d["records"]):  # never misread as the investing side's
+            r = next(r for r in d["records"] if _money_rec(r))
+            raise BookUnreadable(f"the book holds a bank account's records (#{r.get('id')} is one) and the bank "
+                                 "accounts are off (PORTFOLIO_MONEY) — the book is not opened rather than misreading "
+                                 "them; nothing was changed")
         for r in d["records"]:
             bad = _bad_field(r)
             if bad:
@@ -627,7 +666,7 @@ def load(which: str | None = None) -> dict:
         if accounts_on():  # a record's account is an account's inner id
             for r in d["records"]:
                 a = r.get("account")
-                if a not in (None, "") and not (isinstance(a, str) and _ACCT_ID.fullmatch(a)):
+                if a not in (None, "") and not (isinstance(a, str) and (_ACCT_ID.fullmatch(a) or _any_id(a))):
                     raise BookUnreadable(f"the book is unreadable: record #{r.get('id')} has account {a!r} — nothing "
                                          "was changed; no totals until it is mended")
         else:  # the accounts off: a book with another account's records is not opened — never added together
@@ -700,6 +739,158 @@ def accounts_on() -> bool:
     return bool(getattr(config, "PORTFOLIO_ACCOUNTS", False))
 
 
+# ---- PORTFOLIO_MONEY: a bank account in the book ------------------------------------------------------------------
+# An account of kind "money" (a bank: cash, never shares) has an id of its own shape — "m4" — so that every record says
+# by itself whether it is a bank's (the investing side never needs the list to leave the bank out), and accounts.json
+# says its kind beside its name. Its records: income and spending (an amount, a currency, a day, a short label), start
+# (its starting balance, once per currency) and transfers. A transfer is ONE record with two sides: "account" (where it
+# left; none — the first) and "to_account" (where it arrived, always written): price/currency leaving,
+# to_amount/to_currency arriving (and, when the currency changes, to_fx — the arriving currency's rate of the day). For
+# the investing side (invest()) a transfer reads as the withdrawal and the deposit it replaces in a broker account, and
+# the bank's records are not there at all.
+MONEY_REC_KINDS = ("income", "spending", "transfer", "start")
+_MONEY_ID = re.compile(r"m[1-9]\d{0,5}")
+LABEL_MAX = 40
+
+
+def money_on() -> bool:
+    """PORTFOLIO_MONEY (with PORTFOLIO_ACCOUNTS): a bank account may be in the book (off by default)."""
+    return bool(getattr(config, "PORTFOLIO_MONEY", False)) and accounts_on()
+
+
+def is_money(aid) -> bool:
+    """A bank account's id: "m4"."""
+    return isinstance(aid, str) and bool(_MONEY_ID.fullmatch(aid))
+
+
+def _any_id(a) -> bool:
+    """An account's id as the book keeps it: "a3", and with the bank on "m4"."""
+    return isinstance(a, str) and bool(_ACCT_ID.fullmatch(a) or (money_on() and _MONEY_ID.fullmatch(a)))
+
+
+def _kinds() -> tuple:
+    return KINDS + MONEY_REC_KINDS if money_on() else KINDS
+
+
+def _money_rec(r: dict) -> bool:
+    """A record only the bank's part knows: a bank's kind, or one naming a bank account."""
+    return isinstance(r, dict) and (r.get("kind") in MONEY_REC_KINDS or is_money(r.get("account"))
+                                    or is_money(r.get("to_account")))
+
+
+def _side(r: dict, kind: str, aid: str, amt, cur, arriving: bool = False) -> dict:
+    """One side of a transfer as the investing side reads it: the withdrawal or the deposit it replaces (its id, date,
+    place and the rate of its own currency: the record's, or for an arriving side in another currency its to_fx)."""
+    pre = "to_" if arriving and r.get("to_currency") != r.get("currency") else ""
+    s = {"id": r.get("id"), "date": r.get("date"), "kind": kind, "symbol": "", "qty": 1.0, "price": amt, "currency": cur,
+         "fx": r.get(pre + "fx"), "fx_source": r.get(pre + "fx_source") or "", "fee": 0.0, "why": r.get("why") or "",
+         "by": r.get("by") or "keeper"}
+    for k in ("fx_ccy", "fx_home"):
+        if r.get(pre + k):
+            s[k] = r[pre + k]
+    for k in ("recorded_at", "struck", "replaces", "place"):
+        if k in r:
+            s[k] = r[k]
+    if aid and aid != FIRST:
+        s["account"] = aid
+    return s
+
+
+def _transfer_sides(r: dict) -> list[dict]:
+    """A transfer's broker sides (none, one or two), as the withdrawal and deposit they replace."""
+    out = []
+    frm, to = acct_of(r), str(r.get("to_account") or "")
+    if not is_money(frm):
+        out.append(_side(r, "withdraw", frm, r.get("price"), r.get("currency")))
+    if to and not is_money(to):
+        out.append(_side(r, "deposit", to, r.get("to_amount"), r.get("to_currency"), arriving=True))
+    return out
+
+
+def invest(records: list[dict]) -> list[dict]:
+    """The book as the investing side sees it: no record of a bank account; a transfer as the withdrawal and the
+    deposit it replaces in a broker account. The same list when there is nothing of the bank in it (and always with
+    the bank off)."""
+    if not money_on() or not any(_money_rec(r) for r in records):
+        return records
+    out = []
+    for r in records:
+        if r.get("kind") == "transfer":
+            out += _transfer_sides(r)
+        elif not _money_rec(r):
+            out.append(r)
+    return out
+
+
+def money_ids(which: str | None = None, records: list | None = None) -> list[str]:
+    """The bank accounts shown: on the list and not hidden, and any a live record is in — the list's order. [] with
+    the bank off. AccountsUnreadable when the list can't be read."""
+    if not money_on():
+        return []
+    reg = registry(which)
+    ids = [x["id"] for x in reg if is_money(x["id"]) and not x["hidden"]]
+    for r in live(records if records is not None else _records_now(which)):
+        for a in (acct_of(r), str(r.get("to_account") or "")):
+            if is_money(a) and a not in ids:
+                ids.append(a)
+    return ids
+
+
+def money_shown(which: str | None = None) -> list[dict]:
+    """Where a bank's record can go: the bank accounts on the list and not hidden."""
+    if not money_on():
+        return []
+    return [x for x in registry(which) if is_money(x["id"]) and not x["hidden"]]
+
+
+def balance(records: list[dict], aid: str, upto: str | None = None) -> dict:
+    """A bank account's cash per currency from its records (live, dated on or before upto): its start, income,
+    spending, transfers in and out, conversions. Currencies it never held are not there."""
+    cash: dict = {}
+    for r in live(records):
+        if upto and str(r.get("date")) > upto:
+            continue
+        k, cur = r.get("kind"), r.get("currency") or ""
+        try:
+            p = float(r.get("price") or 0)
+            fee = float(r.get("fee") or 0)
+        except (TypeError, ValueError):
+            continue
+        if k in ("start", "income", "spending") and acct_of(r) == aid:
+            cash[cur] = cash.get(cur, 0.0) + (-p if k == "spending" else p)
+        elif k == "transfer":
+            if acct_of(r) == aid:
+                cash[cur] = cash.get(cur, 0.0) - p
+            if str(r.get("to_account") or "") == aid:
+                tc = r.get("to_currency") or ""
+                try:
+                    cash[tc] = cash.get(tc, 0.0) + float(r.get("to_amount") or 0)
+                except (TypeError, ValueError):
+                    pass
+        elif k == "convert" and acct_of(r) == aid:
+            tc = r.get("to_currency") or ""
+            cash[cur] = cash.get(cur, 0.0) - p
+            try:
+                cash[tc] = cash.get(tc, 0.0) + float(r.get("to_amount") or 0)
+            except (TypeError, ValueError):
+                pass
+            fc = r.get("fee_currency") or cur
+            cash[fc] = cash.get(fc, 0.0) - fee
+    return cash
+
+
+def cash_order(cur: str) -> tuple:
+    """The order cash is said in: the home currency, the dollar, then the rest by their codes."""
+    return (cur != home(), cur != "USD", cur)
+
+
+def cash_said(cash: dict) -> str:
+    """A bank account's cash in words, the home currency first: "$22,500.00"; nothing — "$0.00" (in the home
+    currency)."""
+    bits = [money(cash[c], c) for c in sorted(cash, key=cash_order) if abs(cash.get(c, 0.0)) > 1e-9]
+    return " · ".join(bits) if bits else money(0.0, home())
+
+
 def acct_of(r: dict) -> str:
     """The account a record belongs to: its own, or the first."""
     a = r.get("account") if isinstance(r, dict) else None
@@ -769,7 +960,7 @@ def _name_bad(nm: str) -> str:
         return "a name can't have a line break or < > in it"
     if len(nm) > ACCOUNT_NAME_MAX:
         return f"“{nm}” is longer than {ACCOUNT_NAME_MAX} letters"
-    if _ACCT_ID.fullmatch(norm_name(nm)):
+    if _ACCT_ID.fullmatch(norm_name(nm)) or (money_on() and _MONEY_ID.fullmatch(norm_name(nm))):
         return f"“{nm}” looks like an account's inner number"
     return ""
 
@@ -784,8 +975,10 @@ def _reg_problem(raw: str) -> str:
         return "it isn't a list of accounts"
     seen_ids, seen_names = set(), set()
     for x in d:
-        if not isinstance(x, dict) or not isinstance(x.get("id"), str) or not _ACCT_ID.fullmatch(x["id"]):
+        if not isinstance(x, dict) or not isinstance(x.get("id"), str) or not (_ACCT_ID.fullmatch(x["id"]) or _any_id(x["id"])):
             return "an entry has no account id"
+        if money_on() and x.get("kind") not in (None, "money" if is_money(x["id"]) else "broker"):  # as its id says
+            return f"{x['id']}'s kind isn't the kind its id says"
         if not isinstance(x.get("name"), str) or _name_bad(x["name"]):
             return f"{x['id']} has no usable name"
         if x.get("hidden") is not None and not isinstance(x["hidden"], bool):  # null or missing: not hidden
@@ -842,7 +1035,9 @@ def registry(which: str | None = None) -> list[dict]:
             broken = sorted(folder().glob(f"{stem}.broken-*.json"))
             if broken:
                 raise AccountsUnreadable(f"the list of accounts could not be read — it was set aside as "
-                                         f"{broken[-1].name}; nothing was written in its place (it needs a look by hand)")
+                                         f"{broken[-1].name}; nothing was written in its place (it needs a look by hand)"
+                                         + (f" — if it was set aside while the bank accounts were off, renaming "
+                                            f"{broken[-1].name} back to {name} brings it back" if money_on() else ""))
             return [_first_default()]
         try:
             raw = f.read_text(encoding="utf-8-sig")  # a byte-order mark is not a fault
@@ -850,10 +1045,15 @@ def registry(which: str | None = None) -> list[dict]:
             raise AccountsUnreadable(f"the list of accounts could not be read just now ({type(e).__name__}) — nothing "
                                      "was moved; it is tried again next time") from None
         why = _reg_problem(raw)
+        if why and not money_on():  # a bank on the list, the bank accounts off: nothing is moved
+            bank = _bank_in_list(raw)
+            if bank:
+                raise AccountsUnreadable(f"the list of accounts holds a bank account ({bank}) and the bank accounts are "
+                                         "off (PORTFOLIO_MONEY) — the book is not opened; nothing was moved or changed")
         if not why:
             d = json.loads(raw)
-            out = [{"id": x["id"], "name": " ".join(x["name"].split()), "hidden": bool(x.get("hidden")),
-                    "made": x.get("made")} for x in d]
+            out = [dict({"id": x["id"], "name": " ".join(x["name"].split()), "hidden": bool(x.get("hidden")),
+                         "made": x.get("made")}, **({"kind": "money"} if is_money(x["id"]) else {})) for x in d]
             if not any(x["id"] == FIRST for x in out):
                 fd = _first_default()
                 if any(norm_name(x["name"]) == norm_name(fd["name"]) for x in out):  # a look-alike of another's name
@@ -867,9 +1067,21 @@ def registry(which: str | None = None) -> list[dict]:
     raise AccountsUnreadable("the list of accounts could not be read just now — it is tried again next time")
 
 
+def _bank_in_list(raw: str) -> str:
+    """A list of accounts that holds a bank's entry ("m4") — its name; "" when it holds none."""
+    try:
+        d = json.loads(raw)
+        x = next((x for x in d if isinstance(x, dict) and isinstance(x.get("id"), str) and _MONEY_ID.fullmatch(x["id"])),
+                 None) if isinstance(d, list) else None
+    except (ValueError, TypeError):
+        return ""
+    return (clean_name(x.get("name")) or x["id"]) if x else ""
+
+
 def shown(which: str | None = None) -> list[dict]:
-    """Where a record can go: the accounts on the list and not hidden (the second rule above)."""
-    return [x for x in registry(which) if not x["hidden"]]
+    """Where a record can go: the accounts on the list and not hidden (the second rule above). With PORTFOLIO_MONEY: the
+    broker accounts — a bank's records go through their own flows (money_shown)."""
+    return [x for x in registry(which) if not x["hidden"] and not is_money(x["id"])]
 
 
 _RECS: dict = {}
@@ -902,9 +1114,9 @@ def _live_accounts(records: list[dict]) -> list[str]:
 def counted(which: str | None = None, records: list | None = None) -> list[str]:
     """What is shown (the first rule above): the accounts on the list and not hidden, and every account a live record
     is in — the list's order, then any the list lacks. AccountsUnreadable when the list can't be read."""
-    ids = [x["id"] for x in registry(which) if not x["hidden"]]
-    for a in _live_accounts(records if records is not None else _records_now(which)):
-        if a not in ids:
+    ids = [x["id"] for x in registry(which) if not x["hidden"] and not is_money(x["id"])]  # a bank is never counted here
+    for a in _live_accounts(invest(records if records is not None else _records_now(which))):
+        if a not in ids and not is_money(a):
             ids.append(a)
     return ids
 
@@ -918,7 +1130,7 @@ def unlisted(which: str | None = None, records: list | None = None) -> dict[str,
     """Accounts records are in that the list lacks (it was lost, or written by hand): {id: how many records}."""
     have = {x["id"] for x in registry(which)}
     out: dict[str, int] = {}
-    for r in (records if records is not None else _records_now(which)):
+    for r in invest(records if records is not None else _records_now(which)):
         a = acct_of(r)
         if r.get("kind") != "split" and a not in have:
             out[a] = out.get(a, 0) + 1
@@ -1005,10 +1217,11 @@ def name_problem(name: str, reg: list[dict], except_id: str = "") -> str:
     return ""
 
 
-def add_account(name: str, which: str | None = None) -> tuple[dict | None, str]:
+def add_account(name: str, which: str | None = None, kind: str = "broker") -> tuple[dict | None, str]:
     """A new account at the end of the list: (account, "") or (None, why). Its id is one never used before — in the list
-    or in any record."""
+    or in any record. kind "money" (PORTFOLIO_MONEY): a bank — its id "m<n>", its kind written beside its name."""
     which = which if which in BOOKS else _which_now()
+    bank = kind == "money" and money_on()
     nm = clean_name(name)
     try:
         with _locked():
@@ -1025,8 +1238,13 @@ def add_account(name: str, which: str | None = None) -> tuple[dict | None, str]:
                 return None, no
             used = [int(x["id"][1:]) for x in reg] + [int(acct_of(r)[1:]) for r in book["records"]
                                                        if _ACCT_ID.fullmatch(acct_of(r))]
-            acc = {"id": f"a{max(used, default=1) + 1}", "name": nm, "hidden": False,
+            if money_on():  # a bank's number, and a transfer's other side, are never given again either
+                used += [int(a[1:]) for r in book["records"] for a in (acct_of(r), str(r.get("to_account") or ""))
+                         if _any_id(a)]
+            acc = {"id": f"{'m' if bank else 'a'}{max(used, default=1) + 1}", "name": nm, "hidden": False,
                    "made": datetime.now().isoformat(timespec="seconds")}
+            if bank:
+                acc["kind"] = "money"
             if not _write(ACCOUNTS[which], reg + [acc]):
                 return None, "the list of accounts couldn't be written — nothing was added"
             return acc, ""
@@ -1095,10 +1313,17 @@ def hide_account(aid: str, hide: bool = True, which: str | None = None) -> tuple
             else:
                 if acc["hidden"]:
                     return None, f"{acc['name']} is hidden already"
-                if len([x for x in reg if not x["hidden"]]) <= 1:
+                if len([x for x in reg if not x["hidden"] and not is_money(x["id"])]) <= 1 \
+                        and not is_money(aid):  # a broker account stays shown; a bank may go
                     return None, f"{acc['name']} is the only account shown — one must stay"
                 try:
-                    has = _holds(replay_accounts(load(which)["records"]).get(aid))
+                    recs_ = load(which)["records"]
+                    if is_money(aid):  # a bank holds what its records leave in it
+                        b_ = balance(recs_, aid)
+                        has = [f"{money(v, c)} in cash" for c, v in b_.items() if v > 0.005] + \
+                              [f"its {cur_word(c)} cash below zero ({money(v, c)})" for c, v in b_.items() if v < -0.005]
+                    else:
+                        has = _holds(replay_accounts(recs_).get(aid))
                 except BookUnreadable as e:
                     return None, str(e)
                 if has:
@@ -1143,6 +1368,10 @@ def account_summary(which: str | None = None) -> list[dict]:
                                                      "records": n} for a, n in unlisted(which, recs).items()]
     out = []
     for x in rows:
+        if is_money(x["id"]):  # a bank: its balance
+            b_ = balance(recs, x["id"])
+            out.append(dict(x, names=0, cash=[(c, b_[c]) for c in sorted(b_, key=cash_order) if abs(b_[c]) > 1e-9]))
+            continue
         rp = per.get(x["id"]) or {"positions": {}, "cash": {}}
         out.append(dict(x, names=sum(1 for h in rp["positions"].values() if h["qty"] > 1e-9),
                         cash=[(c, v) for c, v in rp["cash"].items() if abs(v) > 1e-9]))
@@ -1732,6 +1961,10 @@ def make_record(kind: str, symbol: str = "", qty=None, price=None, day=None, fee
     no = _acct_onto(rec, account, which)
     if no:
         return None, no
+    if money_on() and is_money(acct_of(rec)):  # a broker's record naming a bank: refused before anything else
+        no = _money_fits(rec, which or _which_now())
+        if no:
+            return None, no
     if kind in ("deposit", "withdraw", "fee"):
         cur = currency_of(currency or symbol)
         if not cur:
@@ -1860,6 +2093,210 @@ def make_convert(from_ccy: str, from_amt, to_ccy: str, to_amt, day=None, fee=Non
     return (None, no) if no else (rec, "")
 
 
+# ---- PORTFOLIO_MONEY: a bank's records -----------------------------------------------------------------------------
+MONEY_LABELS = {"income": ("Salary", "Other"), "spending": ("Card", "Withdrawal", "Other")}  # the phone's buttons
+MONEY_EXAMPLES = {"income": "salary, a refund", "spending": "card, rent"}  # in a refusal's "a short word for what it was"
+DAY_RATE = "the day's rate"  # a transfer's arriving amount the book worked out (to_amount_source); "given" — typed
+MONEY_WORD = {"income": "income", "spending": "spending", "start": "a starting balance", "transfer": "a transfer"}
+
+
+def _cur_of(text, default: str = "") -> str:
+    """A currency as said ("$", "dollars", "USD", "€"…) as its code — the default when nothing is said; "" when what
+    is said isn't one."""
+    t = str(text or "").strip()
+    return currency_of(t) if t else default
+
+
+def _home_per_on(d: date, cur: str) -> float | None:
+    """Units of the home currency per one cur on a day (rate_on); 1 for the home currency itself."""
+    if cur == home():
+        return 1.0
+    v, _src = rate_on(d, cur)
+    return v or None
+
+
+def make_money(kind: str, account: str | None, amount, currency=None, day=None, label: str = "", why: str = "",
+               by: str = "keeper", which: str | None = None, to_account: str | None = None, to_amount=None,
+               to_currency=None, replacing: int | None = None) -> tuple[dict | None, str]:
+    """A bank's record — income, spending, start or a transfer — checked against the book: (record, "") or (None, the
+    plain reason). Nothing written. account / to_account: ids (the caller finds them by name — never guessed here).
+    Income, spending and a start are in the home currency unless a currency is given; a transfer names the currency
+    leaving and the one arriving; with two currencies and no arriving amount, the day's rates are used and the record
+    says so. replacing: the record a correction replaces (its own start is not "already there")."""
+    if not money_on():
+        return None, "the bank accounts are off (PORTFOLIO_MONEY)"
+    kind = str(kind or "").strip().lower()
+    if kind not in MONEY_REC_KINDS:
+        return None, "kind is one of: income, spending, transfer, start"
+    if account in (None, ""):
+        return None, ("a transfer needs the account it left" if kind == "transfer"
+                      else f"{MONEY_WORD[kind]} needs the bank account it is in")
+    d = parse_date(day) if not isinstance(day, date) else day
+    if d is None:
+        return None, f"the date “{day}” isn't one — YYYY-MM-DD, today or yesterday"
+    if d > date.today():
+        return None, "that date hasn't come yet"
+    codes = f"(\"{home()}\", \"USD\", \"EUR\" …)"
+    if kind == "transfer":
+        cur = _cur_of(currency)
+        if not cur:
+            return None, (f"the currency “{currency}” isn't one — give its three-letter code {codes}"
+                          if str(currency or "").strip() else f"a transfer needs the currency that left — its "
+                                                              f"three-letter code {codes}")
+    else:
+        cur = _cur_of(currency, home())
+        if not cur:
+            return None, f"the currency “{currency}” isn't one — give its three-letter code {codes}"
+    a = num(amount)
+    if a is None or a <= 0:
+        return None, f"the amount “{amount}” isn't a number above zero" if str(amount or "").strip() else \
+            "the amount is missing (give it as price)"
+    lab = " ".join(str(label or "").split())
+    if kind in ("income", "spending"):
+        if not lab:
+            return None, f"{kind} needs a label — a short word for what it was ({MONEY_EXAMPLES[kind]}…)"
+        if len(lab) > LABEL_MAX:
+            return None, f"the label is longer than {LABEL_MAX} letters"
+    rec = {"date": d.isoformat(), "kind": kind, "symbol": "", "qty": 1.0, "price": round(a, 6), "currency": cur}
+    if kind == "transfer":
+        if to_account in (None, ""):
+            return None, "a transfer needs the account it went to"
+        if str(to_account) == str(account):
+            return None, "a transfer goes from one account to another — the two are the same"
+        tc = _cur_of(to_currency)
+        if not tc:
+            return None, (f"the currency “{to_currency}” isn't one — give its three-letter code {codes}"
+                          if str(to_currency or "").strip() else
+                          "a transfer needs the currency that arrived (the same as the one that left, when nothing was "
+                          f"converted) — its three-letter code {codes}")
+        b = num(to_amount) if to_amount not in (None, "") else None
+        if to_amount not in (None, "") and (b is None or b <= 0):
+            return None, f"the amount that arrived “{to_amount}” isn't a number above zero"
+        src = "given"
+        if tc == cur:
+            if b is not None and abs(b - a) > 0.005:
+                return None, (f"the same currency left and arrived, so one amount — {money(a, cur)} left and "
+                              f"{money(b, tc)} arrived; if a fee was taken, record it as spending")
+            b = a
+        elif b is None:  # the day's rates, as the book's own conversion takes them — said on the record
+            pa, pb = _home_per_on(d, cur), _home_per_on(d, tc)
+            if not (pa and pb):
+                return None, "the day's rate isn't known — give the amount that arrived"
+            b, src = round(a * pa / pb, 2), DAY_RATE
+        else:  # a typed amount far from the rate of today is refused as a typo, as a conversion's is
+            known = pair_rate(cur, tc)
+            per = b / a
+            if known.get("ok") and known["per"] > 0 and not (1 / CONVERT_BAND <= per / known["per"] <= CONVERT_BAND):
+                shown_, label_ = conv_shown(cur, tc, per)
+                now_, _ = conv_shown(cur, tc, known["per"])
+                return None, f"that is a rate of {shown_:.4f} {label_}, and today's is {now_:.4f} — check the two amounts"
+        rec.update(to_amount=round(b, 6), to_currency=tc, to_account=str(to_account), to_amount_source=src)
+        ref_to = _ref_ccy(tc)
+        if tc != cur and ref_to and not is_money(str(to_account)):  # the arriving side's own rate, for a broker
+            v, s_ = rate_on(d, ref_to)
+            rec.update(to_fx=(round(v, 6) if v else None), to_fx_source=s_, to_fx_ccy=ref_to, to_fx_home=home())
+    ref = _ref_ccy(cur)
+    v, s_ = rate_on(d, ref) if ref else (None, "")
+    rec.update(fx=(round(v, 6) if v else None), fx_source=s_, fee=0.0)
+    if ref:
+        rec["fx_ccy"], rec["fx_home"] = ref, home()
+    if lab and kind in ("income", "spending"):
+        rec["label"] = lab
+    rec.update(why=" ".join(str(why or "").split())[:200], by=by)
+    no = _acct_onto(rec, account, which)
+    if no:
+        return None, no
+    no = _money_fits(rec, which or _which_now(), replacing=replacing)
+    return (None, no) if no else (rec, "")
+
+
+def _money_fits(rec: dict, which: str, book: dict | None = None, replacing: int | None = None) -> str:
+    """The bank's rules for a record, against the book: "" when it fits, else the reason (no "nothing was kept" — the
+    caller says what was not done). Every kind: a bank's kind only in a bank, a broker's only in a broker."""
+    if not _money_rec(rec):  # a broker's record in a broker account: nothing of the bank to look at
+        return ""
+    try:
+        reg = registry(which)
+        recs = (book or load(which))["records"]
+    except (AccountsUnreadable, BookUnreadable) as e:
+        return str(e)
+    names = {x["id"]: x["name"] for x in reg}
+    k, aid = rec.get("kind"), acct_of(rec)
+    nm = names.get(aid, aid)
+    if k in ("income", "spending", "start") and not is_money(aid):
+        return (f"{MONEY_WORD[k]} is a bank's — {nm} is a broker account; money put into or taken out of it is a deposit "
+                "or a withdrawal")
+    if k in KINDS and k not in ("split", "convert") and is_money(aid):
+        word = {"buy": "a buy", "sell": "a sell", "dividend": "a dividend", "deposit": "a deposit",
+                "withdraw": "a withdrawal", "fee": "a fee"}.get(k, k)
+        return (f"{nm} is a bank account — {word} can't be in it; a bank's records are income, spending, a transfer "
+                "or its starting balance")
+    if k == "transfer":
+        to = str(rec.get("to_account") or "")
+        x = next((x for x in reg if x["id"] == to), None)
+        if x is None:
+            return f"there is no account {to}"
+        if x["hidden"]:
+            return f"the {x['name']} account is hidden"
+    if k == "start":
+        old = next((r for r in live(recs) if r.get("kind") == "start" and acct_of(r) == aid
+                    and r.get("currency") == rec.get("currency") and r.get("id") != replacing), None)
+        if old is not None:
+            c = str(rec.get("currency") or "")
+            return (f"{nm} has a starting balance in {CUR_WORD[c] + 's' if c in CUR_WORD else c} already "
+                    f"(#{old['id']}) — ✏️ Fix corrects it")
+    return ""
+
+
+def money_after(rec: dict, which: str | None = None) -> str:
+    """A spending or a transfer that leaves a bank below zero: " — that leaves Everyday at -$300.00: more than it held
+    (a bank can be overdrawn)" — the record is kept all the same; "" otherwise. Nothing written."""
+    try:
+        aid = acct_of(rec)
+        if not (money_on() and is_money(aid) and rec.get("kind") in ("spending", "transfer")):
+            return ""
+        recs = load(which or _which_now())["records"]
+        if not any(r is rec or (rec.get("id") is not None and r.get("id") == rec.get("id")) for r in recs):
+            recs = recs + [dict(rec, id=_NEW_ID)]
+        cur = rec.get("currency")
+        v = balance(recs, aid).get(cur, 0.0)
+        if v >= -0.005:
+            return ""
+        return f" — that leaves {account_name(aid, which)} at {money(v, cur)}: more than it held (a bank can be overdrawn)"
+    except Exception:  # noqa: BLE001 — a word more, never a fault
+        return ""
+
+
+def _money_line(r: dict) -> str:
+    """A bank's record in one line: "income $2,400.00 (Salary) on Mar 1 · into Everyday"; a transfer names both its
+    accounts, and the amount that arrived when the currency changed — "the day's rate" when the book worked it out."""
+    k, cur = r.get("kind"), r.get("currency") or ""
+    when = _day(r.get("date"))
+    try:
+        reg = registry()
+    except AccountsUnreadable:
+        reg = []
+    nm = account_name(acct_of(r), reg=reg)
+    p = float(r.get("price") or 0)
+    h = str(r.get("fx_home") or home())
+    rate_ = f" (rate {float(r['fx']):.4f} {sym(h)}/{sym(cur)})" if r.get("fx") and cur != h and _fx_ccy(r) == cur else ""
+    lab = f" ({r['label']})" if r.get("label") else ""
+    if k == "income":
+        return f"income {money(p, cur)}{lab} on {when}{rate_} · into {nm}"
+    if k == "spending":
+        return f"spending {money(p, cur)}{lab} on {when}{rate_} · from {nm}"
+    if k == "start":
+        return f"starting balance {money(p, cur)} on {when}{rate_} · {nm}"
+    to = account_name(str(r.get("to_account") or ""), reg=reg)
+    tc, b = r.get("to_currency") or cur, float(r.get("to_amount") or 0)
+    s = f"moved {money(p, cur)} from {nm} to {to} on {when}"
+    if tc != cur:
+        shown_, label_ = conv_shown(cur, tc, b / p if p and b else 0.0)
+        s += (f", arriving as {money(b, tc)} (at {shown_:.4f} {label_}"
+              + (" — the day's rate, worked out by the book" if r.get("to_amount_source") == DAY_RATE else "") + ")")
+    return s
+
+
 def _acct_onto(rec: dict, account, which: str | None = None) -> str:
     """The account written on a new record — not for the first one, and nothing with the accounts off. A refusal's
     words, or ""."""
@@ -1890,8 +2327,9 @@ def _div_fits(records: list[dict], rec: dict) -> str:
 
 
 def _of_account(records: list[dict], aid: str) -> list[dict]:
-    """One account's records, and every split (a split is every account's)."""
-    return [r for r in records if r.get("kind") == "split" or acct_of(r) == aid]
+    """One account's records, and every split (a split is every account's). A broker account's, as the investing side
+    sees them: a transfer's side in it is the withdrawal or deposit it replaces (PORTFOLIO_MONEY)."""
+    return [r for r in invest(records) if r.get("kind") == "split" or acct_of(r) == aid]
 
 
 def timeline_error(records: list[dict]) -> str:
@@ -1969,6 +2407,8 @@ def record_line(r: dict, acct: bool = True) -> str:
     the caller says it)."""
     k, cur = r.get("kind"), r.get("currency") or ""
     when = _day(r.get("date"))
+    if k in MONEY_REC_KINDS:  # PORTFOLIO_MONEY: a bank's records
+        return _money_line(r) + (f" — “{r['why']}”" if r.get("why") else "")
     fee = f" + fee {money(float(r['fee']), cur)}" if float(r.get("fee") or 0) else ""
     why = f" — “{r['why']}”" if r.get("why") else ""
     if k in ("buy", "sell"):
@@ -2054,6 +2494,13 @@ def _keep_check(book: dict, rec: dict, which: str) -> tuple[str, str]:
     if not accounts_on() and r.get("account") not in (None, "", FIRST):  # the same rule load() keeps
         return ("this record is in another broker account, and the accounts are off (PORTFOLIO_ACCOUNTS) — "
                 "nothing was kept"), "other"
+    if money_on():  # the bank's rules: a bank's kinds in a bank, a broker's in a broker — the engine's records too
+        no = _money_fits(r, which, book)
+        if no:
+            return f"{no} — nothing was kept", "other"
+    elif _money_rec(r):
+        return ("this record is a bank account's, and the bank accounts are off (PORTFOLIO_MONEY) — nothing was "
+                "kept"), "other"
     if accounts_on() and r.get("kind") != "split" and r.get("by") != "engine" and (folder() / ACCOUNTS[which]).exists():
         try:  # a new record goes into an account that is on the list and shown
             acc = next((x for x in registry(which) if x["id"] == acct_of(r)), None)
@@ -2188,6 +2635,8 @@ def want_day_rates(rec: dict | None, which: str | None = None) -> None:
     """With PORTFOLIO_CROSS_PAY and PORTFOLIO_AUTO_CONVERT, before the lock: the day's rates a spend may be paid at —
     every other currency its account holds. Never raises."""
     try:
+        if money_on() and isinstance(rec, dict) and rec.get("kind") == "transfer":  # its side leaving a broker account
+            rec = next((s_ for s_ in _transfer_sides(rec) if s_["kind"] == "withdraw"), None)
         if not (cross_on() and auto_on() and isinstance(rec, dict) and rec.get("kind") in _SPENDS and rec.get("currency")):
             return
         recs = load(which or _which_now())["records"]
@@ -2237,6 +2686,8 @@ def _offer_pile(cur: str, short: float, have: dict) -> str:
 
 def _auto_settle(book: dict, r: dict) -> dict | None:
     """In the open book (under the lock, before its save): the conversion this record needs, appended — or None."""
+    if money_on() and r.get("kind") == "transfer":  # its side leaving a broker account: as the withdrawal it is
+        r = next((s_ for s_ in _transfer_sides(r) if s_["kind"] == "withdraw"), None) or {}
     if r.get("kind") not in _SPENDS or r.get("struck"):
         return None
     cur = r.get("currency")
@@ -2407,6 +2858,8 @@ def correct(rid: int, field: str, value, which: str | None = None) -> tuple[dict
     if old.get("struck"):
         return None, f"#{rid} is struck — nothing to correct"
     key = {"date": "day", "rate": "fx", "amount": "price", "sent": "price", "arrived": "to", "from": "price"}.get(field, field)
+    if money_on() and old.get("kind") in MONEY_REC_KINDS:  # a bank's record: both sides of a transfer at once
+        return _correct_money(rid, old, field, key, value, which)
     acct = acct_of(old) if accounts_on() else None
     more = ("account",) if accounts_on() else ()
     if key == "account" and accounts_on():  # a record moved to another account — checked as a new record there
@@ -2460,6 +2913,34 @@ def correct(rid: int, field: str, value, which: str | None = None) -> tuple[dict
         for k_ in ("fx_ccy", "fx_home"):
             if old.get(k_):
                 rec[k_] = old[k_]
+    return _replace(rid, old, rec, which)
+
+
+MONEY_FIELDS = {"income": ("price", "day", "label", "why"), "spending": ("price", "day", "label", "why"),
+                "start": ("price", "day", "why"), "transfer": ("price", "to", "day", "why")}
+MONEY_FIELD_WORDS = {"income": "amount, date, label, why", "spending": "amount, date, label, why",
+                     "start": "amount, date, why", "transfer": "sent, arrived, date, why"}
+
+
+def _correct_money(rid: int, old: dict, field: str, key: str, value, which: str) -> tuple[dict | None, str]:
+    """A bank's record corrected: a new record replacing it (checked as a new one), the old one struck. A transfer is
+    one record — its two sides change together. The arriving amount the book worked out at the day's rate is worked out
+    again when what left or the date changes; one the keeper gave stays theirs."""
+    k = old["kind"]
+    if key not in MONEY_FIELDS[k]:
+        return None, f"“{field}” isn't a field of {MONEY_WORD[k]} that can be corrected ({MONEY_FIELD_WORDS[k]})"
+    args = {"price": old.get("price"), "day": old.get("date"), "label": old.get("label") or "", "why": old.get("why") or "",
+            "to": old.get("to_amount")}
+    args[key] = value
+    if k == "transfer" and key in ("price", "day") and old.get("to_amount_source") == DAY_RATE:
+        args["to"] = None  # the day's rate, worked out again
+    if k == "transfer" and old.get("to_currency") == old.get("currency") and key in ("price", "to"):
+        args["price"], args["to"] = value, None  # one currency: one amount — both sides take it
+    rec, no = make_money(k, acct_of(old), args["price"], old.get("currency"), args["day"], args["label"], args["why"],
+                         by=old.get("by", "keeper"), which=which, to_account=old.get("to_account"),
+                         to_amount=args["to"], to_currency=old.get("to_currency"), replacing=int(rid))
+    if rec is None:
+        return None, no
     return _replace(rid, old, rec, which)
 
 
@@ -2523,7 +3004,8 @@ def replay(records: list[dict]) -> dict:
     dividends — from the records not struck, in date order. Never raises on a record that doesn't add up (it is
     counted as it is). With PORTFOLIO_ACCOUNTS and records in more than one account: the SUM of each account's own
     replay (average cost and realised gains are an account's) — one position per share, as the desk, the watch list,
-    the analyst and the brief see it."""
+    the analyst and the brief see it. The investing side only: a bank is never in it (invest(), PORTFOLIO_MONEY)."""
+    records = invest(records)
     if accounts_on():
         groups = _groups(records)
         if len(groups) > 1:
@@ -2550,7 +3032,7 @@ def replay_accounts(records: list[dict]) -> dict[str, dict]:
     """Each account's own replay: {account id: replay}. The accounts off: the whole book as the first's."""
     if not accounts_on():
         return {FIRST: _replay_one(records)}
-    return {a: _replay_one(g) for a, g in _groups(records).items()}
+    return {a: _replay_one(g) for a, g in _groups(invest(records)).items()}  # the broker accounts
 
 
 def _summed(parts: list[dict]) -> dict:
@@ -2774,11 +3256,13 @@ def apply_splits(which: str | None = None, quotes: dict | None = None) -> list[s
 
 
 # ---- the statement -----------------------------------------------------------------------------------------------
-def block(which: str | None = None, compact: bool = False, refresh: bool = False, for_friend: bool = False) -> str:
+def block(which: str | None = None, compact: bool = False, refresh: bool = False, for_friend: bool = False,
+          fig: dict | None = None) -> str:
     """The book as it stands, in plain text: each holding (count, average cost, price with date and source, value,
     gain, share), cash, totals in the home currency (and in dollars when home isn't the dollar) at the stated rates,
-    put in — worth. PAPER on every line of the paper book."""
-    text = _book_block(which, compact, refresh, for_friend)
+    put in — worth. PAPER on every line of the paper book. The investing side only; fig (a dict, PORTFOLIO_MONEY):
+    filled with what the bank's lines need (money_lines)."""
+    text = _book_block(which, compact, refresh, for_friend, fig)
     if for_friend and getattr(config, "PORTFOLIO_EXPORT", False):  # the friend's look, copied out as made (bookexport)
         try:
             import bookexport
@@ -2788,20 +3272,20 @@ def block(which: str | None = None, compact: bool = False, refresh: bool = False
     return text
 
 
-def _book_block(which: str | None, compact: bool, refresh: bool, for_friend: bool) -> str:
+def _book_block(which: str | None, compact: bool, refresh: bool, for_friend: bool, fig: dict | None = None) -> str:
     which = which or open_book()
     try:
-        book = load(which)
+        book = _invested(load(which))  # the investing side: nothing of a bank
     except BookUnreadable as e:
         return f"({e})"
     tag = "PAPER " if which == "paper" else ""
     # this look's own time for fetching, passed down — a slow feed never holds a look much longer
     if not accounts_on():
-        return _block(which, book, tag, compact, refresh, time.time() + LOOK_BUDGET_S, for_friend)
+        return _block(which, book, tag, compact, refresh, time.time() + LOOK_BUDGET_S, for_friend, fig=fig)
     # PORTFOLIO_ACCOUNTS: the book's block as it was (the total), then each account that holds something, with its
     # shares and its cash. One account: the block alone, as before.
     keep: dict = {}
-    text = _block(which, book, tag, compact, refresh, time.time() + LOOK_BUDGET_S, for_friend, keep)
+    text = _block(which, book, tag, compact, refresh, time.time() + LOOK_BUDGET_S, for_friend, keep, fig=fig)
     try:
         recs = keep["book"]["records"]
         more = _account_lines(registry(which), keep, compact) if multi(which, recs) else []
@@ -2813,7 +3297,13 @@ def _book_block(which: str | None, compact: bool, refresh: bool, for_friend: boo
     return text + "".join("\n" + tag + ln for ln in more)
 
 
-def _block(which, book, tag, compact, refresh, until=None, for_friend=False, keep=None) -> str:
+def _invested(book: dict) -> dict:
+    """A book as the investing side reads it (invest()); the same dict when nothing of a bank is in it."""
+    recs = invest(book["records"])
+    return book if recs is book["records"] else dict(book, records=recs)
+
+
+def _block(which, book, tag, compact, refresh, until=None, for_friend=False, keep=None, fig=None) -> str:
     h = home()
     quotes = {}
     rp = replay(book["records"])
@@ -2822,7 +3312,7 @@ def _block(which, book, tag, compact, refresh, until=None, for_friend=False, kee
             quotes[s_] = quote(s_, refresh=refresh, until=until)
     said = apply_splits(which, quotes)
     if said:
-        book = load(which)
+        book = _invested(load(which))
         rp = replay(book["records"])
     held = [(s_, hd) for s_, hd in sorted(rp["positions"].items()) if hd["qty"] > 0]
     # the rates this look needs: every currency held or in cash that isn't home, and the dollar (for the total in
@@ -2993,6 +3483,10 @@ def _block(which, book, tag, compact, refresh, until=None, for_friend=False, kee
         lines.append("(nothing recorded yet)")
     if keep is not None:  # what the accounts' part needs: the book as it now stands, its prices
         keep.update(book=book, quotes=quotes)
+    if fig is not None:  # PORTFOLIO_MONEY: what the bank's lines need — the investing total, when it is known, its rates
+        fig.update(whole=whole if (fx_ok and not negative and total_known) else None, rates=dict(rates),
+                   why=("a price is missing" if not total_known else "the book has an error" if negative
+                        else fx_err if not fx_ok else ""), tag=tag)
     return "\n".join(tag + ln for ln in lines)
 
 
@@ -3048,6 +3542,63 @@ def _account_lines(reg: list[dict], keep: dict, compact: bool) -> list[str]:
                 if abs(hd["qty"]) < 1e-9 and abs(hd["realised"]) > 1e-9]
         out.append("cash  " + (" · ".join(money(v, c) for c, v in cash) if cash else "none"))
     return out
+
+
+def money_lines(which: str | None = None, compact: bool = False, fig: dict | None = None) -> str:
+    """PORTFOLIO_MONEY: under the Book and the friend's look, after the investing part — a line for each bank account
+    with its balance, then one line "All together": the shares and cash of every account, in the home currency (and in
+    dollars when home isn't the dollar). "" when the book has no bank (the Book as before, byte for byte). fig: what
+    block() left for it."""
+    if not money_on() or fig is None:
+        return ""
+    which = which or open_book()
+    tag = str(fig.get("tag") or "")
+    h = home()
+    try:
+        recs = load(which)["records"]
+        reg = registry(which)
+        ids = money_ids(which, recs)
+    except BookUnreadable:
+        return ""  # the Book above has said it
+    except AccountsUnreadable as e:
+        return f"\n{tag}({e})"
+    if not ids:
+        return ""
+    rates = dict(fig.get("rates") or {})
+    asked: list = []  # a rate only the bank needs, fetched here and said under the total
+    total, why = fig.get("whole"), str(fig.get("why") or "")
+    lines = [""]
+    for aid in ids:
+        b = balance(recs, aid)
+        nm = account_name(aid, reg=reg)
+        lines.append(f"💵 {nm}  {cash_said(b)}" if compact else f"the {nm} account (a bank): {cash_said(b)}")
+        for c in sorted(b, key=cash_order):
+            v = b[c]
+            if abs(v) < 1e-9:
+                continue
+            if c == h:
+                if total is not None:
+                    total += v
+                continue
+            if c not in rates:
+                rates[c] = rate(c, until=time.time() + LOOK_BUDGET_S)
+                asked.append(c)
+            r = rates[c]
+            if not r.get("ok"):
+                if total is not None:
+                    total, why = None, f"the {cur_word(c)} rate is missing" if c in CUR_WORD else f"the {c} rate is missing"
+            elif total is not None:
+                total += v * float(r["rate"])
+    usd = rates.get("USD") or {}
+    if total is None:
+        lines.append(f"All together: not known — {why or 'no rate'}")
+    else:
+        lines.append(f"All together {money(total, h)}"
+                     + (f" · {money(total / float(usd['rate']), 'USD')}" if h != "USD" and usd.get("ok") else ""))
+    for c in asked:  # the rate of a currency only a bank holds
+        if rates[c].get("ok"):
+            lines.append("  at " + (_short_rate_line(rates[c]) if compact else rate_line(rates[c])))
+    return "".join("\n" + (tag + ln if ln else "") for ln in lines)
 
 
 def history(which: str | None = None, n: int = 30, before: int | None = None) -> str:
@@ -3487,7 +4038,7 @@ def _brief(which: str, now: datetime, watch_all: bool = False) -> str:
     until_p, until_all = t0 + BRIEF_PRICE_S, t0 + BRIEF_TOTAL_S
     h0 = home()
     tag = "PAPER " if which == "paper" and paper_on() else ""
-    book = load(which)
+    book = _invested(load(which))  # the investing side: nothing of a bank
     rp = replay(book["records"])
     held = [(s_, hd) for s_, hd in sorted(rp["positions"].items()) if hd["qty"] > 0]
     quotes = {s_: quote(s_, until=until_p) for s_, hd in held}

@@ -995,6 +995,14 @@ CALL_ROW_MEND_CUT_LINE = False
 # end of your words ran on; its first N were kept, the rest left out)" — in place of the longer notes that count every
 # emoji and can read as a fault to put right. False: the longer notes.
 CALL_ROW_NOTE_QUIET = False
+# CALL_LOG: one JSON line a tool call in memory/calls.log, so a call made twice, or an odd answer, can be seen instead of
+# guessed — the tool, each argument's length (never its words), a short hash of the arguments (the same call again shows
+# the same sig), whether the tool ran and how the call ended, how long it took, and the engine's own answer with every
+# quoted span, path and echoed word masked — never a word of the friend's or yours. A line with no text when the engine
+# begins a turn (a pause, a spark, the fold, a wake). Past CALL_LOG_MAX_BYTES the file moves to calls.log.1 (one older
+# kept). Nothing the friend reads changes. False: no file.
+CALL_LOG = False
+CALL_LOG_MAX_BYTES = 2_000_000
 CONDENSE_CUT_NIGHTS = 3
 # TURN_STOP: /stop from the phone (Telegram) stops a running turn or wake (memory/.stop-turn; while a turn
 # runs the bridge looks at Telegram for it without taking anything from the queue). False: no /stop, no watcher.
@@ -1524,6 +1532,15 @@ VOICE_DIR = SHARED_DIR / "letters"
 # end; your /quiet holds it too. False: as before.
 WAKE_VOICE_TO_PHONE = True
 WAKE_VOICE_HOLD_UNTIL = ""
+# WAKE_VOICE_JOIN: two or more voice notes held for that hour reach your phone as ONE voice message — in the order
+# spoken, WAKE_VOICE_JOIN_PAUSE_S seconds of silence between them (ffmpeg joins them; the friend's own files are never
+# touched). The joined note is kept in memory/voice_joined/ (the newest WAKE_VOICE_JOIN_KEEP); past WAKE_VOICE_JOIN_MAX_S
+# seconds it is split, in order. Any trouble joining (no ffmpeg, a note that isn't .ogg): they go one by one, as before.
+# False: one by one, as before.
+WAKE_VOICE_JOIN = False
+WAKE_VOICE_JOIN_PAUSE_S = 0.7
+WAKE_VOICE_JOIN_MAX_S = 600
+WAKE_VOICE_JOIN_KEEP = 7
 # Kokoro's dependencies can lag the newest Python release (pip may try to
 # compile numpy and fail). Give the voice its own interpreter: install Python
 # 3.12 beside the current one (keep the default),
@@ -2153,6 +2170,23 @@ PORTFOLIO_CROSS_PAY = False
 PORTFOLIO_ACCOUNTS = False
 PORTFOLIO_ACCOUNT_FIRST = "first"
 PORTFOLIO_ACCOUNTS_MAX = 6
+# PORTFOLIO_MONEY (needs PORTFOLIO_ACCOUNTS): a bank account joins the book. 🏦 Accounts → ➕ Bank adds one (cash, never
+# shares); its records are income and spending (an amount, a currency — the home currency if none — a day, a short
+# label), a transfer from one account to another (one record, two sides; another currency: what arrived, or the day's
+# rate) and its starting balance. The investing side — the Book's investing part, the desk, the brief, the watch list,
+# the alert desk, the copies (PORTFOLIO_EXPORT) and the analyst — sees none of it (a transfer into or out of a broker
+# account reads there as the deposit or withdrawal it replaces); the Book and the friend's look add a line per bank and
+# "All together". /trade → 🗓 Month: the engine's page of a month (in and out by label, what was kept, each account at
+# both ends, the change split into kept, from outside, the markets and the rates); ✅ Month complete keeps it in
+# memory/portfolio/months.json. PORTFOLIO_MONTH_WAKE: the morning after a month is closed, from this time until
+# PORTFOLIO_MONTH_UNTIL, the friend is woken with the page to file a monthly reading (portfolio action month); the page
+# and the reading reach your phone as one message — the page alone at PORTFOLIO_MONTH_SEND if none was filed. Empty: no
+# monthly wake. Closed while a guest is seated, as the whole book is. False: none of it — and a book holding a bank's
+# record is not opened (said), rather than misread.
+PORTFOLIO_MONEY = False
+PORTFOLIO_MONTH_WAKE = ""
+PORTFOLIO_MONTH_SEND = "07:30"
+PORTFOLIO_MONTH_UNTIL = "12:00"
 # PORTFOLIO_PENDING_UNIQUE: a record the friend writes down gets an id never given before (a counter kept in the book's
 # state.json), so ✅ Keep on an old card can never keep a newer record; a Keep or Drop for one that isn't waiting says
 # nothing was kept. False: the ids as before (they start again once none is waiting).
@@ -2366,6 +2400,18 @@ TOOL_KEEP_WORDS_MIN = 30
 # Read when the engine starts. Changes two tool definitions the friend reads, so a warm prompt reads cold once.
 # False: as before.
 PIECE_TEXT_ARG = False
+# Editing a page (engine/editmend.py). EDIT_SHOW_SPOT: when edit_creation can't find the passage, the refusal says where
+# the passage and the page part ways (how many lines agree, then both versions of the first difference; spacing and
+# look-alike characters — curly and straight quotes, three dots, dashes, no-break spaces — named in words). Never changes
+# a page. EDIT_EVEN_SPACING: when the exact match finds nothing on a prose page but exactly one stretch of whole lines is
+# the passage once line-end spaces and empty lines are evened, that stretch is changed and the answer says so — nothing
+# else is forgiven; none or several: no change. WRITE_NEAR_FOLDER_ASK: write_creation asks, and writes nothing, before it
+# makes a NEW folder whose name is nearly one beside it (case and _ - spaces evened, a word doubled, singular and plural,
+# or one letter off when both are 6+ letters long; never when they differ only by a series ending like _2, _b, _ii);
+# anyway="yes" makes it. Each False: as before.
+EDIT_SHOW_SPOT = False
+EDIT_EVEN_SPACING = False
+WRITE_NEAR_FOLDER_ASK = False
 
 # ---- pictures sent together (telegram.py: join_batches)
 # Telegram delivers each picture as a message of its own, and only the first carries your note. With

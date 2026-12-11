@@ -930,6 +930,7 @@ def fold_bell(history: list[dict], held: int, on_line=None, asked: bool = False,
     if aside:  # inside the bracket, for this run
         text = text.rstrip()[:-1].rstrip() + " " + aside.strip() + "]"
     tools.DOOR = "the fold"  # a thread left before the fold says so; the bell itself is unchanged
+    tools.call_bell("fold", "asked" if asked else "")  # CALL_LOG: a line with no text
     bell = {"role": "user", "_engine": True, "content": (assemble.clock_line(now) if now else assemble.clock_line()) + text
             + (f"\n\n{facts}" if facts else "")}
     history.append(bell)
@@ -2774,6 +2775,8 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
                 except Exception:  # noqa: BLE001
                     again, again_line, over = "", "", False
             result = tools.SPARK_NO_JOURNAL_LINE if no_journal else (refused or again or tools.dispatch(name, given))
+            tools.call_log_told(name, given, result, "spark block" if no_journal else "refused" if refused and not held_now
+                                else "repeat stop" if again and not refused else "")  # CALL_LOG: a call the door answered
             if not refused and not again and not no_journal:
                 try:  # CALL_ROW_MEND: a cut call's row mended — the result, then the note; contained
                     result = tools.with_row_note(result, msg, call)

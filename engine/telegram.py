@@ -6682,7 +6682,8 @@ class Bridge:
             if news:
                 self._tr_send(f"({news})")
             self._tr_send("📒 the book", [[("📒 Book", "tr:b"), ("➕ Record", "tr:r")], [("✏️ Fix", "tr:f")] + self._acct_btn(),
-                                         [("🌅 Brief", f"tr:bf:{self._tr_b(pf.open_book())}")] + self._watch_btn()])
+                                         [("🌅 Brief", f"tr:bf:{self._tr_b(pf.open_book())}")] + self._watch_btn()
+                                         + self._month_btn()])
             return
         paper = pf.open_book() == "paper"
         if not pf.state_readable():
@@ -6691,7 +6692,8 @@ class Bridge:
                       [[("📒 Book", "tr:b"), ("➕ Record", "tr:r")],
                        [("✏️ Fix", "tr:f"), ("🧪 Paper ✓" if paper else "🧪 Paper", "tr:o:paper"),
                         ("💼 Real ✓" if not paper else "💼 Real", "tr:o:real")],
-                       [("🌅 Brief", f"tr:bf:{self._tr_b(pf.open_book())}")] + self._watch_btn() + self._acct_btn()])
+                       [("🌅 Brief", f"tr:bf:{self._tr_b(pf.open_book())}")] + self._watch_btn() + self._acct_btn()
+                       + self._month_btn()])
 
     # ---- PORTFOLIO_WATCH: 👁 Watch — the names the keeper and the friend are considering ------------------------------
     @staticmethod
@@ -6863,6 +6865,8 @@ class Bridge:
         import portfolio as pf
         if x["hidden"]:
             return "hidden"
+        if x.get("kind") == "money":  # PORTFOLIO_MONEY: a bank — what it holds
+            return "bank · " + (" · ".join(pf.money(v, c) for c, v in x["cash"]) if x["cash"] else "nothing in it")
         bits = [f"not on the list ({x['records']} record{'s' if x['records'] != 1 else ''})"] if x.get("unlisted") else []
         if x["names"]:
             bits.append(f"{x['names']} name{'s' if x['names'] != 1 else ''} held")
@@ -6911,7 +6915,8 @@ class Bridge:
                 row = []
         if row:
             rows.append(row)
-        rows.append([("➕ Add", f"tr:an:{b}"), ("📒 menu", "tr:m")])
+        rows.append([("➕ Add", f"tr:an:{b}")] + ([("➕ Bank", f"tr:aN:{b}")] if self._money_on() else [])
+                    + [("📒 menu", "tr:m")])
         self._tr_send("\n".join(lines), rows)
 
     def trade_account(self, aid: str) -> None:
@@ -6952,13 +6957,18 @@ class Bridge:
             self.trade_accounts()
         elif k == "aa" and aid:
             self.trade_account(aid)
-        elif k == "an":
+        elif k in ("an", "aN"):
             if len([x for x in reg if not x["hidden"]]) >= pf.accounts_cap():
                 self._tr_send(f"(there are {pf.accounts_cap()} accounts shown already — the most the book keeps; nothing "
                               "was added)")
                 return
             if self._let_go(flow):
                 self._tr_send(self._let_go(flow))
+            if k == "aN":  # PORTFOLIO_MONEY: a bank — cash, never shares
+                self._trade = {"began": time.time(), "t": time.time(), "prompt": 0, "book": which, "acct": "addbank"}
+                self._trade_ask(self._trade, "🏦 Add a bank — its name? A short one, like the bank's. Reply to this "
+                                             "message (“cancel” stops it)")
+                return
             self._trade = {"began": time.time(), "t": time.time(), "prompt": 0, "book": which, "acct": "add"}
             self._trade_ask(self._trade, "🏦 Add — the new account's name? A short one, like the broker's. Reply to this "
                                          "message (“cancel” stops it)")
@@ -7005,7 +7015,11 @@ class Bridge:
             self._trade_ask(flow, f"{no[0].upper() + no[1:]}. Another name? Reply to this message (“cancel” stops it)")
             return
         self._trade = None
-        if flow["acct"] == "add":
+        if flow["acct"] == "addbank":  # PORTFOLIO_MONEY
+            got, no = pf.add_account(nm, which, kind="money")
+            self._tr_send(f"🏦 {got['name']} is added as a bank — ➕ Record offers its income, spending, transfers and its "
+                          "starting balance" if got else f"(not added: {no})")
+        elif flow["acct"] == "add":
             got, no = pf.add_account(nm, which)
             self._tr_send(f"🏦 {got['name']} is added — ➕ Record shows the account, and one tap changes it"
                           if got else f"(not added: {no})")
@@ -7048,7 +7062,7 @@ class Bridge:
         self._trade_ask(flow, "➕ Record — what kind?",
                         [[("Buy", "tr:k:buy"), ("Sell", "tr:k:sell"), ("Dividend", "tr:k:dividend")],
                          [("Deposit", "tr:k:deposit"), ("Withdraw", "tr:k:withdraw"), ("💱 Convert", "tr:k:convert")]]
-                        + self._acct_row(flow) + [[self._TR_CANCEL]])
+                        + self._money_kinds(flow) + self._acct_row(flow) + [[self._TR_CANCEL]])
 
     def _rec_elsewhere(self, flow: dict, no: str, codes: list | None = None) -> bool:
         """A record refused in the flow's account FOR THAT ACCOUNT (a sell or dividend it can't cover, or it is hidden —
@@ -7092,7 +7106,7 @@ class Bridge:
         except pf.AccountsUnreadable as e:
             self._tr_send(f"({e})")
             return
-        vis = [x for x in reg if not x["hidden"]]
+        vis = [x for x in reg if not x["hidden"] and not pf.is_money(x["id"])]  # a bank takes no broker's record
         if len(vis) < 2:
             self._tr_send("(there is one account shown now — nothing to change)")
             return
@@ -7124,11 +7138,283 @@ class Bridge:
             flow.pop("rec", None)
             self._trade_next(flow)
 
+    # ---- PORTFOLIO_MONEY: a bank in the book — its records, and 🗓 Month ------------------------------------------
+    # ➕ Record offers the bank's kinds when a bank is in the book (🏦 Accounts → ➕ Bank adds one): income and spending
+    # (a label, a currency, an amount, a day), a transfer between any two accounts, a bank's starting balance. 🗓 Month:
+    # the page of the month that ended (the engine's, no brain), ✅ Month complete, the months closed.
+    _MONEY_TAGGED = ("mo", "mc", "mf", "mv", "aN")  # carry the book: tr:<k>:<p|r>…
+    _MONEY_TAGGED_SHORT = ("mo", "mf", "aN")
+    _MONEY_FLOW = ("mA", "mT", "ml", "mC", "mR")  # the flow's own buttons
+    _MONEY_KINDS = ("income", "spending", "transfer", "start")
+
+    def _money_tagged(self) -> tuple:
+        """The bank's buttons that carry the book — none with the bank off (a stale one does nothing, as before)."""
+        return self._MONEY_TAGGED if self._money_on() else ()
+
+    @staticmethod
+    def _money_on() -> bool:
+        return bool(getattr(config, "PORTFOLIO_MONEY", False)) and bool(getattr(config, "PORTFOLIO_ACCOUNTS", False)) \
+            and bool(getattr(config, "PORTFOLIO_ON", False))
+
+    def _month_btn(self) -> list:
+        """🗓 Month — with a bank in the book."""
+        if not self._money_on():
+            return []
+        import portfolio as pf
+        try:
+            return [("🗓 Month", f"tr:mo:{self._tr_b(pf.open_book())}")] if pf.money_ids() else []
+        except Exception:  # noqa: BLE001
+            return []
+
+    def _money_kinds(self, flow: dict) -> list:
+        """➕ Record's rows of the bank's kinds — with a bank shown; [] otherwise (the screen as before)."""
+        if not self._money_on():
+            return []
+        import portfolio as pf
+        try:
+            if not pf.money_shown(flow.get("book")):
+                return []
+        except pf.AccountsUnreadable:
+            return []
+        return [[("💰 Income", "tr:k:income"), ("💳 Spending", "tr:k:spending")],
+                [("🔁 Transfer", "tr:k:transfer"), ("🏁 Starting balance", "tr:k:start")]]
+
+    def _money_next(self, flow: dict) -> None:
+        """The bank's flows: which bank (or, for a transfer, from and to which account) → the label → the currency → how
+        much → for a transfer in another currency, what arrived (or the day's rate) → when → Keep."""
+        import portfolio as pf
+        k = flow["kind"]
+        word = {"income": "💰 Income", "spending": "💳 Spending", "transfer": "🔁 Transfer", "start": "🏁 Starting balance"}[k]
+        try:
+            banks, vis = pf.money_shown(flow.get("book")), pf.shown(flow.get("book"))
+        except pf.AccountsUnreadable as e:
+            self._trade = None
+            self._tr_send(f"({e})")
+            return
+        if not flow.get("macct"):
+            if k == "transfer":
+                self._trade_ask(flow, f"{word} — from which account?",
+                                [[(x["name"], f"tr:mA:{x['id']}") for x in (vis + banks)[i:i + 3]]
+                                 for i in range(0, len(vis + banks), 3)] + [[self._TR_CANCEL]])
+                return
+            if not banks:
+                self._trade = None
+                self._tr_send("(there is no bank in the book — 🏦 Accounts → ➕ Bank adds one; nothing was kept)")
+                return
+            if len(banks) > 1:
+                self._trade_ask(flow, f"{word} — which bank?", [[(x["name"], f"tr:mA:{x['id']}") for x in banks],
+                                                                [self._TR_CANCEL]])
+                return
+            flow["macct"] = banks[0]["id"]
+        if k == "transfer" and not flow.get("mto"):
+            others = [x for x in vis + banks if x["id"] != flow["macct"]]
+            if not others:
+                self._trade = None
+                self._tr_send("(there is no other account to move it to — nothing was kept)")
+                return
+            self._trade_ask(flow, f"{word} from {pf.account_name(flow['macct'], flow.get('book'))} — to which account?",
+                            [[(x["name"], f"tr:mT:{x['id']}") for x in others[i:i + 3]] for i in range(0, len(others), 3)]
+                            + [[self._TR_CANCEL]])
+            return
+        if k in ("income", "spending") and flow.get("label") is None:
+            if flow.get("label_ask"):
+                self._trade_ask(flow, f"{word} — what was it? A short word. Reply to this message")
+            else:
+                self._trade_ask(flow, f"{word} — what was it? Tap one, or reply with a short word",
+                                [[(x, f"tr:ml:{'?' if x == 'Other' else x}") for x in pf.MONEY_LABELS[k]],
+                                 [self._TR_CANCEL]])
+            return
+        if not flow.get("currency"):
+            self._trade_ask(flow, f"{word} — in which currency? Tap one, or reply with its code",
+                            self._tr_cur_rows("c") + [[self._TR_CANCEL]])
+            return
+        sign = pf.sym(flow["currency"])
+        if flow.get("price") is None:
+            self._trade_ask(flow, f"How much {sign}" + (" left?" if k == "transfer" else "?") + " Reply to this message")
+            return
+        if k == "transfer" and not flow.get("to_currency"):
+            cs = [flow["currency"]] + [c for c in self._tr_currencies() if c != flow["currency"]]
+            self._trade_ask(flow, "In which currency did it arrive? Tap one, or reply with its code",
+                            [[((f"{pf.sym(c)} {c}" if pf.sym(c) != c else c) + (" (the same)" if c == flow["currency"] else ""),
+                               f"tr:mC:{c}") for c in cs], [self._TR_CANCEL]])
+            return
+        if k == "transfer" and flow["to_currency"] != flow["currency"] and flow.get("to_amt") is None:
+            self._trade_ask(flow, f"How much {pf.sym(flow['to_currency'])} arrived? Tap the day's rate, or reply with what "
+                                  "arrived", [[("at the day's rate", "tr:mR")], [self._TR_CANCEL]])
+            return
+        if flow.get("date") is None:
+            self._trade_ask(flow, "When? Tap one, or reply with a date (YYYY-MM-DD)", self._tr_day_rows(flow))
+            return
+        rec, no = pf.make_money(k, flow["macct"], flow["price"], flow["currency"], flow["date"], flow.get("label") or "",
+                                "", by="keeper", which=flow.get("book"), to_account=flow.get("mto"),
+                                to_amount=None if flow.get("to_amt") in (None, "rate") else flow["to_amt"],
+                                to_currency=flow.get("to_currency"))
+        if rec is None:
+            self._trade = None
+            self._tr_send(f"(not possible: {no} — nothing was kept; /trade starts again)")
+            return
+        flow["rec"] = rec
+        flow.pop("card", None)
+        self._trade_ask(flow, f"{pf.record_line(rec)}{pf.money_after(rec, flow.get('book'))}\nKeep it?",
+                        [[("✅ Keep", "tr:y"), self._TR_CANCEL]])
+
+    def _money_answer(self, flow: dict, text: str) -> None:
+        """A reply to the bank's flow: its label, its currency, an amount, what arrived, a date."""
+        import portfolio as pf
+        from datetime import date
+        k = flow["kind"]
+        if k in ("income", "spending") and flow.get("label") is None and flow.get("macct"):
+            lab = " ".join(text.split())
+            if not lab or len(lab) > pf.LABEL_MAX:
+                self._trade_ask(flow, f"A short word, at most {pf.LABEL_MAX} letters — what was it? Reply to this message")
+                return
+            flow["label"] = lab
+        elif not flow.get("macct") or (k == "transfer" and not flow.get("mto")):
+            pass  # a button's question: asked again below
+        elif not flow.get("currency") or (k == "transfer" and flow.get("price") is not None
+                                          and not flow.get("to_currency")):
+            c = pf.currency_of(text)
+            if not c:
+                self._trade_ask(flow, f"“{text}” isn't a currency — its three-letter code (USD, EUR …), or tap one",
+                                self._tr_cur_rows("c" if not flow.get("currency") else "mC") + [[self._TR_CANCEL]])
+                return
+            flow["currency" if not flow.get("currency") else "to_currency"] = c
+        elif flow.get("price") is None or (k == "transfer" and flow.get("to_currency")
+                                           and flow["to_currency"] != flow["currency"] and flow.get("to_amt") is None):
+            v = pf.num(text)
+            if v is None or v <= 0:
+                self._trade_ask(flow, f"“{text}” isn't an amount — reply with a number (2,400, 1250.50)")
+                return
+            flow["price" if flow.get("price") is None else "to_amt"] = v
+        elif flow.get("date") is None:
+            d_ = pf.parse_date(text)
+            if d_ is None or d_ > date.today():
+                self._trade_ask(flow, f"“{text}” isn't a date that has come — YYYY-MM-DD, today or yesterday",
+                                self._tr_day_rows(flow))
+                return
+            flow["date"] = d_.isoformat()
+        self._money_next(flow)
+
+    def _money_callback(self, k: str, d: list, flow) -> None:
+        """The bank's buttons (a tagged one's book already checked and taken out of d)."""
+        import portfolio as pf
+        if k == "aN":
+            self._acct_callback(k, d, flow)
+        elif k == "mo":
+            self.trade_month()
+        elif k == "mf":
+            self.trade_month(so_far=True)
+        elif k == "mv" and len(d) > 2:
+            self.trade_month(key=d[2])
+        elif k == "mc" and len(d) > 2:
+            import bookmonth
+            got, no = bookmonth.close(d[2])
+            if got:
+                send = getattr(config, "PORTFOLIO_MONTH_SEND", "")
+                self._tr_send(f"✅ {bookmonth.name(d[2])} is closed — the page is kept as it stands now. "
+                              + (f"The friend sits down with it tomorrow morning (from "
+                                 f"{getattr(config, 'PORTFOLIO_MONTH_WAKE', '')}): if a reading is filed by {send}, it "
+                                 f"comes to you with the page; otherwise the page comes alone at {send} and the reading "
+                                 "follows." if bookmonth.wake_on() else "No monthly wake is set (PORTFOLIO_MONTH_WAKE)."))
+            else:
+                self._tr_send(f"(not closed: {no})")
+        elif not flow or flow.get("kind") not in self._MONEY_KINDS or flow.get("fix") or flow.get("acct") or flow.get("w"):
+            self._tr_send("(that record isn't being made any more — ➕ Record starts one)")
+        else:
+            flow["t"] = time.time()
+            arg = d[2] if len(d) > 2 else ""
+            if k in ("mA", "mT"):
+                try:
+                    ok = {x["id"] for x in pf.shown(flow.get("book")) + pf.money_shown(flow.get("book"))}
+                except pf.AccountsUnreadable as e:
+                    self._tr_send(f"({e})")
+                    return
+                if arg not in ok:
+                    self._tr_send("(that account isn't shown any more — nothing was chosen)")
+                elif k == "mA":
+                    flow["macct"] = arg
+                else:
+                    flow["mto"] = arg
+            elif k == "ml":
+                if arg == "?":
+                    flow["label_ask"] = True
+                elif arg:
+                    flow["label"] = arg
+            elif k == "mC" and pf.currency_of(arg):
+                flow["to_currency"] = pf.currency_of(arg)
+            elif k == "mR":
+                flow["to_amt"] = "rate"
+            self._money_next(flow)
+
+    def trade_month(self, key: str = "", so_far: bool = False) -> None:
+        """🗓 Month: the month that ended — its page (a preview until ✅ Month complete), or as kept once closed, the
+        reading under it; 📈 So far: this month's page as it stands; the months closed, a button each."""
+        import bookmonth
+        import portfolio as pf
+        b = self._tr_b(pf.open_book())
+        today = bookmonth.now().date()
+        rows = []
+        bad = bookmonth.problem()
+        if bad and not so_far:  # the months' file can't be read: said, nothing offered that would write it
+            self._tr_send(f"({bad})", [[("📈 So far", f"tr:mf:{b}"), ("📒 menu", "tr:m")]])
+            return
+        if so_far:
+            key = bookmonth.key_of(today)
+            text_ = bookmonth.page(key)["text"]
+        else:
+            key = key or bookmonth.latest_ended(today)
+            e = bookmonth.entry(key)
+            if e is None and not bookmonth.ended(key, today):
+                text_ = f"({bookmonth.name(key)} hasn't ended — 📈 So far shows it)"
+            elif e is None:
+                text_ = (bookmonth.page(key)["text"] + "\n\n(a preview — ✅ Month complete keeps this page; the friend "
+                         "sits down with it the next morning)")
+                rows.append([("✅ Month complete", f"tr:mc:{b}:{key}")])
+            else:
+                text_ = f"{bookmonth.name(key)} — closed {bookmonth._when(e.get('closed_at'))}\n" + bookmonth.view(key)
+                rs = bookmonth.readings(key)
+                if rs:
+                    text_ += f"\n\n— the reading, {rs[-1].get('at')} —\n{rs[-1]['text']}"
+        rows.append([("📈 So far", f"tr:mf:{b}"), ("📒 menu", "tr:m")])
+        ks = [k_ for k_ in reversed(bookmonth.closed()) if k_ != key][:6]
+        if ks:
+            rows += [[(bookmonth.name(k_), f"tr:mv:{b}:{k_}") for k_ in ks[i:i + 3]] for i in range(0, len(ks), 3)]
+        parts = split_long(text_, 3800)
+        for i, part in enumerate(parts):
+            self._tr_send(part, rows if i == len(parts) - 1 else None, pre=True)
+
+    def month_tick(self) -> None:
+        """(PORTFOLIO_MONEY) The month's message — the page with the friend's reading, the page alone at
+        PORTFOLIO_MONTH_SEND, a reading filed after it — each part marked as it goes. Nothing while a guest is seated.
+        Never raises."""
+        if not self.chat_id or not getattr(config, "PORTFOLIO_ON", False) or not self._money_on():
+            return
+        try:
+            import bookmonth
+            if self._tr_guest():
+                return
+            for text_, mark in bookmonth.outbox():
+                parts = split_long(text_, 3800)
+                done = bookmonth.parts_sent(mark)
+                for i, part in enumerate(parts):
+                    if i in done:
+                        continue
+                    if not self._tr_send(part):
+                        break
+                    bookmonth.part_sent(mark, i)
+                    done.add(i)
+                if len(done) >= len(parts):
+                    bookmonth.sent(mark)
+        except Exception as e:  # noqa: BLE001
+            _say(f"month: {type(e).__name__}: {e}")
+
     def trade_book(self, refresh: bool = False) -> None:
         import portfolio as pf
         self._alerts_now()
-        made = pf.block(compact=True, refresh=refresh)
-        parts = split_long(made, 3800)
+        fig = {} if self._money_on() else None  # PORTFOLIO_MONEY: the bank's lines and "All together" under the Book
+        made = pf.block(compact=True, refresh=refresh, **({"fig": fig} if fig is not None else {}))
+        shown_ = made + (pf.money_lines(compact=True, fig=fig) if fig is not None else "")
+        parts = split_long(shown_, 3800)
         for i, part in enumerate(parts):
             self._tr_send(part, [[("🔄", "tr:b:r"), ("📒 menu", "tr:m")]] if i == len(parts) - 1 else None, pre=True)
         if getattr(config, "PORTFOLIO_EXPORT", False):  # the Book as made, copied out after it went (bookexport)
@@ -7232,6 +7518,9 @@ class Bridge:
         if low == "/trade" or low.startswith("/trade ") or low.startswith("/trade@"):
             arg = text.split(None, 1)[1].strip() if len(text.split(None, 1)) > 1 else ""
             if not arg:
+                if self._money_on():  # one more /trade today — a number a day, for the monthly reading (PORTFOLIO_MONEY)
+                    import bookmonth
+                    bookmonth.count_open()
                 self.trade_menu()
             elif arg.lower() in ("cancel", "stop"):
                 self._trade = None
@@ -7306,6 +7595,9 @@ class Bridge:
     def _trade_next(self, flow: dict) -> None:
         import portfolio as pf
         k = flow["kind"]
+        if k in self._MONEY_KINDS and self._money_on():  # PORTFOLIO_MONEY: a bank's records
+            self._money_next(flow)
+            return
         if k == "convert":
             self._convert_next(flow)
             return
@@ -7523,6 +7815,16 @@ class Bridge:
                       rows + [[("✖ Cancel", f"tr:cl:{b}")]])  # its own cancel: no other flow is touched
 
     @staticmethod
+    def _tr_money_kind(rid: int) -> str:
+        """(PORTFOLIO_MONEY) A bank's record's kind (income, spending, start, transfer) — "" for any other."""
+        import portfolio as pf
+        try:
+            return next((r["kind"] for r in pf.load()["records"] if int(r["id"]) == rid
+                         and r.get("kind") in pf.MONEY_REC_KINDS), "")
+        except Exception:  # noqa: BLE001
+            return ""
+
+    @staticmethod
     def _tr_is_convert(rid: int) -> bool:
         import portfolio as pf
         try:
@@ -7567,6 +7869,9 @@ class Bridge:
                           if got else f"(not corrected: {no})")
             return
         k = flow["kind"]
+        if k in self._MONEY_KINDS and self._money_on():  # PORTFOLIO_MONEY
+            self._money_answer(flow, text)
+            return
         if k == "convert":
             if not flow.get("currency") or not flow.get("to_currency"):
                 c = pf.currency_of(text)
@@ -7666,17 +7971,19 @@ class Bridge:
         acct_keys = ("ac", "aa", "an", "ar", "ah", "ay", "av", "ra", "rc", "fA", "fa")  # PORTFOLIO_ACCOUNTS' buttons
         if not pf.paper_on() and (k in ("o", "oy") or (k in ("fi", "fs", "fy", "fc", "ff", "cv", "ct", "cl", "s", "bf",
                                                                  "wl", "wa", "wn", "wA", "wB", "wU", "wC", "wd", "wy", "wk", "ws")
-                                                         + acct_keys and len(d) > 2 and d[2] == "p")):
+                                                         + acct_keys + self._money_tagged() and len(d) > 2 and d[2] == "p")):
             self._tr_send("(the practice book is gone — this is the book now; open /trade again)")  # a stale button
             return
         if k in ("fi", "fs", "fy", "fc", "ff", "cv", "ct", "cl", "bf", "wl", "wa", "wn", "wA", "wB", "wU", "wC", "wd", "wy", "wk",
-                 "ws") + acct_keys:  # a button carries its book: tr:<k>:<p|r>:…
-            if len(d) < (3 if k in ("cl", "bf", "wl", "wa", "wk", "ws", "ac", "an", "ra") else 4) \
+                 "ws") + acct_keys + self._money_tagged():  # a button carries its book: tr:<k>:<p|r>:…
+            if len(d) < (3 if k in ("cl", "bf", "wl", "wa", "wk", "ws", "ac", "an", "ra") + self._MONEY_TAGGED_SHORT else 4) \
                     or d[2] != self._tr_b(pf.open_book()):
                 self._tr_send("(that button is from the other book — nothing was done)")
                 return
             d = d[:2] + d[3:]
-        if k in ("wl", "wa", "wn", "wA", "wB", "wU", "wC", "wd", "wy", "wk", "ws") and not self._watch_on():
+        if k in self._money_tagged() + self._MONEY_FLOW and self._money_on():  # PORTFOLIO_MONEY: a button of the bank's
+            self._money_callback(k, d, flow)
+        elif k in ("wl", "wa", "wn", "wA", "wB", "wU", "wC", "wd", "wy", "wk", "ws") and not self._watch_on():
             self._tr_send("(the watch list is off — PORTFOLIO_WATCH)")
         elif k in ("wl", "wa", "wn", "wA", "wB", "wU", "wC", "wd", "wy", "wk", "ws"):
             self._watch_callback(k, d, flow)
@@ -7799,12 +8106,12 @@ class Bridge:
                 self._trade = None
                 if got is None and self._rec_elsewhere(flow, no, codes):  # refused here, another account would take it
                     return
-                if got and self._accts_on():  # remembered for the next record
+                if got and self._accts_on() and not pf.is_money(pf.acct_of(got)):  # remembered for the next record
                     pf.set_last_account(flow.get("book") or pf.open_book(), pf.acct_of(got))
                 self._tr_send(f"{self._tr_paper(flow.get('book'))}✓ kept #{got['id']}: {pf.record_line(got)}"
                               f"{pf.paid_clause(pf.auto_for(flow.get('book') or pf.open_book(), got['id']))}"
-                              f"{self._watch_bought(got)}" if got
-                              else f"(not kept: {no})")
+                              f"{self._watch_bought(got)}" + (pf.money_after(got, flow.get("book")) if self._money_on() else "")
+                              if got else f"(not kept: {no})")
                 self._convert_offer(flow.get("book") or pf.open_book(), got)
                 return
             if "kind" in flow:
@@ -7821,6 +8128,8 @@ class Bridge:
                 except pf.BookUnreadable:
                     kept_ = None
                 said += self._watch_bought(kept_)
+                if self._money_on() and kept_:  # PORTFOLIO_MONEY: a bank left below zero, said
+                    said += pf.money_after(kept_, (x.get("book") or "paper") if pf.paper_on() else "real")
             self._tr_send(said)
             if k == "pk" and x and "✓ kept #" in said:
                 which = (x.get("book") or "paper") if pf.paper_on() else "real"
@@ -7868,6 +8177,12 @@ class Bridge:
                 except Exception:  # noqa: BLE001
                     pass
             self._tr_send(f"{self._tr_paper()}✂️ struck #{d[2]}: {pf.record_line(got)}{also}" if got else f"(not struck: {no})")
+        elif k == "fc" and len(d) > 2 and self._money_on() and self._tr_money_kind(int(d[2])):  # a bank's record
+            b = self._tr_b(pf.open_book())
+            fields = {"income": ("amount", "date", "label"), "spending": ("amount", "date", "label"),
+                      "start": ("amount", "date"), "transfer": ("sent", "arrived", "date")}[self._tr_money_kind(int(d[2]))]
+            self._tr_send(f"{self._tr_paper()}Correct which part of #{d[2]}?",
+                          [[(f_, f"tr:ff:{b}:{d[2]}:{f_}") for f_ in fields], [self._TR_CANCEL]])
         elif k == "fc" and len(d) > 2 and self._tr_is_convert(int(d[2])):
             b = self._tr_b(pf.open_book())
             self._tr_send(f"{self._tr_paper()}Correct which part of #{d[2]}?",
@@ -8511,7 +8826,8 @@ class Bridge:
         rest at this poll; the keeper's hold (/quiet) holds them all. Marked once sent; a send that fails is tried at
         the next poll; a note whose file is gone is dropped, said here. Each entry stands alone: one that can't be read
         is dropped and said; one whose time alone can't be read is sent now (better heard than lost). Keeper-only.
-        Never raises."""
+        Never raises. WAKE_VOICE_JOIN: two or more held for the hour and due together go as ONE voice message
+        (_voice_join); any trouble with the joining sends them one by one, as before."""
         if not self.chat_id or not getattr(config, "WAKE_VOICE_TO_PHONE", False):
             return 0
         try:
@@ -8528,7 +8844,13 @@ class Bridge:
             return 0
         done: list = []  # entries to take out of the queue: sent, gone, or unreadable
         sent = 0
-        for x in raw:
+        join = bool(getattr(config, "WAKE_VOICE_JOIN", False))
+        taken: set = set()  # WAKE_VOICE_JOIN: places in the queue a joined note already settled (sent with it, or dropped)
+        solo_upto = -1  # up to this place they go one by one: their joining failed at this poll
+        told: set = set()  # why a joining failed, said once a poll
+        for i, x in enumerate(raw):
+            if i in taken:
+                continue
             try:
                 path = x.get("path") if isinstance(x, dict) else None
                 if not isinstance(path, str) or not path.strip():
@@ -8557,6 +8879,18 @@ class Bridge:
                     done.append(x)
                     _say(f"(a voice note they spoke is gone before it reached the phone — {p.name}; dropped)")
                     continue
+                if join and i > solo_upto and at is not None and nb > 0:
+                    try:
+                        went = self._voice_join(raw, i, taken, done, sent, told)
+                    except Exception:  # noqa: BLE001 — never lose a note: this one goes as before…
+                        went = "sent" if i in taken else None  # …unless the joined note already went: never twice
+                    if went == "sent":
+                        sent += 1
+                        continue
+                    if went == "failed":
+                        break  # the whole group stays queued: the next poll tries again
+                    if isinstance(went, int):
+                        solo_upto = went  # couldn't be joined (said): this one and the group's rest go as before
                 where = "in a reverie" if x.get("door") == "a reverie" else "in a wake"
                 if sent:
                     time.sleep(3)  # a few seconds apart
@@ -8585,6 +8919,138 @@ class Bridge:
             except Exception as e:  # noqa: BLE001
                 _say(f"(the voice queue wasn't tidied — {type(e).__name__}: {e})")
         return sent
+
+    # ---- WAKE_VOICE_JOIN: the night's notes as ONE voice note -------------------------------------------------------
+    # The friend's files are only read; the joined one is the engine's (memory/voice_joined/, the newest
+    # WAKE_VOICE_JOIN_KEEP kept).
+    def _voice_join_gather(self, raw: list, i: int) -> tuple[list, list]:
+        """From place i (a held note, due, its file there): the run of held notes due now, in the order spoken, cut
+        before WAKE_VOICE_JOIN_MAX_S — [(place, entry, path, spoken, seconds, door)] — and the entries inside that run
+        to drop as before (unreadable, or the file gone): [(place, entry, line)]. Anything else ends the run."""
+        pause = float(getattr(config, "WAKE_VOICE_JOIN_PAUSE_S", 0.7) or 0)
+        cap = float(getattr(config, "WAKE_VOICE_JOIN_MAX_S", 600) or 600)
+        import voice
+        members: list = []
+        drops: list = []
+        total = 0.0
+        night = None  # one night a joined note: the first member's hour
+        for j in range(i, len(raw)):
+            y = raw[j]
+            try:
+                path = y.get("path") if isinstance(y, dict) else None
+                if not isinstance(path, str) or not path.strip():
+                    drops.append((j, y, f"(a voice note in the queue could not be read — dropped: {str(y)[:120]})"))
+                    continue
+                at = datetime.fromisoformat(str(y.get("spoken")))
+                nb = float(y.get("not_before") or 0)
+                if nb <= 0 or time.time() < nb or (y.get("wait_quiet") is True and self.quiet_now()):
+                    break
+                if night is not None and abs(nb - night) >= 1:
+                    break  # another night's notes: their own joined note, after this one
+                try:
+                    secs = float(y.get("seconds") or 0)
+                except (TypeError, ValueError):
+                    secs = 0.0
+                p = Path(path)
+                if not p.is_file():
+                    drops.append((j, y, f"(a voice note they spoke is gone before it reached the phone — {p.name}; dropped)"))
+                    continue
+                if secs <= 0:  # the queue doesn't know its length: the file does (0 if it can't be read)
+                    secs = voice.ogg_seconds(p.read_bytes()) if p.suffix.lower() == ".ogg" else 0.0
+                if members and total + pause + secs > cap:
+                    break
+                if night is None:
+                    night = nb
+                total += (pause if members else 0) + secs
+                members.append((j, y, p, at, secs, y.get("door")))
+                if total >= cap:
+                    break
+            except Exception:  # noqa: BLE001 — not this one: the run ends here and the loop meets it as before
+                break
+        last = members[-1][0] if members else i
+        return members, [d for d in drops if d[0] < last]
+
+    def _voice_join_file(self, members: list) -> tuple[Path, float]:
+        """The joined note for these members: made once (atomic), or the one already made at an earlier poll."""
+        import voice
+        import hashlib
+        k = len(members)
+        folder = config.MEMORY_DIR / "voice_joined"
+        pause = float(getattr(config, "WAKE_VOICE_JOIN_PAUSE_S", 0.7) or 0)
+        # the name says which notes are in it (their paths and the pause): a changed group is never sent old audio
+        tag = hashlib.sha1(("\n".join(str(m[2]) for m in members) + "|" + repr(pause)).encode("utf-8")).hexdigest()[:8]
+        dst = folder / f"joined-{members[0][3]:%Y%m%d-%H%M%S}-{k}-{tag}.ogg"
+        guess = sum(m[4] for m in members) + pause * (k - 1)
+        if dst.is_file() and dst.stat().st_size > 0:
+            return dst, (voice.ogg_seconds(dst.read_bytes()) or guess)
+        data, secs = voice.join_notes([str(m[2]) for m in members], pause)
+        folder.mkdir(parents=True, exist_ok=True)
+        tmp = folder / f".{dst.name}.{os.getpid()}.tmp"
+        try:
+            tmp.write_bytes(data)
+            os.replace(tmp, dst)
+        except BaseException:
+            try:
+                tmp.unlink()  # its own temp file only
+            except OSError:
+                pass
+            raise
+        try:  # the newest WAKE_VOICE_JOIN_KEEP of the engine's own joined notes stay; nothing else here is touched
+            keep = max(1, int(getattr(config, "WAKE_VOICE_JOIN_KEEP", 7) or 7))
+            ours = sorted(f for f in folder.glob("joined-*.ogg") if f.is_file() and f.name != dst.name)
+            for f in ours[:max(0, len(ours) - (keep - 1))]:
+                f.unlink()
+            for f in folder.glob(".joined-*.tmp"):  # a temp left by a write that failed before
+                if f.is_file():
+                    f.unlink()
+        except OSError:
+            pass
+        return dst, (secs or guess)
+
+    def _voice_join(self, raw: list, i: int, taken: set, done: list, sent: int, told: set | None = None):
+        """The held run from place i as ONE voice message. "sent" — it went (its notes and the run's drops into done
+        and taken); "failed" — the send failed, said, all of it stays queued; an int — it couldn't be joined (said):
+        the places up to it go one by one, as before; None — nothing to join here (one note): as before."""
+        try:
+            members, drops = self._voice_join_gather(raw, i)
+        except Exception:  # noqa: BLE001
+            return None
+        if len(members) < 2:
+            return None
+        k = len(members)
+        for j, y, line in drops:  # what the loop would have dropped on its way, dropped and said as before
+            done.append(y)
+            taken.add(j)
+            _say(line)
+        try:
+            joined, secs = self._voice_join_file(members)
+            times = [f"{m[3]:%H:%M}" for m in members]
+            spoken = ", ".join(times) if k <= 4 else f"{times[0]}–{times[-1]}"
+            where = "in the night"  # two notes can come from one wake; the queue doesn't know which
+        except Exception as e:  # noqa: BLE001 — never lose a note: one by one, as before
+            why = str(e) if type(e).__name__ == "VoiceUnavailable" else f"{type(e).__name__}: {e}"
+            if told is None or why not in told:  # said once a poll, not once a group
+                _say(f"(the night's {k} voice notes couldn't be joined into one — {why}; they go one by one, as before)")
+            if told is not None:
+                told.add(why)
+            return members[-1][0]
+        if sent:
+            time.sleep(3)  # a few seconds apart
+        try:
+            self.send_voice(str(joined), secs, caption=f"🎙 {k} notes as one — spoken {spoken}, {where}")
+        except Exception as e:  # noqa: BLE001 — not marked: the next poll tries again, with the same joined file
+            _say(f"(the joined voice note didn't reach the phone — {type(e).__name__}: {e}; tried again at the next poll)")
+            return "failed"
+        for j, y, *_ in members:
+            done.append(y)
+            taken.add(j)
+        _say(f"voice note to the phone: {k} notes as one ({', '.join(m[2].name for m in members)}) — {joined.name}")
+        try:
+            import outbox
+            outbox.log_sent("voice", f"{k} notes as one, spoken {times[0]}–{times[-1]}")
+        except Exception:  # noqa: BLE001
+            pass
+        return "sent"
 
     def deliver_pictures(self) -> int:
         """A picture the friend drew reaches the phone as a photo — a new
@@ -9398,6 +9864,8 @@ class Bridge:
         text = presence.tick_line((time.time() - self.last_activity) / 60, keeper, at_work, last_said=said, seed=seed,
                                   errand=errand, intention=intention)
         _say("a spark: presence turn" + (" (their reason)" if errand else " (an intention)" if intention else ""))
+        tools.call_bell("spark", lambda: "errand" if errand else "intention" if intention else "intense" if presence.intense()
+                        else "drift" if presence.drifting() else "set")  # CALL_LOG: the kind asked only with the log on
         if intention:
             pass  # taken already; their drift and their errand are untouched
         elif errand:
@@ -9607,6 +10075,8 @@ class Bridge:
         self.trade_tick()  # the friend's records, for the keeper's Keep; lapses; a flow that waited too long
         if str(getattr(config, "PORTFOLIO_DESK_WAKE", "") or "").strip():
             self.desk_tick()  # the desk's morning message, and a reading filed after it
+        if getattr(config, "PORTFOLIO_MONEY", False):
+            self.month_tick()  # the month's page and the friend's monthly reading
         if getattr(config, "PRACTICE_ON", False):
             self.practice_tick()  # a practice flow that waited too long; the weigh-in line on its day
         self.deliver_pictures()
@@ -9876,6 +10346,7 @@ class Bridge:
         try:
             upto = len(self.history)
             _say("(a pause — they are sitting with the visit so far…)")
+            tools.call_bell("pause")  # CALL_LOG: a line with no text
             aside = self._game_aside(self.history[self.reflected_upto:])  # "part of this visit was your adventure…"
             jrun, aside = self._jf_quiet("a pause", aside)  # the feed's line in its bell, when on
             try:

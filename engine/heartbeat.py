@@ -562,12 +562,13 @@ def facts_line(advance: bool = True) -> str:
     return "\n".join(lines)
 
 
-def wake(reverie: bool = False, asked: dict | None = None, desk: str = "") -> str:
+def wake(reverie: bool = False, asked: dict | None = None, desk: str = "", month: bool = False) -> str:
     """One autonomous session (printed live). Returns the log text. desk (PORTFOLIO_DESK_WAKE): the desk's bell — the
     house's wake for the morning brief: an ordinary wake prompt with the desk's bell at its end, and none of the wake's
-    shelf facts, intentions or dealt things (it neither uses nor advances them)."""
+    shelf facts, intentions or dealt things (it neither uses nor advances them). month: the bell is the monthly
+    sit-down's (PORTFOLIO_MONEY) — a desk-like wake, so named."""
     started = datetime.now()
-    kind = "Reverie" if reverie else "Desk wake" if desk else "Autonomous wake"
+    kind = "Reverie" if reverie else "Month wake" if (desk and month) else "Desk wake" if desk else "Autonomous wake"
     header = f"# {kind} — {started.strftime('%A, %d %B %Y %H:%M')}"
     print(header)
     log: list[str] = [header + "\n"]
@@ -668,6 +669,7 @@ def wake(reverie: bool = False, asked: dict | None = None, desk: str = "") -> st
     except Exception:  # noqa: BLE001
         pass
     tools.DOOR = "a reverie" if reverie else "a wake"  # where a thread left in it was left
+    tools.call_bell("wake", "reverie" if reverie else "month" if (desk and month) else "desk" if desk else "")  # CALL_LOG
     lookback = bool(getattr(config, "WAKE_LOOKBACK", False))
     if lookback:  # the wake is handed back after the rest: no asks to journal during it
         state["journal_nudged"] = state["unwritten_nudged"] = True
@@ -2051,6 +2053,52 @@ def _desk_blocked_detail(why: str) -> dict:
 
 
 _DESK_SAID = [False]
+
+
+def _month_on() -> bool:
+    """PORTFOLIO_MONEY with a monthly wake asked for (PORTFOLIO_MONTH_WAKE set)."""
+    raw = getattr(config, "PORTFOLIO_MONTH_WAKE", "")
+    return bool(getattr(config, "PORTFOLIO_MONEY", False)) and (raw is None or bool(str(raw).strip()))
+
+
+def _month_turn() -> bool:
+    """(PORTFOLIO_MONEY) The friend's monthly sit-down: the morning after the keeper closes a month, once, inside its
+    window — a wake with the month's page on the bell (engine/bookmonth.py). A desk morning due goes first (its own
+    wake); not while a visit is live or a game is on. True when a month wake ran. Never raises."""
+    if not _month_on():
+        return False
+    try:
+        import bookmonth
+        if not bookmonth.wake_on():
+            bad = bookmonth.bad_knob() if bookmonth.on() else ""
+            if bad and not _MONTH_SAID[0]:  # never a default time no one chose: off, said once
+                _MONTH_SAID[0] = True
+                print(f"[{datetime.now():%H:%M}] {bad}")
+            return False
+        t = bookmonth.now()
+        key = bookmonth.due(t)
+        if not key or _desk_blocked():
+            return False
+        if not bookmonth.mark_tried(key, t):  # this morning's try kept first: never twice, never a loop
+            return False
+        print(f"[{datetime.now():%H:%M}] the monthly sit-down — {bookmonth.name(key)}")
+        import presence as _presence
+        _presence.mark_waking(True)
+        try:
+            wake(desk=bookmonth.bell(key, t), month=True)
+        finally:
+            _presence.mark_waking(False)
+            rest_after_wake()  # the brain set down after the month's wake, as after the desk's
+        bookmonth.mark_woke(key, t)  # only a wake that ran to its end is done; a failed one: a later morning
+        return True
+    except KeyboardInterrupt:
+        raise
+    except Exception as e:  # noqa: BLE001
+        print(f"[the monthly wake failed] {type(e).__name__}: {e}")
+        return False
+
+
+_MONTH_SAID = [False]
 DESK_GAP_MIN = 20  # after a desk wake, the regular wake waits at least this long
 
 
@@ -2066,7 +2114,7 @@ def _rest_with_desk(seconds: float) -> tuple[bool, dict | None]:
         stopped, asked = _rest_or_asked(min(left, 60.0))
         if stopped or asked:
             return stopped, asked
-        if _desk_turn():
+        if _desk_turn() or _month_turn():  # the month's wake after the desk's, each its own
             end = max(end, time.time() + DESK_GAP_MIN * 60)
 
 
@@ -2161,7 +2209,7 @@ def _main(loop: bool, minutes: float) -> None:
                     asked = wakeask.due()
                 except Exception:  # noqa: BLE001
                     asked = None
-            if _desk_turn():  # a desk morning due now goes first; the regular wake follows DESK_GAP_MIN after it
+            if _desk_turn() or _month_turn():  # a desk (or month) morning due now goes first; the wake waits DESK_GAP_MIN
                 try:
                     stopped, asked2 = _rest_with_desk(DESK_GAP_MIN * 60)
                     asked = asked or asked2
@@ -2196,7 +2244,8 @@ def _main(loop: bool, minutes: float) -> None:
                 # bought seconds of loading and cost the card for BRAIN_KEEP_ALIVE
                 rest_after_wake()
             try:
-                stopped, asked = (_rest_with_desk(minutes * 60) if str(getattr(config, "PORTFOLIO_DESK_WAKE", "") or "").strip()
+                stopped, asked = (_rest_with_desk(minutes * 60) if (str(getattr(config, "PORTFOLIO_DESK_WAKE", "") or "").strip()
+                                                                    or _month_on())
                                   else _rest_or_asked(minutes * 60))
                 if stopped:
                     print(LEAVING)

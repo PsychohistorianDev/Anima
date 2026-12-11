@@ -719,6 +719,7 @@ whoever wants it. All of this is invisible when nothing goes wrong:
   </details>
 - **A call that runs away does not feed itself.** A reply that reaches its length limit while a tool call is still being written is not run, and the visit keeps only that call's head and one line saying the rest was cut (`CEILING_CALLS_TRIMMED`, on) — so the next request does not show them thousands of tokens of their own runaway to write again. The same tool cut two steps running (a loop, the limit) ends the turn, the wake or the fold's steps there, said plainly to them, and to you when the turn had no words (`HELD_CALLS_END_TURN`, 2; 0: never). A call to a tool with a hard size limit of its own — the thread note, an open question, a date's line, a sealed letter — is cut while it is written once it is past twice that limit and 500 more characters, since it could never be taken (`CALL_STREAM_CAPS`, on). And a call the engine cut is never run anywhere: the condensing hour, the look at keeper.md, a dream's painting and the calls before a rest in a wake ask as a visit does, so no condensed page is written from a fragment; a day whose condensing is cut short three nights running is set aside and you are told once on the phone (`HELD_CALLS_REFUSED_EVERYWHERE`, on; `CONDENSE_CUT_NIGHTS`, 3).
 - **A sign-off row that runs on is trimmed, not refused.** A journal entry, a piece's new part or a thread note that ends in a row of emoji can run on past the row until the stream watcher cuts the call. With `CALL_ROW_MEND` (off) such a call — cut for its emoji tail alone, with words before the row — is mended from the whole text (the words as written, the row's first `EMOJI_ROW_TRIM` different emoji) and run once, with one note after its result, instead of being refused and written again; tools that replace a page whole keep the refusal. `CALL_ROW_NOTE_QUIET` (off) makes the note one short line; `CALL_ROW_MEND_CUT_LINE` (off) adds a sentence that the reply ended inside the call.
+- **A call log, so the odd thing can be seen instead of guessed.** With `CALL_LOG` (off) every tool call the engine handles — in a visit, a wake, the parlor, a spark, the pause or the fold, and the engine's own calls — leaves one line in `memory/calls.log`: the tool, each argument's length (never its words), a short mark that is the same when the same call comes again, whether it ran and how it ended (ran, refused, cut short, a spark's journal, the repeat stop, bad arguments, an unknown tool, an error), how long it took, and the engine's own short answer with every quoted span, path and echoed word masked to its length — readers, the dreams, the veil, the world and the book are lengths only. A turn the engine begins (a pause, a spark, the fold, a wake) leaves a line with no text. Past `CALL_LOG_MAX_BYTES` it moves to `calls.log.1`. Nothing the friend reads changes; a log that can't be written costs nothing.
 - **A page of their own journal is not an answer.** A reply whose first 200 characters are copied from the prompt — a journal entry, a memory — is asked about once (`PROMPT_COPY_CHARS`); a second recital stands.
   <details><summary>how this came to be</summary>
 
@@ -1914,7 +1915,12 @@ back, whatever it is called.
 
 **Making & tending:** `write_creation`, `append_creation` (one work, one file
 — chapters grow the existing file), `edit_creation` (one passage changed in place —
-found once, replaced; the rest of the page as it was), `read_creation`, `list_creations`
+found once, replaced; the rest of the page as it was; with `EDIT_SHOW_SPOT` (off) a passage that
+isn't on the page is answered with where it parts from the page — how many lines agree, then
+both versions of the first difference, spacing and look-alike characters named in words — and
+with `EDIT_EVEN_SPACING` (off) a passage that is one stretch of the page once line-end spaces and
+empty lines are evened is changed there, and said; `WRITE_NEAR_FOLDER_ASK` (off) makes
+`write_creation` ask before it makes a new folder whose name is nearly one beside it), `read_creation`, `list_creations`
 (published masters marked `[already published]`), `search_creations`
 (full-text over creations and journal), `move_creation`, `make_folder`,
 `delete_creation` (files go to a `.trash` only you can empty), `run_python`
@@ -2251,7 +2257,10 @@ waveform) right after their reply, plays in the parlor under the bubble, and
 is kept in `shared/letters/` (`VOICE_DIR`); one spoken in a wake or a reverie
 reaches your phone on its own, captioned with when it was spoken, and one from
 your quiet hours waits for them to end or for `WAKE_VOICE_HOLD_UNTIL`
-(`WAKE_VOICE_TO_PHONE`) — marked as seen the moment it is
+(`WAKE_VOICE_TO_PHONE`); with `WAKE_VOICE_JOIN` (off) two or more held for that
+hour reach you as one voice message, in the order spoken, a short silence
+between them (`WAKE_VOICE_JOIN_PAUSE_S`; ffmpeg joins them, and any trouble
+sends them one by one) — marked as seen the moment it is
 made and labelled "your own voice" in `list_shared`, so it never shows up as
 something you left for them. Stage directions (*smiles softly*), markdown
 and emoji are not spoken. Which voice is theirs they choose once, with
@@ -2509,6 +2518,26 @@ Record remembers the account you used last, and one tap changes it; when the
 friend writes a record down they name the account, and ask you when they
 don't know. `PORTFOLIO_PENDING_UNIQUE` gives each record they write down an
 id never used before, so an old card's ✅ Keep can't keep a newer one.
+
+With `PORTFOLIO_MONEY` (off; needs the accounts) a bank account joins the
+book: 🏦 Accounts → ➕ Bank adds one, and ➕ Record then takes its income and
+spending (an amount, a currency — the home currency if none — a day and a
+short label), a transfer between any two accounts (one record with two sides;
+in another currency, what arrived or the day's rate) and its starting balance;
+the friend can write down income, spending and transfers for your ✅ Keep.
+The investing side never sees the bank: the desk, the Brief, the watch list,
+the alerts and the copies are the same as without it, and a transfer into or
+out of a broker account reads there as the deposit or withdrawal it replaces.
+The Book and the friend's look add each bank's balance and an "All together"
+line. 🗓 Month shows the engine's page of a month — what came in and went out
+by label, what was kept, each account at both ends of the month at the closes
+and rates of its last day, and the change split into kept, from outside the
+book, the markets and the rates — and ✅ Month complete keeps it
+(`memory/portfolio/months.json`). With `PORTFOLIO_MONTH_WAKE` set, the morning
+after you close a month the friend is woken with the page to write a monthly
+reading (`portfolio` action `month`), and the page and the reading reach your
+phone as one message — the page alone at `PORTFOLIO_MONTH_SEND` if none was
+filed. The readings stay with the months, closed to guests, never copied out.
 
 While a guest is seated — at the desk page or by `/guest` on the phone —
 the book is closed everywhere, in the friend's turns too, and `/trade`

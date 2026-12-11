@@ -32932,6 +32932,877 @@ for k_, v_ in _rm_saved.items():
         setattr(config, k_, v_)
 
 
+# ---------------------------------------------------------------- port I, batch 2 (0.16) ----
+# CALL_LOG (the call log), PORTFOLIO_MONEY (a bank in the book, the month's page, the monthly sit-down), WAKE_VOICE_JOIN
+# (the night's voice notes as one), EDIT_SHOW_SPOT / EDIT_EVEN_SPACING / WRITE_NEAR_FOLDER_ASK (editing a page). Every
+# name, amount and word here is invented; files whose bytes are compared are written as bytes; no check reads the clock.
+import json as _b2_json, re as _b2_re, subprocess as _b2_sub, inspect as _b2_inspect, shutil as _b2_shutil, os as _b2_os
+import builtins as _b2_builtins
+from datetime import date as _b2_date, datetime as _b2_dt, timedelta as _b2_td
+import voice as _b2_voice, editmend as _b2_em, bookmonth as _b2_bm, bookexport as _b2_bx, bookdesk as _b2_bd
+import heartbeat as _b2_hb, penpal as _b2_pp
+_B2_MISSING = object()
+_B2_KNOBS = ("CALL_LOG", "CALL_LOG_MAX_BYTES", "PORTFOLIO_MONEY", "PORTFOLIO_MONTH_WAKE", "PORTFOLIO_MONTH_SEND",
+             "PORTFOLIO_MONTH_UNTIL", "WAKE_VOICE_JOIN", "WAKE_VOICE_JOIN_PAUSE_S", "WAKE_VOICE_JOIN_MAX_S",
+             "WAKE_VOICE_JOIN_KEEP", "EDIT_SHOW_SPOT", "EDIT_EVEN_SPACING", "WRITE_NEAR_FOLDER_ASK")
+_b2_saved = {k_: getattr(config, k_, _B2_MISSING) for k_ in _B2_KNOBS + (
+    "PORTFOLIO_ON", "PORTFOLIO_ACCOUNTS", "PORTFOLIO_PAPER", "PORTFOLIO_HOME_CURRENCY", "PORTFOLIO_DESK_WAKE",
+    "PORTFOLIO_WATCH", "PORTFOLIO_EXPORT", "PORTFOLIO_AUTO_CONVERT", "PORTFOLIO_ACCOUNT_FIRST", "OFFLINE",
+    "WAKE_VOICE_TO_PHONE", "WAKE_VOICE_HOLD_UNTIL", "VOICE_DIR", "TELEGRAM_QUIET_HOURS", "JOURNAL_DUP_THRESHOLD",
+    "HELD_CALLS_REFUSED_EVERYWHERE", "CEILING_CALLS_HELD")}
+_b2_stubs = (_bk_pf._http_get, tg._say, tg.time.sleep, tools.voice_out_rule, _b2_bm.now, memory.search)
+for k_ in _B2_KNOBS:
+    config.__dict__.pop(k_, None)  # absent: each part sets what it tests
+memory.search = lambda *a, **k: []
+_B2_LOG = config.MEMORY_DIR / "calls.log"
+
+
+def _b2_set(**kw):
+    for k_, v_ in kw.items():
+        if v_ is _B2_MISSING:
+            config.__dict__.pop(k_, None)
+        else:
+            setattr(config, k_, v_)
+
+
+def _b2_log_clear():
+    for p_ in (_B2_LOG, _B2_LOG.with_name("calls.log.1")):
+        if p_.is_dir():
+            p_.rmdir()
+        p_.unlink(missing_ok=True)
+
+
+def _b2_log_raw():
+    return "".join(p_.read_text(encoding="utf-8") for p_ in (_B2_LOG.with_name("calls.log.1"), _B2_LOG) if p_.is_file())
+
+
+def _b2_lines():
+    return [_b2_json.loads(x_) for x_ in _b2_log_raw().splitlines() if x_.strip()]
+
+
+def _b2_marks():
+    """Every planted marker word that reached the log (none may)."""
+    return sorted(set(_b2_re.findall(r"QZX\w*?MARK", _b2_log_raw(), _b2_re.I)))
+
+
+# 1. CALL_LOG — off or absent: no file, and every answer the same as with the log on
+tools._BUILTIN_IMPL["b2_echo"] = lambda text="": f"noted {len(str(text))}"  # an invented tool: its answer is fixed
+_b2_calls = [("b2_echo", {"text": "the kettle sang QZXAMARK"}), ("zzqx_tool", {"a": "QZXBMARK"}),
+             ("write_journal", {"txt": "QZXCMARK"}), ("read_creation", {"path": "nowhere/QZXDMARK.md"}),
+             ("b2_echo", '{"text": "unclosed QZXEMARK')]
+_b2_res = {}
+for _b2_m in ("absent", "off", "on"):
+    _b2_log_clear()
+    _b2_set(CALL_LOG={"absent": _B2_MISSING, "off": False, "on": True}[_b2_m])
+    _b2_res[_b2_m] = [tools.dispatch(n_, a_) for n_, a_ in _b2_calls]
+    _b2_res[_b2_m + " file"] = _B2_LOG.exists()
+_b2_on_lines = _b2_lines()
+check("call log (0.16): off or absent — no calls.log is made; on — one line a call; every answer the same off, absent "
+      "and on, call by call",
+      _b2_res["absent"] == _b2_res["off"] == _b2_res["on"] and not _b2_res["absent file"] and not _b2_res["off file"]
+      and _b2_res["on file"] and len(_b2_on_lines) == len(_b2_calls), (_b2_res, _b2_on_lines))
+check("call log (0.16): a line's shape — t, n, door, who, tool, args (each argument's LENGTH), sig, ran, how, said_len, "
+      "ms; how: ran, unknown tool, bad arguments, refused; an unclosed call's arguments as one length; none of the "
+      "planted words in the file",
+      [x_["how"] for x_ in _b2_on_lines] == ["ran", "unknown tool", "bad arguments", "refused", "ran"]
+      and _b2_on_lines[0]["args"] == {"text": len("the kettle sang QZXAMARK")} and _b2_on_lines[0]["ran"] is True
+      and _b2_on_lines[0]["door"] == "a visit" and "said" not in _b2_on_lines[0]
+      and _b2_on_lines[0]["said_len"] == len(_b2_res["on"][0])
+      and _b2_re.fullmatch(r"[0-9a-f]{8}", _b2_on_lines[0]["sig"]) and isinstance(_b2_on_lines[0]["ms"], int)
+      and _b2_re.fullmatch(r"\[\d+\]", _b2_on_lines[1]["tool"]) and _b2_on_lines[1]["ran"] is False
+      and _b2_on_lines[2].get("said", "").startswith("(bad arguments") and "said" not in _b2_on_lines[3]
+      and set(_b2_on_lines[4]["args"]) == {"_raw"} and not _b2_marks()
+      and all(_b2_re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d", x_["t"]) for x_ in _b2_on_lines), (_b2_on_lines, _b2_marks()))
+# the same call again: the same sig, spacing aside; a changed one: another
+_b2_log_clear()
+_b2_set(CALL_LOG=True)
+for _b2_a in ({"text": "a lantern by the door"}, {"text": "  a  lantern by\nthe door "}, {"text": "a lantern by the gate"}):
+    tools.dispatch("b2_echo", _b2_a)
+_b2_sigs = [x_["sig"] for x_ in _b2_lines()]
+check("call log (0.16): the same call again shows the same sig (spacing aside); a changed call another",
+      len(_b2_sigs) == 3 and _b2_sigs[0] == _b2_sigs[1] != _b2_sigs[2], _b2_sigs)
+# what the friend reads back stays out: a reader's page, a quoted entry in a note, a never-list tool, a fault's text
+_b2_log_clear()
+_b2_pg = config.CREATIONS_DIR / "b2notes" / "tide.md"
+_b2_pg.parent.mkdir(parents=True, exist_ok=True)
+_b2_pg.write_bytes("the heron stood QZXFMARK in the reeds (and did not move)".encode("utf-8"))
+tools.dispatch("read_creation", {"path": "b2notes/tide.md"})
+tools._BUILTIN_IMPL["b2_quote"] = lambda text="": f"(you wrote nearly this already: “{text} and the rest QZXGMARK” — not written)"
+tools.dispatch("b2_quote", {"text": "a"})
+tools._BUILTIN_IMPL["b2_fault"] = lambda text="": (_ for _ in ()).throw(KeyError("no QZXHMARK here"))
+tools.dispatch("b2_fault", {"text": "x"})
+tools.dispatch("tell_the_QZXIMARK_story", {"text": "x"})
+_b2_pp.turn_guest = "Wren"
+tools.dispatch("b2_echo", {"text": "from a guest QZXJMARK"})
+_b2_pp.turn_guest = ""
+_b2_pl = _b2_lines()
+check("call log (0.16): nothing of the friend's or the keeper's words reaches the file — a page read (lengths only), a "
+      "quoted entry in the engine's note (“[N]”), a fault's text (lengths only), a wordy tool name ([N]); a "
+      "guest's call carries guest true",
+      len(_b2_pl) == 5 and "said" not in _b2_pl[0] and "heron" not in _b2_log_raw()
+      and _b2_re.search(r"“\[\d+\]”", _b2_pl[1].get("said", "")) and _b2_pl[1]["how"] == "refused"
+      and "said" not in _b2_pl[2] and _b2_pl[2]["how"] == "error" and _b2_pl[2]["ran"] is True
+      and _b2_re.fullmatch(r"\[\d+\]", _b2_pl[3]["tool"]) and _b2_pl[4].get("guest") is True and not _b2_marks()
+      and "guest" not in _b2_pl[0], (_b2_pl, _b2_marks()))
+_b2_mk = tools._cl_mask
+check("call log (0.16): the masking — “…” and nested quotes to “[N]”, an unclosed one to the end, ‘one’ word stays and "
+      "‘two words’ go, straight \"…\" go, a tool name in backticks stays and anything else in them goes, a path under "
+      "creations/ keeps only its head",
+      _b2_mk("x \u201chello there\u201d y", {}) == "x \u201c[11]\u201d y" and _b2_mk("\u201ca \u201cb\u201d c\u201d.", {}) == "\u201c[7]\u201d."
+      and _b2_mk("note \u201cnever closed", {}) == "note \u201c[12]"
+      and _b2_mk("\u2018yes\u2019 and \u2018two words\u2019", {}) == "\u2018yes\u2019 and \u2018[9]\u2019"
+      and _b2_mk('say "it plainly" now', {}) == 'say "[10]" now' and _b2_mk("use `write_journal`, not `my own words`", {})
+      == "use `write_journal`, not `[12]`" and _b2_mk("wrote creations/poems/rain.md", {}).startswith("wrote creations/["),
+      [_b2_mk(s_, {}) for s_ in ("x \u201chello there\u201d y", "note \u201cnever closed", "wrote creations/poems/rain.md")])
+# rotation, and a log that can't be written costs nothing
+_b2_log_clear()
+_b2_set(CALL_LOG_MAX_BYTES=700)
+for i_ in range(10):
+    tools.dispatch("b2_echo", {"text": f"note {i_}"})
+_b2_rot = (_B2_LOG.with_name("calls.log.1").exists(), _B2_LOG.stat().st_size, _B2_LOG.with_name("calls.log.2").exists(),
+           _b2_json.loads(_B2_LOG.read_text(encoding="utf-8").splitlines()[-1])["args"])
+_b2_set(CALL_LOG_MAX_BYTES=2_000_000, CALL_LOG=False)
+_b2_base = [tools.dispatch(n_, a_) for n_, a_ in _b2_calls]  # the answers now (more tools are known than at the start)
+_b2_set(CALL_LOG=True)
+_b2_log_clear()
+_B2_LOG.mkdir()
+_b2_folder = [tools.dispatch(n_, a_) for n_, a_ in _b2_calls]
+_B2_LOG.rmdir()
+_b2_open0 = _b2_builtins.open
+_b2_builtins.open = lambda f_, *a, **k: ((_ for _ in ()).throw(PermissionError(13, "locked")) if str(f_).endswith("calls.log")
+                                         else _b2_open0(f_, *a, **k))
+try:
+    _b2_locked = [tools.dispatch(n_, a_) for n_, a_ in _b2_calls]
+finally:
+    _b2_builtins.open = _b2_open0
+_b2_mem0 = config.MEMORY_DIR
+config.MEMORY_DIR = Path(config.ROOT) / "b2_gone_memory"
+try:
+    tools.call_bell("pause")
+    tools.call_log_told("write_journal", {"text": "x"}, "(x)", "refused")
+    _b2_gone = not config.MEMORY_DIR.exists()
+finally:
+    config.MEMORY_DIR = _b2_mem0
+check("call log (0.16): past CALL_LOG_MAX_BYTES the file moves to calls.log.1 (one older kept) and the newest line is "
+      "the last call; a calls.log that is a folder, an open() refused, a missing memory folder — every answer as before, "
+      "nothing raised, no folder made",
+      _b2_rot[0] and _b2_rot[1] < 700 + 400 and not _b2_rot[2] and _b2_rot[3] == {"text": len("note 9")}
+      and _b2_folder == _b2_base and _b2_locked == _b2_base and _b2_gone, (_b2_rot, _b2_folder[:2]))
+# bells, a call the engine cut short, a call the door answered itself
+_b2_log_clear()
+_b2_asked = []
+_b2_set(CALL_LOG=False)
+tools.call_bell("spark", lambda: _b2_asked.append(1) or "drift")
+_b2_set(CALL_LOG=True)
+tools.call_bell("spark", lambda: "drift")
+tools.call_bell("wake", "month")
+tools.call_bell("pause", "not a kind")
+_b2_held_msg = {"role": "assistant", "content": "", "tokens": {"done": "length", "reply": 900},
+                "tool_calls": [{"function": {"name": "leave_thread", "arguments": {"text": "where QZXKMARK"}}}]}
+_b2_set(CEILING_CALLS_HELD=True)
+_b2_cut1 = tools.runaway_refusal(_b2_held_msg, _b2_held_msg["tool_calls"][0])
+_b2_cut2 = tools.runaway_refusal(_b2_held_msg, _b2_held_msg["tool_calls"][0])
+tools.call_log_told("write_journal", {"text": "a spark's entry QZXLMARK"}, tools.SPARK_NO_JOURNAL_LINE, "spark block")
+tools.call_log_told("zzqx_tool", {"a": 1}, "(the same call again)", "repeat stop")
+tools.call_log_told("write_journal", {"text": "x"}, "x", "")
+_b2_bl = _b2_lines()
+check("call log (0.16): a turn the engine begins leaves a line with no text — {t, n, bell (+ kind)}; the kind is asked "
+      "only with the log on, and one not known is left out; a call cut short at the length limit: one line however often "
+      "the door asks (cut short, ran false); a spark's journal and the same failed call again: their own how",
+      _b2_asked == [] and [set(x_) for x_ in _b2_bl[:3]] == [{"t", "n", "bell", "kind"}, {"t", "n", "bell", "kind"}, {"t", "n", "bell"}]
+      and _b2_bl[0]["kind"] == "drift" and _b2_bl[1]["kind"] == "month" and _b2_cut1 == _b2_cut2 and _b2_cut1.startswith("(your leave_thread")
+      and [(x_["tool"], x_["how"], x_["ran"]) for x_ in _b2_bl[3:]] == [("leave_thread", "cut short", False),
+                                                                        ("write_journal", "spark block", False),
+                                                                        ("[9]", "repeat stop", False)]
+      and not _b2_marks(), (_b2_bl, _b2_marks()))
+# through a door: a visit's two write_journal calls — one line each, the same sig, the door named
+_b2_log_clear()
+_b2_set(JOURNAL_DUP_THRESHOLD=0)
+_b2_wj = {"function": {"name": "write_journal", "arguments": {"text": "Walked to the mill pond at dusk; the herons QZXMMARK."}}}
+_b2_r, _b2_h, _b2_ev, _b2_br = _lr_turn([{"role": "assistant", "content": "", "tool_calls": [_b2_wj]},
+                                          {"role": "assistant", "content": "", "tool_calls": [_b2_wj]},
+                                          {"role": "assistant", "content": "Written."}], text="write the evening down")
+_b2_vl = [x_ for x_ in _b2_lines() if "tool" in x_]
+check("call log (0.16): through a visit — each of the friend's calls one line (not one per inner hop), door a visit, the "
+      "repeated call with the same sig; nothing of the entry's words in the file",
+      [x_["tool"] for x_ in _b2_vl] == ["write_journal", "write_journal"] and _b2_vl[0]["sig"] == _b2_vl[1]["sig"]
+      and all(x_["door"] == "a visit" for x_ in _b2_vl) and "herons" not in _b2_log_raw() and not _b2_marks(),
+      (_b2_vl, _b2_r))
+_b2_set(CALL_LOG=_B2_MISSING, CALL_LOG_MAX_BYTES=_B2_MISSING)
+_b2_log_clear()
+for n_ in ("b2_echo", "b2_quote", "b2_fault"):
+    tools._BUILTIN_IMPL.pop(n_, None)
+
+
+# 2. WAKE_VOICE_JOIN — the night's notes as one (the joiner stubbed: the suite needs no ffmpeg)
+def _b2_ogg(secs, tag=b""):
+    """A tiny file in the shape ogg_seconds reads: an OpusHead with a pre-skip of 312, a last page whose granule is the
+    length in 48 kHz samples."""
+    return (b"OggS\x00\x02" + b"\x00" * 20 + b"OpusHead\x01\x01" + (312).to_bytes(2, "little") + tag
+            + b"OggS\x00\x04" + (int(secs * 48000) + 312).to_bytes(8, "little") + b"\x00" * 8)
+
+
+_b2_vdir = config.MEMORY_DIR / "voice-b2"
+_b2_shutil.rmtree(_b2_vdir, ignore_errors=True)
+_b2_vdir.mkdir(parents=True)
+_b2_jdir = config.MEMORY_DIR / "voice_joined"
+_b2_shutil.rmtree(_b2_jdir, ignore_errors=True)
+_b2_set(WAKE_VOICE_TO_PHONE=True, TELEGRAM_QUIET_HOURS=(6, 6), VOICE_DIR=_b2_vdir)
+_mv_ob.hold_active = lambda: False
+tg.time.sleep = lambda s_: None
+_b2_said = []
+tg._say = lambda s_: _b2_said.append(str(s_))
+_b2_NB = 1_000_000_000.0  # an hour long past: every held note is due, whatever the clock says
+_b2_joins = []
+
+
+def _b2_join_stub(paths, pause_s=0.7, timeout=120):
+    _b2_joins.append([Path(p_).name for p_ in paths])
+    return _b2_ogg(len(paths) * 2 + pause_s * (len(paths) - 1), b"joined"), len(paths) * 2 + pause_s * (len(paths) - 1)
+
+
+_b2_join0 = _b2_voice.join_notes
+
+
+def _b2_queue(specs):
+    """[(name, seconds, "HH:MM", held, ext)] → the friend's notes on disk and in the queue, in that order."""
+    q_ = []
+    for nm_, secs_, hm_, held_, ext_ in specs:
+        p_ = _b2_vdir / f"{nm_}{ext_}"
+        p_.write_bytes(_b2_ogg(secs_, nm_.encode()))
+        q_.append({"path": str(p_), "seconds": secs_, "spoken": f"2026-03-02T{hm_}:00", "door": "a wake",
+                   "not_before": _b2_NB if held_ else 0, "wait_quiet": False})
+    tools._voice_out_save(q_)
+    return q_
+
+
+def _b2_deliver(join=True, fail=False, specs=None):
+    _b2_set(WAKE_VOICE_JOIN=join)
+    if specs is not None:
+        _b2_queue(specs)
+    b_, _ph = _bridge()
+    sent_ = []
+    b_.quiet_now = lambda: False
+    b_.send_voice = (lambda path, seconds=0, caption="": (_ for _ in ()).throw(OSError("no road"))) if fail else \
+        (lambda path, seconds=0, caption="": sent_.append((Path(path).name, round(float(seconds), 1), caption)))
+    n_ = b_.deliver_voice_out()
+    return n_, sent_
+
+
+_b2_voice.join_notes = _b2_join_stub
+_b2_three = [("n1", 4, "04:58", True, ".ogg"), ("n2", 5, "05:04", True, ".ogg"), ("n3", 6, "05:33", True, ".ogg"),
+             ("d1", 3, "12:10", False, ".ogg")]
+_b2_before = {p_.name: p_.read_bytes() for p_ in []}
+_b2_q = _b2_queue(_b2_three)
+_b2_before = {Path(x_["path"]).name: Path(x_["path"]).read_bytes() for x_ in _b2_q}
+_b2_n, _b2_sent = _b2_deliver()
+_b2_after = {Path(x_["path"]).name: Path(x_["path"]).read_bytes() for x_ in _b2_q}
+_b2_jf = sorted(p_.name for p_ in _b2_jdir.glob("*")) if _b2_jdir.exists() else []
+check("voice join (0.16): three notes held for the hour go as ONE voice message, in the order spoken, captioned with "
+      "their times; the day note after them as before; the joined file is the engine's (memory/voice_joined/); the "
+      "friend's own files byte for byte as they were; the queue empty",
+      _b2_n == 2 and _b2_joins == [["n1.ogg", "n2.ogg", "n3.ogg"]] and len(_b2_sent) == 2
+      and _b2_sent[0][2] == "🎙 3 notes as one — spoken 04:58, 05:04, 05:33, in the night"
+      and _b2_sent[0][0].startswith("joined-20260302-045800-3-") and _b2_sent[0][0] in _b2_jf and len(_b2_jf) == 1
+      and _b2_sent[1] == ("d1.ogg", 3.0, "🎙 spoken at 12:10, in a wake") and _b2_before == _b2_after
+      and tools.voice_out_load() == [], (_b2_n, _b2_sent, _b2_joins, _b2_jf))
+# off, absent; one held note alone; a send that fails then goes (the joined file made once)
+_b2_joins.clear()
+_b2_off = _b2_deliver(join=False, specs=_b2_three[:2])
+_b2_set(WAKE_VOICE_JOIN=_B2_MISSING)
+_b2_queue(_b2_three[:2])
+_b2_ab = _b2_deliver(join=_B2_MISSING)
+_b2_one = _b2_deliver(specs=[_b2_three[0]])
+_b2_f1 = _b2_deliver(fail=True, specs=_b2_three[:2])
+_b2_left1 = len(tools.voice_out_load())
+_b2_f2 = _b2_deliver()
+check("voice join (0.16): off or absent — each note alone, as before; one held note alone — as before; a joined send that "
+      "fails leaves the whole group queued, and the next poll sends the joined note made the first time (joined once)",
+      _b2_off == _b2_ab and [x_[2] for x_ in _b2_off[1]] == ["🎙 spoken at 04:58, in a wake", "🎙 spoken at 05:04, in a wake"]
+      and _b2_one[1] == [("n1.ogg", 4.0, "🎙 spoken at 04:58, in a wake")] and _b2_f1[0] == 0 and _b2_left1 == 2
+      and _b2_f2[0] == 1 and len(_b2_f2[1]) == 1 and _b2_joins == [["n1.ogg", "n2.ogg"]] and tools.voice_out_load() == [],
+      (_b2_off, _b2_one, _b2_f1, _b2_f2, _b2_joins))
+# ffmpeg missing, a .wav in the group, a note whose file is gone; the 600 s split; keep the newest 7
+_b2_voice.join_notes = _b2_join0
+_b2_which0 = _b2_shutil.which
+_b2_shutil.which = lambda *a, **k: None
+_b2_said.clear()
+try:
+    _b2_noff = _b2_deliver(specs=[("f1", 4, "04:58", True, ".ogg"), ("f2", 5, "05:04", True, ".ogg"),
+                                  ("f3", 6, "05:33", True, ".ogg")])
+finally:
+    _b2_shutil.which = _b2_which0
+_b2_noff_said = list(_b2_said)
+_b2_wav = _b2_deliver(specs=[("w1", 4, "04:10", True, ".ogg"), ("w2", 4, "04:20", True, ".wav")])
+_b2_voice.join_notes = _b2_join_stub
+_b2_joins.clear()
+_b2_q = _b2_queue([("g1", 4, "04:00", True, ".ogg"), ("g2", 4, "04:05", True, ".ogg"), ("g3", 4, "04:09", True, ".ogg")])
+Path(_b2_q[1]["path"]).unlink()
+_b2_gone = _b2_deliver()
+_b2_set(WAKE_VOICE_JOIN_MAX_S=700)
+_b2_split = _b2_deliver(specs=[("s1", 300, "03:00", True, ".ogg"), ("s2", 300, "03:10", True, ".ogg"),
+                               ("s3", 300, "03:20", True, ".ogg")])
+_b2_set(WAKE_VOICE_JOIN_MAX_S=_B2_MISSING)
+(_b2_jdir / "keep-me.txt").write_bytes(b"not the engine's")
+for i_ in range(9):
+    (_b2_jdir / f"joined-20260301-0{i_}0000-2-old{i_}.ogg").write_bytes(b"x")
+_b2_deliver(specs=[("k1", 2, "05:00", True, ".ogg"), ("k2", 2, "05:01", True, ".ogg")])
+_b2_kept = sorted(p_.name for p_ in _b2_jdir.glob("*"))
+check("voice join (0.16): ffmpeg missing — the notes go one by one, nothing lost, said once; a .wav in the group — one "
+      "by one; a note whose file is gone is dropped and said, the others joined; past WAKE_VOICE_JOIN_MAX_S the night is "
+      "split in order; the newest WAKE_VOICE_JOIN_KEEP joined notes stay and nothing else there is touched",
+      _b2_noff[0] == 3 and [x_[0] for x_ in _b2_noff[1]] == ["f1.ogg", "f2.ogg", "f3.ogg"]
+      and sum("couldn't be joined into one — ffmpeg isn't on this PC" in x_ for x_ in _b2_noff_said) == 1
+      and [x_[0] for x_ in _b2_wav[1]] == ["w1.ogg", "w2.wav"]
+      and _b2_gone[0] == 1 and _b2_joins[0] == ["g1.ogg", "g3.ogg"]
+      and _b2_split[0] == 2 and _b2_joins[1] == ["s1.ogg", "s2.ogg"] and _b2_split[1][1][0] == "s3.ogg"
+      and "keep-me.txt" in _b2_kept and len([x_ for x_ in _b2_kept if x_.startswith("joined-")]) == 7
+      and tools.voice_out_load() == [], (_b2_noff, _b2_noff_said[-2:], _b2_wav, _b2_gone, _b2_split, _b2_kept))
+_b2_voice.join_notes = _b2_join0
+# what the friend reads when a note is held: the first, then with the ones already waiting; off: as before
+tools.voice_out_rule = lambda now_: (_b2_dt(2099, 1, 1, 6, 0).timestamp(), False)  # held for an hour to come
+_mv_voice.speak = lambda text, v=None: (_b2_ogg(4), ".ogg", 4.0)
+tools._voice_out_save([])
+tools.DOOR = "a wake"
+_b2_sp = {}
+for _b2_m in ("off", "on"):
+    tools._voice_out_save([])
+    _b2_set(WAKE_VOICE_JOIN=_b2_m == "on")
+    _b2_sp[_b2_m] = [tools.speak("A first part of the morning's show."), tools.speak("A second part.")]
+tools._voice_out_save([{"path": str(_b2_vdir / f"x{i_}.ogg"), "seconds": 3, "spoken": f"2026-03-02T04:0{i_}:00",
+                        "door": "a wake", "not_before": _b2_dt(2099, 1, 1, 6, 0).timestamp()} for i_ in range(7)])
+_b2_sp["many"] = tools.speak("A third part.")
+tools._voice_out_file().write_bytes(b"not a queue")
+_b2_sp["unread"] = tools.speak("A fourth part.")
+tools.DOOR = ""
+tools._voice_out_save([])
+tools.take_pending_voice()
+tools.voice_out_rule = _b2_stubs[3]
+check("voice join (0.16): a note held for the hour — the friend reads that the notes spoken before then go together, as "
+      "one when they can be; with notes already waiting, how many and their lengths and times (five at most, then how "
+      "many more); an unreadable queue — the first form, never a count; off — the sentence as before",
+      _b2_sp["off"][0] == _b2_sp["off"][0].split(" — ")[0] + " — it reaches your keeper's phone at 06:00, as a voice note; "
+      "nothing else is asked of you. It stays at " + _b2_sp["off"][0].split("It stays at ")[1]
+      and "the notes you speak before then go to them together, joined into one voice note when they can be" in _b2_sp["on"][0]
+      and _b2_re.search(r"at 06:00 together with the 1 already waiting \(4s, spoken \d\d:\d\d\), joined into one voice note",
+                        _b2_sp["on"][1])
+      and "with the 7 already waiting (3s at 04:00, 3s at 04:01, 3s at 04:02, 3s at 04:03, 3s at 04:04, and 2 more)" in _b2_sp["many"]
+      and "the notes you speak before then go to them together" in _b2_sp["unread"], _b2_sp)
+_b2_jerr = []
+for _b2_paths in ([str(_b2_vdir / "w1.ogg"), str(_b2_vdir / "w2.wav")], [str(_b2_vdir / "w1.ogg"), str(_b2_vdir / "k1.ogg")]):
+    _b2_shutil.which = (lambda *a, **k: None) if len(_b2_jerr) == 1 else _b2_which0
+    try:
+        _b2_voice.join_notes(_b2_paths)
+        _b2_jerr.append("joined")
+    except _b2_voice.VoiceUnavailable as e_:
+        _b2_jerr.append(str(e_))
+    finally:
+        _b2_shutil.which = _b2_which0
+check("voice join (0.16): the joining itself — an OGG/Opus file's length read from its last page; a .wav or a missing "
+      "ffmpeg is refused in plain words (the notes then go one by one)",
+      abs(_b2_voice.ogg_seconds(_b2_ogg(3)) - 3.0) < 1e-6 and _b2_voice.ogg_seconds(b"not a note") == 0.0
+      and _b2_jerr == ["w2.wav is not a voice note (only .ogg notes are joined)", "ffmpeg isn't on this PC"], _b2_jerr)
+_b2_set(WAKE_VOICE_JOIN=_B2_MISSING)
+
+
+# 3. Editing a page — EDIT_SHOW_SPOT, EDIT_EVEN_SPACING, WRITE_NEAR_FOLDER_ASK
+_b2_ed = config.CREATIONS_DIR / "b2songs"
+_b2_shutil.rmtree(_b2_ed, ignore_errors=True)
+_b2_ed.mkdir(parents=True)
+_B2_PAGE = "(Verse 1)\nThe rain came down on the harbour wall\nand the boats sat low\n\n(Chorus)\nI'm here...\nhold the line\n"
+
+
+def _b2_page(name, text, crlf=False):
+    p_ = _b2_ed / name
+    p_.write_bytes((text.replace("\n", "\r\n") if crlf else text).encode("utf-8"))
+    return p_
+
+
+def _b2_edit(name, old, new="(Verse 1)\nThe snow came down"):
+    return tools.edit_creation(f"b2songs/{name}", old, new)
+
+
+_b2_spot = {}
+for _b2_m in ("absent", "off", "on"):
+    _b2_set(EDIT_SHOW_SPOT={"absent": _B2_MISSING, "off": False, "on": True}[_b2_m], EDIT_EVEN_SPACING=_B2_MISSING)
+    for _b2_crlf in (False, True):
+        p_ = _b2_page("rain.md", _B2_PAGE, _b2_crlf)
+        b0_ = p_.read_bytes()
+        _b2_spot[(_b2_m, _b2_crlf)] = [
+            _b2_edit("rain.md", "(Verse 1):\nThe rain came down on the harbour wall"),
+            _b2_edit("rain.md", "(Verse 1)\nThe rain came down on the harbour wall \nand the boats sat low"),
+            _b2_edit("rain.md", "(Chorus)\n\nI'm here...\nhold the line"),
+            _b2_edit("rain.md", "(Chorus)\nI’m here...\nhold the line"),
+            _b2_edit("rain.md", "I'm here...\nhold the line\nand one more line"),
+            _b2_edit("rain.md", "nothing like this at all\nor this"),
+        ]
+        _b2_spot[(_b2_m, _b2_crlf, "same")] = p_.read_bytes() == b0_
+_b2_on = _b2_spot[("on", False)]
+check("edit spot (0.16): off or absent — every refusal as before; on — the refusal says where the passage parts from "
+      "the page: the words (“(Verse 1)” where you wrote “(Verse 1):”), a space at a line's end, an empty line the page "
+      "lacks, a curly apostrophe named in words, a passage that runs past the page's end; nothing in common — the "
+      "sentence as before; on \\n and \\r\\n pages alike; no page changed by a refusal",
+      _b2_spot[("absent", False)] == _b2_spot[("off", False)] == _b2_spot[("off", True)]
+      and all(x_.startswith("(that passage isn't in creations/b2songs/rain.md — old_text must match") for x_ in _b2_spot[("off", False)])
+      and _b2_on[0] == ("(that passage isn't in creations/b2songs/rain.md as written. It parts from the page at its first "
+                        "line: the page has “(Verse 1)” where you wrote “(Verse 1):”. Nothing was changed.)")
+      and "It matches the page for its first line; then your line “The rain came down on the harbour wall ” ends with a "
+          "space and the page's does not" in _b2_on[1]
+      and "then after “(Chorus)” your passage has an empty line that the page does not have" in _b2_on[2]
+      and "the page has a straight apostrophe (') where you wrote a curly apostrophe (’) in “I’m”" in _b2_on[3]
+      and "the page ends after “hold the line”, and your passage goes on with “and one more line”" in _b2_on[4]
+      and _b2_on[5] == _b2_spot[("off", False)][5]
+      and _b2_spot[("on", True)] == _b2_on and all(v_ for k_, v_ in _b2_spot.items() if len(k_) == 3), _b2_on)
+# EDIT_EVEN_SPACING: one stretch, only spacing differs — changed there, said; else refused
+_b2_set(EDIT_SHOW_SPOT=True, EDIT_EVEN_SPACING=True)
+_b2_ev = {}
+for _b2_crlf in (False, True):
+    p_ = _b2_page("even.md", _B2_PAGE, _b2_crlf)
+    _b2_ev[_b2_crlf] = (_b2_edit("even.md", "(Verse 1)\n\nThe rain came down on the harbour wall  \n\nand the boats sat low",
+                                 "(Verse 1)\nThe snow came down"), p_.read_bytes())
+_b2_page("twice.md", "(Tag)\nla la\n(Tag)\nla la\n")
+_b2_tw = _b2_edit("twice.md", "(Tag)\n\nla la")
+_b2_page("words.md", _B2_PAGE)
+_b2_wd = _b2_edit("words.md", "(Verse 1)\n\nThe rain came down on the harbour wall!")
+_b2_page("lead.md", _B2_PAGE)
+_b2_ld = _b2_edit("lead.md", "(Verse 1)\n\n  The rain came down on the harbour wall")
+(_b2_ed / "code.py").write_bytes(b"x = 1\ny = 2\n")
+_b2_cd = tools.edit_creation("b2songs/code.py", "x = 1\n\ny = 2", "z = 3")
+_b2_want = "(Verse 1)\nThe snow came down\n\n(Chorus)\nI'm here...\nhold the line\n"
+check("edit spacing (0.16): a passage that is one stretch of the page once line-end spaces and empty lines are evened — "
+      "that stretch changed and nothing else, the line ends kept (\\r\\n too), said so; two stretches — no change, said; "
+      "words, punctuation or leading spaces that differ — no change; a code file — no change",
+      _b2_ev[False][0].startswith("changed one passage of creations/b2songs/even.md (found with the spacing evened — the "
+                                  "page's empty lines or line-end spaces were not as you wrote them) (")
+      and _b2_ev[False][1] == _b2_want.encode() and _b2_ev[True][1] == _b2_want.replace("\n", "\r\n").encode()
+      and _b2_tw == ("(that passage is in creations/b2songs/twice.md 2 times once the spacing is evened (its empty lines and "
+                     "line-end spaces aside) — give more of the text around it, so it is found once. Nothing was changed.)")
+      and (_b2_ed / "twice.md").read_bytes() == b"(Tag)\nla la\n(Tag)\nla la\n"
+      and "Nothing was changed." in _b2_wd and "Nothing was changed." in _b2_ld and (_b2_ed / "words.md").read_bytes() == _B2_PAGE.encode()
+      and (_b2_ed / "lead.md").read_bytes() == _B2_PAGE.encode() and "Nothing was changed." in _b2_cd
+      and (_b2_ed / "code.py").read_bytes() == b"x = 1\ny = 2\n", (_b2_ev, _b2_tw, _b2_wd, _b2_ld, _b2_cd))
+_b2_em0 = _b2_em.not_found
+_b2_em.not_found = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("a fault"))
+_b2_flt = _b2_edit("rain.md", "(Verse 1):\nThe rain came down on the harbour wall")
+_b2_em.not_found = _b2_em0
+_b2_set(CALL_LOG=True)
+_b2_log_clear()
+tools.dispatch("edit_creation", {"path": "b2songs/rain.md", "old_text": "(Verse 1):\nThe rain came down on the harbour wall",
+                                 "new_text": "x"})
+_b2_spl = _b2_lines()
+_b2_set(CALL_LOG=_B2_MISSING)
+_b2_log_clear()
+check("edit spot (0.16): a fault in the new comparison never reaches the caller — the refusal as before; with the call "
+      "log on, the new refusal's quotes and path are masked (none of the page's words in the log)",
+      _b2_flt == _b2_spot[("off", False)][0] and len(_b2_spl) == 1
+      and _b2_re.fullmatch(r"\(that passage isn't in creations/\[\d+\] as written\. It parts from the page at its first line: "
+                           r"the page has “\[\d+\]” where you wrote “\[\d+\]”\. Nothing was changed\.\)", _b2_spl[0].get("said", ""))
+      and "harbour" not in _b2_log_raw(), (_b2_flt, _b2_spl))
+# WRITE_NEAR_FOLDER_ASK
+_b2_set(EDIT_SHOW_SPOT=_B2_MISSING, EDIT_EVEN_SPACING=_B2_MISSING)
+_b2_nf = config.CREATIONS_DIR / "b2proj"
+_b2_shutil.rmtree(_b2_nf, ignore_errors=True)
+for d_ in ("song_book", "poems", "morning_notes", "songs", "chapter_1"):
+    (_b2_nf / d_).mkdir(parents=True)
+(_b2_nf / "poems" / "README.md").write_bytes(b"the shelf")
+_b2_set(WRITE_NEAR_FOLDER_ASK=True)
+_b2_nq = {k_: tools.write_creation(f"b2proj/{k_}/{k_.lower()}-page.md", f"A few lines about {k_.lower()}.") for k_ in
+          ("song_Song_book", "Song-Book", "poem", "mourning_notes", "songs_2", "chapter_2", "lanterns")}
+_b2_nq["readme"] = tools.write_creation("b2proj/poem/README.md", "A few lines for the shelf.")
+_b2_nq["anyway"] = tools.write_creation("b2proj/song_Song_book/song_song_book-page.md", "A few lines, made anyway.",
+                                        anyway="yes")
+_b2_nq["deep"] = tools.write_creation("b2proj/song_book/fresh/tracks/deep-page.md", "A few lines, deep down.")
+_b2_set(WRITE_NEAR_FOLDER_ASK=False)
+_b2_nq["off"] = tools.write_creation("b2proj/Poem/off-page.md", "A few lines with the question off.")
+_b2_set(WRITE_NEAR_FOLDER_ASK=_B2_MISSING)
+check("near folder (0.16): write_creation asks, and writes nothing, before a NEW folder whose name is nearly one beside "
+      "it — a word doubled, case and - evened, singular and plural, one letter off (both 6+ letters); never for a "
+      "series ending (_2) or no look-alike; a page already there is never offered to be written over; anyway=\"yes\", a "
+      "folder that exists, or the knob off — written as before",
+      _b2_nq["song_Song_book"] == ("(creations/b2proj/song_Song_book isn't a folder yet — there is creations/b2proj/song_book "
+                                   "beside it. If you meant that one, write to creations/b2proj/song_book/song_song_book-page.md; to make "
+                                   "the new folder, call again with anyway=\"yes\". Nothing was written.)")
+      and "there is creations/b2proj/song_book beside it" in _b2_nq["Song-Book"]
+      and "there is creations/b2proj/poems beside it" in _b2_nq["poem"]
+      and "there is creations/b2proj/morning_notes beside it" in _b2_nq["mourning_notes"]
+      and _b2_nq["songs_2"].startswith("wrote ") and _b2_nq["chapter_2"].startswith("wrote ") and _b2_nq["lanterns"].startswith("wrote ")
+      and "creations/b2proj/poems/README.md is already a page there: write_creation to it would replace it whole" in _b2_nq["readme"]
+      and (_b2_nf / "song_Song_book" / "song_song_book-page.md").exists() and _b2_nq["anyway"].startswith("wrote ")
+      and _b2_nq["deep"].startswith("wrote ") and _b2_nq["off"].startswith("wrote ")
+      and not (_b2_nf / "Song-Book").exists() and not (_b2_nf / "poem").exists() and not (_b2_nf / "mourning_notes").exists(),
+      _b2_nq)
+
+
+# 4. PORTFOLIO_MONEY — a bank in the book, the month's page, the monthly sit-down
+def _b2_chart(sym_, cur_, bars_):
+    """A feed answer with the closes given: [(date, close)]."""
+    tss_ = [_bk_ts(d_) for d_, _ in bars_]
+    meta_ = {"symbol": sym_, "currency": cur_, "exchangeName": "X", "regularMarketPrice": bars_[-1][1],
+             "regularMarketTime": tss_[-1] + 3600, "gmtoffset": 0, "currentTradingPeriod": {"regular": {"end": tss_[-1] + 3600}}}
+    return {"chart": {"result": [{"meta": meta_, "timestamp": tss_, "indicators": {"quote": [{"close": [c_ for _, c_ in bars_]}]}}],
+                      "error": None}}
+
+
+_b2_D = _b2_date
+_b2_fix0 = dict(_bk_FIX)
+_bk_FIX["ABCD"] = _b2_chart("ABCD", "USD", [(_b2_D(2026, 4, 6), 90.0), (_b2_D(2026, 4, 30), 95.0)])
+_bk_FIX["EUR=X"] = _b2_chart("EUR=X", "EUR", [(_b2_D(2026, 2, 27), 0.8), (_b2_D(2026, 3, 31), 0.8), (_b2_D(2026, 4, 30), 0.625)])
+_bk_pf._http_get = _bk_get
+_b2_set(PORTFOLIO_ON=True, PORTFOLIO_PAPER=False, PORTFOLIO_ACCOUNTS=True, PORTFOLIO_MONEY=True, OFFLINE=False,
+        PORTFOLIO_DESK_WAKE="", PORTFOLIO_WATCH=False, PORTFOLIO_EXPORT=False, PORTFOLIO_AUTO_CONVERT=False,
+        PORTFOLIO_ACCOUNT_FIRST="first", TELEGRAM_QUIET_HOURS=(6, 6))
+_b2_bkdir0 = config.MEMORY_DIR / "portfolio-before-b2"
+if _bk_dir.exists():
+    _bk_dir.rename(_b2_bkdir0)
+
+
+def _b2_fresh():
+    _ac_fresh("USD")
+    _bk_pf._RECS.clear()
+
+
+def _b2_mm(*a, **k):
+    rec_, no_ = _bk_pf.make_money(*a, **k)
+    if rec_ is None:
+        return None, no_
+    return _bk_pf.add(rec_)
+
+
+def _b2_bank_book():
+    """The invented book: a broker account (Harbor) and a bank (Everyday) — a start in dollars and in euros, a salary,
+    a card and the rent, a transfer into Harbor and a buy there."""
+    _b2_fresh()
+    _bk_pf.rename_account("a1", "Harbor")
+    bank_, no_ = _bk_pf.add_account("Everyday", kind="money")
+    out_ = [bank_, no_]
+    out_ += [_b2_mm("start", "m2", "1000", "USD", "2026-03-01"), _b2_mm("start", "m2", "1000", "EUR", "2026-03-01"),
+             _b2_mm("income", "m2", "3,000", None, "2026-04-01", "Salary"),
+             _b2_mm("transfer", "m2", "1000", "USD", "2026-04-05", to_account="a1", to_currency="USD"),
+             _bk_add("buy", "ABCD", qty="10", price="90", day="2026-04-06", which="real", account="a1"),
+             _b2_mm("spending", "m2", "800", "USD", "2026-04-10", "Card"),
+             _b2_mm("spending", "m2", "200", "USD", "2026-04-15", "rent")]
+    return out_
+
+
+_b2_bb = _b2_bank_book()
+_b2_recs = _bk_pf.load("real")["records"]
+_b2_apr = _b2_bm.page("2026-04", "real")
+_b2_mar = _b2_bm.page("2026-03", "real")
+_B2_APRIL = ("April — the month\n"
+             "In     $3,000.00   (salary 3,000.00)\n"
+             "Out    $1,000.00   (card 800.00 · rent 200.00)\n"
+             "Kept   $2,000.00   (67% of what came in)\n\n"
+             "Where it stands — end of Mar → end of Apr\n"
+             "Harbor  $0.00 → $1,050.00   ($1,000.00 from Everyday)\n"
+             "Everyday  $2,250.00 → $3,600.00   ($1,000.00 moved to Harbor)\n"
+             "All together  $2,250.00 → $4,650.00\n\n"
+             "The change of $2,400.00: $2,000.00 kept · $50.00 the markets · $350.00 the euro's rate\n\n"
+             "end of Mar: 1.2500 $/€ (Yahoo EUR=X close of Mar 31)\n"
+             "end of Apr: closes of Apr 30; 1.6000 $/€ (Yahoo EUR=X close of Apr 30)")
+check("money (0.16): a bank account (its own id, kind money) and its records — two starts, income, a transfer into a "
+      "broker account, spending — kept; the month's page worked out by hand: in and out by label, what was kept, each "
+      "account at both ends of the month at the closes and rates of its last day, the change split into kept, the "
+      "markets and the euro's rate, adding up exactly; the first month says so",
+      _b2_bb[0]["id"] == "m2" and _b2_bb[0].get("kind") == "money" and all(x_[0] is not None for x_ in _b2_bb[2:])
+      and _b2_apr["text"] == _B2_APRIL and not _b2_apr["unknown"] and not _b2_apr["first"]
+      and _b2_mar["first"] and "Where it stands — end of Mar\nEveryday  $2,250.00\nAll together  $2,250.00" in _b2_mar["text"]
+      and "The first month — nothing earlier to compare with." in _b2_mar["text"]
+      and "In     nothing recorded\nOut    nothing recorded\nKept   $0.00" in _b2_mar["text"],
+      (_b2_apr["text"], _b2_mar["text"], [x_[1] for x_ in _b2_bb[2:] if x_[0] is None]))
+# the investing side sees none of it: the same book with and without the bank, compared
+_b2_inv = {}
+for _b2_m in ("without", "with"):  # the book with the bank stays for the lines below
+    _b2_fresh()
+    _bk_pf.rename_account("a1", "Harbor")
+    _bk_add("deposit", "USD", price="1000", day="2026-03-02", which="real")
+    _bk_add("buy", "ACME", qty="4", price="41", day="2026-03-03", which="real")
+    if _b2_m == "with":
+        _bk_pf.add_account("Everyday", kind="money")
+        _b2_mm("start", "m2", "1500", "USD", "2026-03-01")
+        _b2_mm("income", "m2", "2,400", None, "2026-03-02", "Salary")
+        _b2_mm("spending", "m2", "300", "EUR", "2026-03-03", "Card")
+    _b2_bx._forget()
+    _b2_inv[_b2_m] = [_bk_norm(_bk_pf.block("real")), _bk_norm(_bk_pf.block("real", compact=True)),
+                      _bk_norm(_bk_pf.block("real", for_friend=True)), _bk_pf.replay(_bk_pf.load("real")["records"]),
+                      _b2_bx._book()[0], _b2_bx._accounts(), _b2_re.sub(r"\d\d:\d\d", "HH:MM", _bk_pf.brief("real")),
+                      {k_: v_ for k_, v_ in _b2_bd.names_payload().items() if k_ != "written"},
+                      _b2_bx.records_text(_b2_dt(2026, 3, 6, 12, 0))[0]]
+check("money (0.16): the investing side — the Book's investing part, the friend's look, the replay, the copies' book and "
+      "list of accounts, the brief, the analyst's names, the records' copy — byte for byte the same with a bank full of "
+      "records in the book as without it",
+      _b2_inv["with"] == _b2_inv["without"] and "Everyday" not in _b2_json.dumps(_b2_inv["with"], ensure_ascii=False),
+      [(i_, a_, b_) for i_, (a_, b_) in enumerate(zip(_b2_inv["with"], _b2_inv["without"])) if a_ != b_][:1])
+_b2_fig = {}
+_b2_bk = _bk_pf.block("real", compact=True, fig=_b2_fig)
+_b2_ml = _bk_pf.money_lines("real", compact=True, fig=_b2_fig)
+_b2_fig2 = {}
+_bk_pf.block("real", fig=_b2_fig2)
+_b2_ml2 = _bk_pf.money_lines("real", fig=_b2_fig2)
+check("money (0.16): under the Book and the friend's look, after the investing part — each bank's balance, then \"All "
+      "together\" (the shares and the cash of every account, in the home currency); a currency only the bank holds: its "
+      "rate under it",
+      _b2_ml.startswith("\n\n💵 Everyday  $3,900.00 · -€300.00\nAll together $4,429.00\n  at ") and "\n  at " in _b2_ml
+      and _b2_ml2.startswith("\n\nthe Everyday account (a bank): $3,900.00 · -€300.00\nAll together $4,429.00\n  at 1.6000 $/€ (")
+      and _bk_pf.money_lines("real", fig=None) == "", (_b2_ml, _b2_ml2))
+# the rules: a bank's kinds in a bank, a broker's in a broker; whole names only; refusals say what is missing
+_b2_fresh()
+_bk_pf.add_account("Ever", kind="money")
+_bk_pf.add_account("Everyday", kind="money")
+_bk_pf.rename_account("a1", "Harbor")
+_b2_rules = [_bk_pf.make_money("income", "a1", "5", None, "2026-03-02", "x")[1],
+             _bk_pf.make_record("deposit", "USD", 1, 100, "2026-03-02", account="m2")[1],
+             _bk_pf.make_money("income", "m2", "5", None, "2026-03-02", "")[1],
+             _bk_pf.make_money("income", "m2", "5", None, "2026-03-02", "x" * 41)[1],
+             _bk_pf.make_money("spending", "m2", "-3", None, "2026-03-02", "Card")[1],
+             _bk_pf.make_money("spending", "m2", "3", "dollarish", "2026-03-02", "Card")[1],
+             _bk_pf.make_money("transfer", "m2", "3", "USD", "2026-03-02", to_account="m2", to_currency="USD")[1],
+             _bk_pf.make_money("transfer", "m2", "3", "USD", "2026-03-02", to_account="a1")[1],
+             _bk_pf.make_money("transfer", "m2", "100", "USD", "2026-03-02", to_account="a1", to_currency="USD", to_amount="99")[1]]
+_b2_mm("start", "m2", "100", "USD", "2026-03-01")
+_b2_rules.append(_bk_pf.make_money("start", "m2", "50", "USD", "2026-03-01")[1])
+_b2_od = _bk_pf.make_money("spending", "m2", "150", "USD", "2026-03-02", "Card")[0]
+_b2_rules.append(_bk_pf.record_line(_b2_od) + _bk_pf.money_after(_b2_od))
+_b2_tl = [tools.portfolio_money("record", kind="income", price="40", label="Gift", date="2026-03-02", account="ever"),
+          tools.portfolio_money("record", kind="income", price="40", label="Gift", date="2026-03-02", account="every"),
+          tools.portfolio_money("record", kind="income", price="40", label="Gift", date="2026-03-02"),
+          tools.portfolio_money("record", kind="start", price="40", date="2026-03-02", account="Ever"),
+          tools.portfolio_money("record", kind="transfer", price="40", date="2026-03-02", account="Ever"),
+          tools.portfolio_money("month")]
+check("money (0.16): a bank's kinds only in a bank and a broker's only in a broker; a label, an amount above zero, a "
+      "currency that is one; a transfer between two accounts, its arriving currency, one amount when nothing was "
+      "converted; one start per currency; spending past the balance is kept and said",
+      _b2_rules[:10] == ["income is a bank's — Harbor is a broker account; money put into or taken out of it is a deposit or a withdrawal",
+                         "Ever is a bank account — a deposit can't be in it; a bank's records are income, spending, a transfer or its starting balance",
+                         "income needs a label — a short word for what it was (salary, a refund…)",
+                         "the label is longer than 40 letters",
+                         "the amount “-3” isn't a number above zero",
+                         "the currency “dollarish” isn't one — give its three-letter code (\"USD\", \"USD\", \"EUR\" …)",
+                         "a transfer goes from one account to another — the two are the same",
+                         "a transfer needs the currency that arrived (the same as the one that left, when nothing was converted) — its three-letter code (\"USD\", \"USD\", \"EUR\" …)",
+                         "the same currency left and arrived, so one amount — $100.00 left and $99.00 arrived; if a fee was taken, record it as spending",
+                         "Ever has a starting balance in dollars already (#1) — ✏️ Fix corrects it"]
+      and _b2_rules[10] == ("spending $150.00 (Card) on Mar 2 · from Ever — that leaves Ever at -$50.00: more than it held "
+                            "(a bank can be overdrawn)"), _b2_rules)
+check("money (0.16): the friend's tool — an account named matches only a whole name (\"ever\" is Ever, \"every\" is no "
+      "one's, never Everyday); with two banks the account must be named; a starting balance is the keeper's; a transfer "
+      "names what it needs; month with nothing closed says so",
+      _b2_tl[0].startswith("written down for your keeper to keep: income $40.00 (Gift) on Mar 2 · into Ever. It is kept only")
+      and _b2_tl[1] == ("(bad arguments: “every” isn't one of your keeper's accounts — they are: Harbor, Ever, Everyday; if "
+                        "you don't know which it was, ask your keeper; nothing was written)")
+      and _b2_tl[2].startswith("(bad arguments: income needs account — account (your keeper's bank: Ever, Everyday)")
+      and _b2_tl[3].startswith("(a starting balance is your keeper's")
+      and _b2_tl[4].startswith("(bad arguments: a transfer needs to_account, symbol, to_currency — ")
+      and _b2_tl[5] == "(no month is closed yet — your keeper closes one on their phone (🗓 Month))", _b2_tl)
+# a transfer across currencies at the day's rate; Fix moves both sides; strike
+_b2_fresh()
+_bk_pf.rename_account("a1", "Harbor")
+_bk_pf.add_account("Everyday", kind="money")
+_b2_mm("start", "m2", "2000", "EUR", "2026-03-01")
+_b2_x, _ = _b2_mm("transfer", "m2", "800", "EUR", "2026-03-31", to_account="a1", to_currency="USD")
+_b2_rp1 = _bk_pf.replay(_bk_pf.load("real")["records"])
+_b2_fx, _ = _bk_pf.correct(_b2_x["id"], "sent", "400")
+_b2_rp2 = _bk_pf.replay(_bk_pf.load("real")["records"])
+_b2_bal2 = _bk_pf.balance(_bk_pf.load("real")["records"], "m2")
+_b2_st, _ = _bk_pf.strike(_b2_fx["id"])
+_b2_rp3 = _bk_pf.replay(_bk_pf.load("real")["records"])
+check("money (0.16): a transfer from the bank in euros to a broker account in dollars — the day's rate worked out and "
+      "said; the broker account reads it as a deposit (its cash and the money put in); ✏️ Fix of what left moves both "
+      "sides; a strike takes both away",
+      _bk_pf.record_line(_b2_x) == ("moved €800.00 from Everyday to Harbor on Mar 31, arriving as $1,000.00 (at 1.2500 $/€ — "
+                                    "the day's rate, worked out by the book)")
+      and abs(_b2_rp1["cash"]["USD"] - 1000) < 1e-9 and abs(_b2_rp1["put_home"] - 1000) < 1e-9
+      and abs(_b2_rp2["cash"]["USD"] - 500) < 1e-9 and abs(_b2_bal2["EUR"] - 1600) < 1e-9
+      and _b2_fx["replaces"] == _b2_x["id"] and _b2_st is not None and abs(_b2_rp3["cash"].get("USD", 0.0)) < 1e-9,
+      (_b2_x, _b2_rp1["cash"], _b2_rp2["cash"], _b2_bal2, _b2_rp3["cash"]))
+# closing a month; the friend's reading; the wake; the phone's message
+_b2_bank_book()
+_b2_NOW = [_b2_dt(2026, 5, 3, 10, 0)]
+_b2_bm.now = lambda: _b2_NOW[0]
+_b2_set(PORTFOLIO_MONTH_WAKE="06:00", PORTFOLIO_MONTH_SEND="07:30", PORTFOLIO_MONTH_UNTIL="12:00")
+_b2_c1 = _b2_bm.close("2026-04")
+_b2_c2 = _b2_bm.close("2026-04")
+_b2_c3 = _b2_bm.close(_b2_bm.key_of(_b2_date.today()))
+_b2_due = [_b2_bm.due(_b2_dt(2026, 5, 3, 6, 30)), _b2_bm.due(_b2_dt(2026, 5, 4, 5, 59)), _b2_bm.due(_b2_dt(2026, 5, 4, 6, 30)),
+           _b2_bm.due(_b2_dt(2026, 5, 4, 12, 0))]
+_bk_pf.seat("telegram", "Wren")
+_b2_due.append(_b2_bm.due(_b2_dt(2026, 5, 4, 6, 30)))
+_bk_pf.seat("telegram", "")
+_b2_bd.set_paused(True)
+_b2_due.append(_b2_bm.due(_b2_dt(2026, 5, 4, 6, 30)))
+_b2_bd.set_paused(False)
+_b2_woke = []
+_b2_hbw0, _b2_hbr0, _b2_hbb0 = _b2_hb.wake, _b2_hb.rest_after_wake, _b2_hb._desk_blocked
+_b2_hb.wake = lambda **k: _b2_woke.append(k) or "a wake"
+_b2_hb.rest_after_wake = lambda *a, **k: None
+_b2_hb._desk_blocked = lambda: ""
+_b2_NOW[0] = _b2_dt(2026, 5, 4, 6, 30)
+try:
+    _b2_turns = [_b2_hb._month_turn(), _b2_hb._month_turn()]
+finally:
+    _b2_hb.wake, _b2_hb.rest_after_wake, _b2_hb._desk_blocked = _b2_hbw0, _b2_hbr0, _b2_hbb0
+_b2_bell = _b2_woke[0]["desk"] if _b2_woke else ""
+check("money (0.16): ✅ Month complete keeps the page as it stands (twice: nothing changes; the month not ended: not "
+      "closed); the monthly wake is due the morning after, inside its window, not paused, no guest seated — once, with "
+      "the page exactly as kept on its bell and the question for the friend's reading",
+      _b2_c1[0] is not None and _b2_c1[0]["page"] == _B2_APRIL and _b2_c2[0] is None and "was closed already, on May 3" in _b2_c2[1]
+      and _b2_c3[0] is None and "hasn't ended" in _b2_c3[1]
+      and _b2_due == ["", "", "2026-04", "", "", ""] and _b2_turns == [True, False] and len(_b2_woke) == 1
+      and _b2_woke[0].get("month") is True and _B2_APRIL in _b2_bell
+      and _b2_bell.startswith("This is the monthly sit-down: your keeper closed April yesterday.")
+      and "(no monthly reading of yours before this one)" in _b2_bell and "portfolio(action=\"month\", text=…)" in _b2_bell
+      and "at 07:30 the page goes alone if you have not" in _b2_bell, (_b2_c1, _b2_c2, _b2_c3, _b2_due, _b2_turns, _b2_bell[-500:]))
+# the page alone at the send time; the reading after it; a record later inside the closed month
+_b2_mb, _b2_mph = _bk_bridge()
+_b2_NOW[0] = _b2_dt(2026, 5, 4, 7, 40)
+_b2_mb.month_tick()
+_b2_mb.month_tick()
+_b2_m1 = [m_["text"] for m_ in _b2_mph.msgs]
+_b2_NOW[0] = _b2_dt(2026, 5, 4, 8, 5)
+_b2_f1 = tools.portfolio_money("month", text="A good month: $2,000.00 kept, and $777 I can't place.")
+_b2_f2 = tools.portfolio_money("month", text="One more thought.")
+_b2_mb.month_tick()
+_b2_m2 = [m_["text"] for m_ in _b2_mph.msgs[len(_b2_m1):]]
+_b2_view = tools.portfolio_money("month")
+_b2_mm("spending", "m2", "50", "USD", "2026-04-20", "Card")
+_b2_view2 = _b2_bm.view("2026-04")
+check("money (0.16): the page alone at PORTFOLIO_MONTH_SEND (once); the friend's readings filed after it go to the "
+      "phone each once, figures not on the page listed under them; the friend's month view shows the kept page and the "
+      "reading; a record later inside the closed month — the page as it now stands, said changed",
+      len(_b2_m1) == 1 and _b2_m1[0] == "🗓 The month — April 2026\n" + _B2_APRIL + "\n\n(no reading yet — it follows when it is written)"
+      and _b2_f1.startswith("filed — your reading of April 2026; it goes to your keeper's phone now, after the page they have")
+      and "figures in the reading that are not from the book: $777 — check them" in _b2_f1
+      and _b2_f2.startswith("filed — a further reading of April 2026, kept beside the first")
+      and len(_b2_m2) == 2 and _b2_m2[0].startswith("🗓 The month — April 2026\n— the reading, 08:05 —\n(the page is in the "
+                                                    "month's message above)\nA good month")
+      and _b2_view.startswith("April 2026 — the month's page (the engine's):\n" + _B2_APRIL)
+      and "One more thought." in _b2_view and "(1 earlier reading of this month kept too)" in _b2_view
+      and _b2_view2.startswith("(changed since it was closed on May 3)\nApril — the month") and "card 850.00" in _b2_view2,
+      (_b2_m1, _b2_f1, _b2_f2, _b2_m2, _b2_view[-300:], _b2_view2[:200]))
+# the phone: a bank added, income recorded and kept, 🗓 Month on the menu; with no bank, the menu as before
+_b2_fresh()
+_b2_pb, _b2_pph = _bk_bridge()
+_bk_text(_b2_pb, "/trade")
+_b2_menu0 = _b2_pph.buttons()
+_bk_press(_b2_pb, _b2_pph.data("🏦 Accounts"))
+_bk_press(_b2_pb, _b2_pph.data("➕ Bank"))
+_bk_text(_b2_pb, "Everyday", reply_to=_b2_pb._trade["prompt"])
+_bk_press(_b2_pb, "tr:r")
+_b2_kinds = _b2_pph.buttons()
+_bk_press(_b2_pb, "tr:k:income")
+_bk_press(_b2_pb, "tr:ml:Salary")
+_bk_press(_b2_pb, "tr:c:USD")
+_bk_text(_b2_pb, "2,400", reply_to=_b2_pb._trade["prompt"])
+_bk_text(_b2_pb, "2026-03-02", reply_to=_b2_pb._trade["prompt"])
+_b2_card = _b2_pph.msgs[-1]["text"]
+_bk_press(_b2_pb, "tr:y")
+_b2_kept = _b2_pph.msgs[-1]["text"]
+_bk_text(_b2_pb, "/trade")
+_b2_menu1 = _b2_pph.buttons()
+check("money (0.16): the phone — 🏦 Accounts → ➕ Bank adds a bank; ➕ Record then offers its kinds; income: a label, a "
+      "currency, an amount, a day, Keep; 🗓 Month on the menu once a bank is in the book (not before)",
+      not any("🗓 Month" in b_ for r_ in _b2_menu0 for b_ in r_) and any("🗓 Month" in b_ for r_ in _b2_menu1 for b_ in r_)
+      and ["💰 Income", "💳 Spending"] in _b2_kinds and _b2_card == "income $2,400.00 (Salary) on Mar 2 · into Everyday\nKeep it?"
+      and _b2_kept.startswith("✓ kept #1: income $2,400.00 (Salary) on Mar 2 · into Everyday"),
+      (_b2_menu0, _b2_kinds, _b2_card, _b2_kept))
+# the bank switched off over a book that holds its records: not opened, said; the bank's lines gone
+_b2_set(PORTFOLIO_MONEY=False)
+_bk_pf._RECS.clear()
+_b2_offlook = _bk_pf.block("real")
+_b2_offkeep = _bk_pf.add({"date": "2026-03-04", "kind": "income", "symbol": "", "qty": 1.0, "price": 5.0, "currency": "USD",
+                          "fx": None, "fx_source": "", "fee": 0.0, "why": "", "by": "keeper", "account": "m2", "label": "x"})
+_b2_offreg = ""
+try:
+    _bk_pf.registry("real")
+except _bk_pf.AccountsUnreadable as e_:
+    _b2_offreg = str(e_)
+_b2_set(PORTFOLIO_MONEY=True)
+check("money (0.16): switched off over a book with a bank's records — the book is not opened (said), nothing kept, the "
+      "list of accounts not opened either (said); nothing set aside",
+      "the book holds a bank account's records (#1 is one) and the bank accounts are off (PORTFOLIO_MONEY)" in _b2_offlook
+      and _b2_offkeep[0] is None and "the list of accounts holds a bank account (Everyday)" in _b2_offreg
+      and (_bk_dir / "accounts.json").exists() and (_bk_dir / "book.json").exists(), (_b2_offlook, _b2_offkeep, _b2_offreg))
+_bk_pf.seat("telegram", "")
+_bk_shutil.rmtree(_bk_dir, ignore_errors=True)
+if _b2_bkdir0.exists():
+    _b2_bkdir0.rename(_bk_dir)
+_bk_FIX.clear()
+_bk_FIX.update(_b2_fix0)
+
+
+# 5. the definitions and /help do not move with the new knobs (PORTFOLIO_MONEY on adds only its own words); every new
+# knob ships off, on the panel with help; the new words name no one and carry no date
+_b2_hash_src = ("import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
+                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\n"
+                "config.PORTFOLIO_ON = True\nconfig.PORTFOLIO_ACCOUNTS = True\n"
+                "for k in " + repr(_B2_KNOBS) + ":\n"
+                "    if sys.argv[2] == 'absent':\n        config.__dict__.pop(k, None)\n"
+                "    elif k.startswith(('CALL_LOG_', 'PORTFOLIO_MONTH_', 'WAKE_VOICE_JOIN_')):\n        pass\n"
+                "    elif k == 'PORTFOLIO_MONEY':\n        setattr(config, k, sys.argv[2] == 'money')\n"
+                "    else:\n        setattr(config, k, sys.argv[2] in ('on', 'money'))\n"
+                "import tools, telegram\nh = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()\n"
+                "d = tools._portfolio_definition()\n"
+                "print(json.dumps([h([x for x in tools._BUILTIN_DEFINITIONS if x['function']['name'] != 'portfolio']), h(d),"
+                " h(telegram.HELP), h(telegram.HELP_PHONE), tools._BUILTIN_IMPL['portfolio'].__name__, d]))\n")
+_b2_hr = []
+for _b2_m in ("absent", "off", "on", "money"):
+    _b2_p = _b2_sub.run([sys.executable, "-c", _b2_hash_src, str(Path(config.ROOT) / "engine"), _b2_m], capture_output=True,
+                        text=True, timeout=180)
+    try:
+        _b2_hr.append(_b2_json.loads(_b2_p.stdout.strip().splitlines()[-1]))
+    except Exception:  # noqa: BLE001
+        _b2_hr.append([_b2_p.stderr[-300:]] * 6)
+_b2_dm = _b2_hr[3][5]["function"] if len(_b2_hr[3]) == 6 and isinstance(_b2_hr[3][5], dict) else {}
+_b2_d0 = _b2_hr[0][5]["function"] if len(_b2_hr[0]) == 6 and isinstance(_b2_hr[0][5], dict) else {}
+check("calls, money, voice, editing (0.16): every tool definition and /help the same with the new knobs absent, off or "
+      "on; PORTFOLIO_MONEY on changes only the portfolio tool — its own function, one sentence, the month action, five "
+      "arguments and three clauses — and nothing else",
+      len(_b2_hr) == 4 and all(len(x_) == 6 for x_ in _b2_hr) and _b2_hr[0][:5] == _b2_hr[1][:5] == _b2_hr[2][:5]
+      and _b2_hr[3][0] == _b2_hr[0][0] and _b2_hr[3][2:4] == _b2_hr[0][2:4] and _b2_hr[3][1] != _b2_hr[0][1]
+      and _b2_hr[0][4] == "portfolio_accounts" and _b2_hr[3][4] == "portfolio_money"
+      and set(_b2_dm.get("parameters", {}).get("properties", {})) - set(_b2_d0.get("parameters", {}).get("properties", {}))
+      == {"label", "to_account", "to_amount", "to_currency", "month", "text"}
+      and "month: the month's page — the engine's — of the month your keeper last closed" in _b2_dm.get("description", ""),
+      [x_[:5] for x_ in _b2_hr])
+import panel as _b2_panel
+_b2_cfg = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
+_b2_src = "\n".join(_b2_inspect.getsource(f_) for f_ in (
+    tools.call_log_on, tools._cl_name, tools._cl_mask, tools._cl_said, tools._cl_line, tools._dispatch_logged, tools.call_bell,
+    tools._record_money, tools.portfolio_money, tools.voice_join_line, tools.voice_out_waiting, tg.Bridge._voice_join,
+    tg.Bridge._voice_join_gather, tg.Bridge._money_next, tg.Bridge.trade_month, tg.Bridge.month_tick, _b2_hb._month_turn,
+    _bk_pf.make_money, _bk_pf._money_fits, _bk_pf.money_lines, _bk_pf.invest, _b2_voice.join_notes)) \
+    + (Path(config.ROOT) / "engine" / "bookmonth.py").read_text(encoding="utf-8") \
+    + (Path(config.ROOT) / "engine" / "editmend.py").read_text(encoding="utf-8") \
+    + "".join(str(_b2_panel._HELP.get(k_)) for k_ in _B2_KNOBS) + tools.VOICE_JOIN_FIRST + tools.VOICE_JOIN_WITH
+_b2_defaults = {"CALL_LOG": "False", "CALL_LOG_MAX_BYTES": "2_000_000", "PORTFOLIO_MONEY": "False", "PORTFOLIO_MONTH_WAKE": '""',
+                "PORTFOLIO_MONTH_SEND": '"07:30"', "PORTFOLIO_MONTH_UNTIL": '"12:00"', "WAKE_VOICE_JOIN": "False",
+                "WAKE_VOICE_JOIN_PAUSE_S": "0.7", "WAKE_VOICE_JOIN_MAX_S": "600", "WAKE_VOICE_JOIN_KEEP": "7",
+                "EDIT_SHOW_SPOT": "False", "EDIT_EVEN_SPACING": "False", "WRITE_NEAR_FOLDER_ASK": "False"}
+_b2_tabs = {k_: [t_ for t_, ks_ in _b2_panel.TABS.items() if k_ in ks_] for k_ in _B2_KNOBS}
+check("calls, money, voice, editing (0.16): every new knob ships off (the wake time empty), on the panel in one tab with "
+      "help; the new words name no one, call no one by a gendered pronoun and carry no date",
+      all(f"\n{k_} = {v_}\n" in _b2_cfg for k_, v_ in _b2_defaults.items()) and all(len(v_) == 1 for v_ in _b2_tabs.values())
+      and all(_b2_panel._HELP.get(k_) for k_ in _B2_KNOBS)
+      and not _b2_re.search(r"\b(she|her|hers|he|his|him)\b", _b2_src, _b2_re.I) and not _b2_re.search(r"\(1[012]-\d\d", _b2_src),
+      ([k_ for k_, v_ in _b2_defaults.items() if f"\n{k_} = {v_}\n" not in _b2_cfg], _b2_tabs,
+       _b2_re.findall(r".{30}\b(?:she|her|hers|he|his|him)\b.{30}", _b2_src, _b2_re.I)[:5]))
+
+_bk_pf._http_get, tg._say, tg.time.sleep, tools.voice_out_rule, _b2_bm.now, memory.search = _b2_stubs
+_b2_voice.join_notes = _b2_join0
+_b2_shutil.which = _b2_which0
+tools.DOOR = ""
+_b2_pp.turn_guest = ""
+_b2_shutil.rmtree(_b2_vdir, ignore_errors=True)
+_b2_shutil.rmtree(_b2_jdir, ignore_errors=True)
+_b2_shutil.rmtree(_b2_ed, ignore_errors=True)
+_b2_shutil.rmtree(_b2_nf, ignore_errors=True)
+(config.MEMORY_DIR / "voice_out.json").unlink(missing_ok=True)
+for k_, v_ in _b2_saved.items():
+    if v_ is _B2_MISSING:
+        config.__dict__.pop(k_, None)
+    else:
+        setattr(config, k_, v_)
+
+
 failed = [n for n, ok, _ in results if not ok]
 _took = time.time() - _check_clock[0]
 _slow = sorted(_check_gaps, reverse=True)[:12]

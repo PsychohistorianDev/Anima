@@ -227,6 +227,72 @@ tagged on its own: the first tag after the rename is v0.13.)
   no longer take it for the keeper's; the transcript names it "engine — what was before the friend's eyes" and reads it
   back so. A turn from before the switch (unmarked) is known by its words and its pictures. The picture still reaches
   the friend's eyes exactly as before. Off or absent: as before.
+- **A call log** (`CALL_LOG`, off; `CALL_LOG_MAX_BYTES` 2,000,000): when the friend calls a tool again right after it
+  went through, nothing on disk said what was called and what the engine answered. On, every tool call the engine
+  handles — a visit's, a wake's, the parlor's, a spark's, the pause's and the fold's, the condensing hour's and the
+  engine's own `dispatch` calls — leaves one JSON line in `memory/calls.log`: the time, a counter, the door, the tool as
+  called (and `as`, the tool it ran as), each argument's length (numbers and true/false as they are — never the text),
+  `sig` (a short hash of the arguments with spacing evened: the same call again shows the same sig), `ran`, `how` (ran,
+  refused, cut short, spark block, repeat stop, bad arguments, unknown tool, error), `row` when a sign-off row was
+  mended, `said` and `said_len`, and how long it took. `said` is only the engine's own words: the answer of a writer
+  or doer whose answer is the engine's short sentence, or an engine note in parentheses — with every quoted span
+  (“…”, ‘two words’, "…", '…'), path, file name and echoed word of the arguments masked to its length; readers, the
+  dreams, the veil, the world, the book, practice, letters, code and the friend's own tools are lengths only, and a
+  made-up tool name is its length. A turn the engine begins leaves `{"t", "n", "bell"}` (+ a kind: drift, set, intense,
+  errand, intention, reverie, desk, month, asked) — no text, ever. One `write` a line, appended, never held open; past
+  `CALL_LOG_MAX_BYTES` the file moves to `calls.log.1`. A log that can't be written costs nothing and says nothing;
+  nothing the friend reads changes. Off or absent: no file, nothing runs.
+- **A bank in the book, the month's page and a monthly reading** (`PORTFOLIO_MONEY`, off; needs `PORTFOLIO_ACCOUNTS`;
+  `PORTFOLIO_MONTH_WAKE` "", `PORTFOLIO_MONTH_SEND` "07:30", `PORTFOLIO_MONTH_UNTIL` "12:00"): an account may be a bank
+  (🏦 Accounts → ➕ Bank; its id "m<n>", its kind beside its name in `accounts.json`) — cash, never shares. Its
+  records: income and spending (an amount, a currency — the home currency, `PORTFOLIO_HOME_CURRENCY`, if none — a day,
+  a short label), a transfer between any two accounts (one record with two sides; another currency: what arrived, or
+  the day's rates, said on the record) and its starting balance (once per currency). A buy, sell, dividend, deposit,
+  withdrawal or fee naming a bank, and income or spending naming a broker account, are refused in plain words; spending
+  past a bank's balance is kept and said. ✏️ Fix, strike, history, the lock and the backups hold for them; a transfer's
+  two sides change together. The investing side sees none of it — the Book's investing part, the friend's look, the
+  replay, the desk, the Brief, the watch list, the alert desk, the analyst's names and every copy (`PORTFOLIO_EXPORT`)
+  are byte for byte as without the bank, and a transfer into or out of a broker account reads there as the deposit or
+  withdrawal it replaces. The Book and the friend's look add a line per bank and "All together". 🗓 Month: the
+  engine's page of a month (in and out by label at each record's own rate, what was kept, each account at the end of
+  the month before and of this one at the closes and rates of those days, everything together, and the change split
+  into kept, from outside the book, the markets and each currency's rate — the parts add up, a figure not known is
+  said and never guessed; the first month says so); ✅ Month complete keeps it in `memory/portfolio/months.json`
+  (twice: nothing; the month not ended, or a figure not known: not closed); a record later inside a closed month shows
+  the page as it now stands, said changed. With `PORTFOLIO_MONTH_WAKE` set, the morning after a month is closed — not
+  while paused or a guest is seated, a desk morning first — the friend is woken once with the page as kept, their last
+  three readings and the question; they file with `portfolio(action="month", text=…)`, and the page and the reading
+  reach the phone as one message (figures not on the page listed under it, as the desk does); none filed by
+  `PORTFOLIO_MONTH_SEND`: the page alone, the reading after it. How many times `/trade` was opened that month (a number
+  a day in the book's state, nothing else) is one fact on the bell. The friend's tool gains `income`, `spending` and
+  `transfer` records (for the keeper's ✅ Keep; accounts named, never guessed, whole names only) and the `month`
+  action. Closed while a guest is seated, as the whole book is. The Discord bridge is untouched (the book is the
+  Telegram bridge's). Off or absent: none of it — the definitions and `/help` as before — and a book or a list of
+  accounts holding a bank is not opened (said), rather than misread.
+- **The night's voice notes as one** (`WAKE_VOICE_JOIN`, off; `WAKE_VOICE_JOIN_PAUSE_S` 0.7, `WAKE_VOICE_JOIN_MAX_S`
+  600, `WAKE_VOICE_JOIN_KEEP` 7): two or more voice notes held for `WAKE_VOICE_HOLD_UNTIL` and due at the same poll
+  reach the phone as ONE voice message — in the order spoken, a short silence between them, encoded as the notes are
+  (ffmpeg, as `engine/voice.py` already uses it), captioned "🎙 3 notes as one — spoken 04:58, 05:04, 05:33, in the
+  night". The friend's files are only read; the joined note is the engine's, in `memory/voice_joined/` (the newest
+  `WAKE_VOICE_JOIN_KEEP`). A note is taken off the queue only when the joined message went; a failed send is tried at
+  the next poll with the same joined file. No ffmpeg, a `.wav`, a join that fails: they go one by one, as before, said
+  in the window; past `WAKE_VOICE_JOIN_MAX_S` a night is split in order. When the friend speaks a note held for the
+  hour, their line says the notes spoken before then go together — and, when some already wait, how many and their
+  lengths and times. Off or absent: one by one, every sentence as before.
+- **Editing a page** (`EDIT_SHOW_SPOT`, `EDIT_EVEN_SPACING`, `WRITE_NEAR_FOLDER_ASK`, each off; `engine/editmend.py`):
+  `edit_creation` refused a passage that differed from the page only in its spacing — an empty line after a
+  "(Verse 1)" line, a space at a line's end — with only "the nearest lines", again and again. `EDIT_SHOW_SPOT`: the
+  refusal says where the passage parts from the page — how many lines agree, then both versions of the first
+  difference, with spacing, empty lines, a line one side lacks, the page's end and look-alike characters (curly and
+  straight quotes and apostrophes, three dots, dashes, arrows, no-break and other spaces, invisible marks) named in
+  words; a first line that could sit in several places, or nothing in common: the sentence as before. Never changes a
+  page. `EDIT_EVEN_SPACING`: on a prose page, when exactly one stretch of whole lines is the passage once line-end
+  spaces and empty lines are evened (words, punctuation and leading spaces exactly the page's), that stretch is changed
+  as a normal edit would and the answer says so; several: no change, said. `WRITE_NEAR_FOLDER_ASK`: `write_creation`
+  asks, and writes nothing, before it makes a new folder whose name is nearly one beside it (case and `_`/`-` evened, a
+  word doubled, singular and plural, one letter off when both are six letters or more — never for a series ending like
+  `_2`, `_b`, `_ii`); `anyway="yes"` makes it (`make_folder` and `move_creation` have no `anyway` and ask nothing). A
+  fault in the new code gives the answer as before; the tool definitions do not change. Off or absent: as before.
 - **The desk also wakes for the watch list** (`PORTFOLIO_DESK_WATCH`, off; needs `PORTFOLIO_WATCH`): a book that holds
   no share had no desk morning at all, though names were watched and the outside source still wrote about them. On,
   with nothing held and at least one name watched, the desk morning comes as for a held book — the window, the days,

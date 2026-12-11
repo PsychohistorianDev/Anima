@@ -1783,6 +1783,17 @@ def write_creation(path: str, content: str, anyway: str = "", about: str = "") -
         if _garbled(content):  # a page is forever; salad is refused before it is one
             return _garble_refusal(_garbled(content))
         content = _real_newlines(content)
+    if not p.parent.exists() and str(anyway or "").strip().lower() not in ("yes", "y", "true"):
+        # WRITE_NEAR_FOLDER_ASK (editmend.py): a NEW folder whose name is nearly one beside it is asked about, nothing
+        # written. Asked last, after every refusal above: one answer, never two questions. Off, or a fault in the
+        # check: written as before.
+        try:
+            import editmend
+            ask = editmend.near_folder(p)
+        except Exception:  # noqa: BLE001
+            ask = ""
+        if ask:
+            return ask
     new_folder = not p.parent.exists()
     p.parent.mkdir(parents=True, exist_ok=True)
     existed = p.exists()
@@ -1887,15 +1898,30 @@ def edit_creation(path: str, old_text: str, new_text: str, about: str = "") -> s
     crlf = "\r\n" in text
     body = text.replace("\r\n", "\n") if crlf else text
     old = old.replace("\r\n", "\n")
+    src = old  # the passage before its edges are taken off — the spacing build reads its lines as written
     count = body.count(old)
     if count == 0 and old.strip() != old:
         old = old.strip()
         count = body.count(old)
+    span, added = None, ""
+    if count == 0:
+        # EDIT_EVEN_SPACING / EDIT_SHOW_SPOT (editmend.py): exactly one stretch of whole lines that is the passage once
+        # line-end spaces and empty lines are evened is changed, and said; else the refusal says where the passage and
+        # the page part ways. Both knobs off: nothing of it runs. A fault: the refusal as before.
+        try:
+            import editmend
+            span, said, added = editmend.not_found(body, src, rel, prose)
+        except Exception:  # noqa: BLE001 — the new comparison never raises into the call
+            span, said, added = None, "", ""
+        if span is not None:
+            old, count = body[span[0]:span[1]], 1
+        elif said:
+            return note + said
     if count == 0:
         near = _nearest_lines(body, old)
         hint = (" The nearest lines on the page: " + " / ".join(f"\u201c{ln[:120]}\u201d" for ln in near) + ".") if near else ""
         return (f"{note}(that passage isn't in creations/{rel} — old_text must match the page exactly, word for word "
-                f"and line for line; read_creation shows it as it is now.{hint} Nothing was changed.)")
+                f"and line for line; read_creation shows it as it is now.{hint}{added} Nothing was changed.)")
     if count > 1:
         return (f"{note}(that passage is in creations/{rel} {count} times — give more of the text around it, so it is "
                 f"found once. Nothing was changed.)")
@@ -1905,12 +1931,16 @@ def edit_creation(path: str, old_text: str, new_text: str, about: str = "") -> s
         if new.strip() and _garbled(new):
             return _garble_refusal(_garbled(new))
         new = _real_newlines(new)
-    after = body.replace(old, new, 1)
+    # a stretch found with the spacing evened is changed where it was found, not wherever its words come first
+    after = body.replace(old, new, 1) if span is None else body[:span[0]] + new + body[span[1]:]
     if crlf:
         after = after.replace("\n", "\r\n")
     p.write_text(after, encoding="utf-8", newline="")
     _piece_mark(p)
     what = "taken out" if not new.strip() else "changed"
+    if span is not None:  # EDIT_EVEN_SPACING: said so — the sentence is editmend's
+        return (note + editmend.even_done(what, rel, len(old), len(new), len(after)) + mended
+                + _note_made("revised", p, after, about))
     return (note + f"{what} one passage of creations/{rel} ({len(old):,} \u2192 {len(new):,} characters; the page is "
             f"{len(after):,} now, the rest as it was)" + mended + _note_made("revised", p, after, about))
 
@@ -5002,7 +5032,17 @@ def speak(text: str, voice: str = "") -> str:
     if getattr(config, "WAKE_VOICE_TO_PHONE", False) and DOOR in ("a wake", "a reverie"):
         # a note spoken alone: no reply carries it — it waits on disk for the bridge, and the night's ones for
         # WAKE_VOICE_HOLD_UNTIL; the line says when it reaches the keeper, by the same rule
-        when = voice_out_queue(path, secs, DOOR)
+        joined = bool(getattr(config, "WAKE_VOICE_JOIN", False)) and ext == ".ogg"
+        waiting = voice_out_waiting() if joined else None  # WAKE_VOICE_JOIN: read before this note joins the queue
+        if joined:
+            when, nb = _voice_out_queue_nb(path, secs, DOOR)
+        else:
+            when, nb = voice_out_queue(path, secs, DOOR), 0.0
+        if joined and nb > 0:
+            try:
+                return voice_join_line(f"{secs:.0f}s in {used}{chosen_note}", when, rel, waiting, nb)
+            except Exception:  # noqa: BLE001 — the plain form, no count: never a guess
+                return VOICE_JOIN_FIRST.format(spoken=f"{secs:.0f}s in {used}{chosen_note}", when=when, rel=rel)
         return (f"(spoken: {secs:.0f}s in {used}{chosen_note} — it reaches your keeper's phone {when}, as a voice note; "
                 f"nothing else is asked of you. It stays at {rel})")
     _pending_voice.append({"path": str(path), "seconds": secs, "text": text, "voice": used})
@@ -5073,6 +5113,12 @@ def _voice_out_save(items: list[dict]) -> None:
 
 def voice_out_queue(path, secs: float, door: str) -> str:
     """Queue a note for the bridge; returns when it reaches the keeper's phone, in words. Never raises."""
+    return _voice_out_queue_nb(path, secs, door)[0]
+
+
+def _voice_out_queue_nb(path, secs: float, door: str) -> tuple[str, float]:
+    """voice_out_queue, and the hour (epoch) this note is held for — 0 when it isn't; for speak's line, per call
+    (nothing shared between calls)."""
     now = datetime.now()
     nb, wq = voice_out_rule(now)
     try:
@@ -5089,13 +5135,65 @@ def voice_out_queue(path, secs: float, door: str) -> str:
     except Exception:  # noqa: BLE001
         held = False
     at = f"at {datetime.fromtimestamp(nb):%H:%M}" if nb > now.timestamp() else ""
+    hold_for = nb if at else 0.0  # held for the hour: by the same reading as the words
     if held:
-        return "once your keeper's quiet ends" + (f" (not before {at[3:]})" if at else "")
+        return "once your keeper's quiet ends" + (f" (not before {at[3:]})" if at else ""), hold_for
     if at:
-        return at
+        return at, hold_for
     if wq:
-        return "once the night's quiet hours end"
-    return "in a moment"
+        return "once the night's quiet hours end", hold_for
+    return "in a moment", hold_for
+
+
+# ---- WAKE_VOICE_JOIN: the night's notes reach the keeper as ONE voice note -------------------------------------------
+# The bridge joins the notes held for the hour (telegram.deliver_voice_out); the friend's line says so. Each sentence the
+# friend reads lives here, once.
+VOICE_JOIN_FIRST = ("(spoken: {spoken} — it reaches your keeper's phone {when}; the notes you speak before then go to "
+                    "them together, joined into one voice note when they can be, in the order spoken; nothing else is "
+                    "asked of you. It stays at {rel})")
+VOICE_JOIN_WITH = ("(spoken: {spoken} — it reaches your keeper's phone {when} together with the {n} already waiting "
+                   "({which}), joined into one voice note when they can be, in the order spoken; nothing else is asked of "
+                   "you. It stays at {rel})")
+VOICE_JOIN_ONE = "{secs}s, spoken {hm}"  # the one already waiting
+VOICE_JOIN_EACH = "{secs}s at {hm}"  # each of several already waiting
+VOICE_JOIN_MORE = "and {n} more"  # past VOICE_JOIN_LIST of them
+VOICE_JOIN_LIST = 5
+
+
+def voice_out_waiting() -> list[dict] | None:
+    """The queue as it stands (held notes not yet sent are among it); None when it can't be read — never a guess. No
+    queue yet is an empty one. Never raises."""
+    try:
+        f = _voice_out_file()
+        if not f.exists():
+            return []
+        d = json.loads(f.read_text(encoding="utf-8"))
+        return d if isinstance(d, list) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def voice_join_line(spoken: str, when: str, rel: str, waiting: list | None, nb: float) -> str:
+    """What the friend reads when a note is held for the hour and the night's notes go as one. `waiting`: the queue
+    before this note joined it (None — unreadable: the first form, no count)."""
+    same = []
+    for x in waiting or []:
+        try:
+            if (isinstance(x, dict) and str(x.get("path") or "").lower().endswith(".ogg")  # a .wav is never joined
+                    and abs(float(x.get("not_before") or 0) - nb) < 1):
+                same.append((float(x.get("seconds") or 0), datetime.fromisoformat(str(x.get("spoken")))))
+        except (TypeError, ValueError):
+            continue  # one whose time can't be read is not counted: the count is only what is known
+    if not same:
+        return VOICE_JOIN_FIRST.format(spoken=spoken, when=when, rel=rel)
+    if len(same) == 1:
+        which = VOICE_JOIN_ONE.format(secs=f"{same[0][0]:.0f}", hm=f"{same[0][1]:%H:%M}")
+    else:
+        bits = [VOICE_JOIN_EACH.format(secs=f"{s_:.0f}", hm=f"{t_:%H:%M}") for s_, t_ in same[:VOICE_JOIN_LIST]]
+        if len(same) > VOICE_JOIN_LIST:
+            bits.append(VOICE_JOIN_MORE.format(n=len(same) - VOICE_JOIN_LIST))
+        which = ", ".join(bits)
+    return VOICE_JOIN_WITH.format(spoken=spoken, when=when, rel=rel, n=len(same), which=which)
 
 
 def voice_out_sent(path: str) -> None:
@@ -7089,8 +7187,20 @@ def portfolio_accounts(action: str = "look", symbol: str = "", kind: str = "", q
     return _portfolio(action, symbol, kind, qty, price, date, fee, why, text, all, account)
 
 
+def portfolio_money(action: str = "look", symbol: str = "", kind: str = "", qty: str = "", price: str = "",
+                    date: str = "", fee: str = "", why: str = "", text: str = "", all: str = "", account: str = "",
+                    label: str = "", to_account: str = "", to_amount: str = "", to_currency: str = "",
+                    month: str = "") -> str:
+    """(PORTFOLIO_MONEY) The portfolio tool with the keeper's bank: income, spending and transfer records (label,
+    to_account, to_amount, to_currency) and the month's page (month). Its own function, as portfolio_accounts is."""
+    return _portfolio(action, symbol, kind, qty, price, date, fee, why, text, all, account,
+                      money={"label": label, "to_account": to_account, "to_amount": to_amount,
+                             "to_currency": to_currency, "month": month})
+
+
 def _portfolio(action: str = "look", symbol: str = "", kind: str = "", qty: str = "", price: str = "", date: str = "",
-               fee: str = "", why: str = "", text: str = "", all: str = "", account: str = "") -> str:
+               fee: str = "", why: str = "", text: str = "", all: str = "", account: str = "",
+               money: dict | None = None) -> str:
     import portfolio as pf
     try:
         import penpal as _pp
@@ -7116,7 +7226,10 @@ def _portfolio(action: str = "look", symbol: str = "", kind: str = "", qty: str 
                        else f"\nheld in the {split[0][0]} account" if split else "")
     if a in ("look", "book", "show", ""):
         said = pf.since_last_look(which)
-        out = pf.block(which, for_friend=True)
+        fig = {} if money is not None and pf.money_on() else None  # PORTFOLIO_MONEY: the bank's lines after the book's
+        out = pf.block(which, for_friend=True, **({"fig": fig} if fig is not None else {}))
+        if fig is not None:
+            out += pf.money_lines(which, fig=fig)
         news = pf.adoption_news("friend")
         if news:
             out += "\n\n" + news
@@ -7143,6 +7256,8 @@ def _portfolio(action: str = "look", symbol: str = "", kind: str = "", qty: str 
     if a in ("record", "write", "add"):
         missing = [n for n, v in (("kind", kind), ("date", date)) if not str(v or "").strip()]
         k = str(kind or "").strip().lower()
+        if money is not None and pf.money_on() and k in pf.MONEY_REC_KINDS:  # PORTFOLIO_MONEY: a bank's records
+            return _record_money(pf, which, paper, k, symbol, price, date, why, account, money)
         if k in ("convert", "conversion"):  # the keeper's, on the phone, for now
             if pf.auto_on():  # the book converts by itself
                 return ("(the book converts by itself at the day's rate when a buy needs it — nothing to record; nothing "
@@ -7225,13 +7340,99 @@ def _portfolio(action: str = "look", symbol: str = "", kind: str = "", qty: str 
         return (f"watching {e['symbol']}" + (f" ({e['name']})" if e.get("name") else "") + f" — added at "
                 f"{pf.money(float(e['price']), e['currency'])} ({e['price_said']})" + (f" — why: {e['why']}" if e.get("why") else "")
                 + ". Your keeper is told in the next brief.")
+    if a == "month" and money is not None and pf.money_on():  # PORTFOLIO_MONEY: the month's page, and the reading
+        import bookmonth
+        if str(text or "").strip():
+            return bookmonth.file(text, str(money.get("month") or "").strip())
+        return bookmonth.friend_view(str(money.get("month") or "").strip())
     return ("(bad arguments: action is one of look, price, record, history" + (", brief" if _desk_on() else "")
-            + (", watch, note, ledger" if _watch_on() else "") + " — nothing was done)")
+            + (", watch, note, ledger" if _watch_on() else "")
+            + (", month" if money is not None and pf.money_on() else "") + " — nothing was done)")
+
+
+def _record_money(pf, which: str, paper: str, k: str, symbol, price, date, why, account, money: dict) -> str:
+    """(PORTFOLIO_MONEY) The friend's record of a bank's: income, spending or a transfer — written down for the keeper's
+    Keep, as every record of the friend's. The accounts are named by the friend, never guessed (one bank shown: it may
+    be left out of income and spending, as one broker account may be); a starting balance is the keeper's, on the
+    phone."""
+    if k == "start":
+        return ("(a starting balance is your keeper's — they enter it on their phone (/trade → ➕ Record); nothing was "
+                "written)")
+    lab, to_acct = str(money.get("label") or "").strip(), money.get("to_account")
+    to_amt, to_cur = str(money.get("to_amount") or "").strip(), str(money.get("to_currency") or "").strip()
+    for nm_, v_ in (("account", account), ("to_account", to_acct)):
+        if v_ not in (None, "") and not isinstance(v_, str):
+            return f"(bad arguments: {nm_} is the account's name, in words; nothing was written)"
+    to_acct = str(to_acct or "").strip()
+    try:
+        banks = pf.money_shown(which)
+        vis = pf.shown(which) + banks
+    except pf.AccountsUnreadable as e:
+        return f"(refused: {e} — nothing was written)"
+    said = str(account or "").strip()
+    if k == "transfer":
+        need = [n for n, v in (("account", said), ("to_account", to_acct), ("price", price), ("symbol", symbol),
+                               ("to_currency", to_cur), ("date", date)) if not str(v or "").strip()]
+        if need:
+            return ("(bad arguments: a transfer needs " + ", ".join(need) + " — account (where it left), to_account "
+                    "(where it arrived), price and symbol (the amount and currency that left), to_currency (the "
+                    "currency that arrived), to_amount when it was another currency (left out: the day's rate), date; "
+                    "nothing was written)")
+    else:
+        need = [n for n, v in (("price", price), ("label", lab), ("date", date)) if not str(v or "").strip()]
+        if not said and len(banks) != 1:
+            need.insert(0, "account")
+        if need:
+            return (f"(bad arguments: {k} needs " + ", ".join(need) + " — account (your keeper's bank: "
+                    + (", ".join(x["name"] for x in banks) or "none is in the book yet") + "), price (the amount), symbol "
+                    f"(the currency — {pf.home()} if left out), label (a short word: {pf.MONEY_EXAMPLES[k]}…), date; "
+                    "nothing was written)")
+    names = ", ".join(x["name"] for x in vis)
+
+    def find(nm_):
+        hit = pf.find_account(nm_, which, vis)
+        if hit is None:
+            hidden = pf.find_account(nm_, which, [x for x in pf.registry(which) if x["hidden"]])
+            return None, (f"the {hidden['name']} account is hidden — your keeper shows it again on their phone" if hidden
+                          else f"“{nm_}” isn't one of your keeper's accounts — they are: {names}; if you don't know "
+                               "which it was, ask your keeper")
+        return hit, ""
+    frm, no = find(said) if said else (banks[0], "")
+    if frm is None:
+        return f"(bad arguments: {no}; nothing was written)"
+    to_id = None
+    if k == "transfer":
+        to, no = find(to_acct)
+        if to is None:
+            return f"(bad arguments: {no}; nothing was written)"
+        to_id = to["id"]
+    rec, no = pf.make_money(k, frm["id"], price, symbol, date, lab, why, by="friend", which=which, to_account=to_id,
+                            to_amount=to_amt or None, to_currency=to_cur or None)
+    if rec is None:
+        return f"(refused: {no} — nothing was written)"
+    if pf.pending_unique() and not pf.state_readable():  # its counter lives there: never written over
+        return ("(refused: the book's state file (memory/portfolio/state.json) can't be read — your keeper needs to "
+                "look; nothing was written)")
+    if pf.add_pending(rec, which) is None:
+        return "(refused: the record couldn't be written down — nothing was kept)"
+    return (f"written down for your keeper to keep{paper}: {pf.record_line(rec)}{pf.money_after(rec, which)}. It is kept "
+            "only when your keeper taps Keep on their phone — read it back to them.")
 
 
 def _accounts_on() -> bool:
     """PORTFOLIO_ACCOUNTS: the keeper's broker accounts in one book; the friend's record names the account."""
     return bool(getattr(config, "PORTFOLIO_ACCOUNTS", False)) and bool(getattr(config, "PORTFOLIO_ON", False))
+
+
+def _money_on() -> bool:
+    """PORTFOLIO_MONEY: a bank in the book; the friend's record takes income, spending and transfer; the month's
+    page."""
+    return bool(getattr(config, "PORTFOLIO_MONEY", False)) and _accounts_on()
+
+
+def _pf_months(actions: str) -> str:
+    """The tool's actions with month last, when a bank may be in the book; as they were otherwise."""
+    return actions.replace(" or ", ", ") + " or month" if _money_on() else actions
 
 
 def _watch_on() -> bool:
@@ -7973,6 +8174,12 @@ def runaway_refusal(msg: dict, call: dict) -> str:
     """What a call the engine cut short in a loop returns in place of running (ollama_client: `aborted_call`, the
     door's watch or Ollama's whole call) — a fact, short, that the friend can act on; "" for any other call, which runs as
     ever. Nothing of the friend's is edited: the call stays in the history as their step, trimmed to its head."""
+    if call_log_on():  # CALL_LOG: the call seen (its mended row, for dispatch's line); a cut one logged once
+        return _cl_cut(msg, call, _runaway_said)
+    return _runaway_said(msg, call)
+
+
+def _runaway_said(msg: dict, call: dict) -> str:
     cut = msg.get("aborted_call") or {}
     calls = msg.get("tool_calls") or []
     # a call still being written when the reply hit its length limit (num_predict) never closed: its arguments are
@@ -8006,6 +8213,8 @@ def held_refusal_everywhere(msg: dict, call: dict) -> str:
     absent, and for any call runaway_refusal lets run. A fault in the check fails CLOSED when the message says the reply
     ended at its length limit or the engine cut a call: the call is refused, never run as the friend's words; with
     neither, nothing was cut and the call runs, as before."""
+    if call_log_on():  # CALL_LOG: the call seen, for dispatch's line
+        _cl_seen(msg, call)
     if not getattr(config, "HELD_CALLS_REFUSED_EVERYWHERE", False):
         return ""
     try:
@@ -8020,7 +8229,7 @@ def held_refusal_everywhere(msg: dict, call: dict) -> str:
             print(f"   (a cut call could not be checked — {type(e).__name__}; nothing was cut, it runs)", flush=True)
             return ""
         print(f"   (a cut call could not be checked — {type(e).__name__}; the reply was cut, so it is not run)", flush=True)
-        return held_refusal_closed(msg, call)
+        return call_log_cut(msg, call, held_refusal_closed(msg, call))  # CALL_LOG: its line, once
 
 
 def held_refusal_closed(msg, call) -> str:
@@ -8612,11 +8821,488 @@ def _arrived(args: dict) -> str:
             if args else " The call came with no arguments.")
 
 
+# ---- CALL_LOG: the call log ----------------------------------------------------------------------------------------
+# When the friend calls a tool again right after it went through, nothing on disk said what was called and what the
+# engine answered. With CALL_LOG, one JSON line a call in memory/calls.log: the tool's name, each argument's LENGTH (never
+# its words), a short hash of the arguments (the same call again shows as the same sig), whether the tool ran, how the
+# call ended, how long it took — and what the engine said back only when those are the engine's own words: the friend's
+# pages, journal, memories, dreams and words are theirs, and none of theirs or the keeper's reaches the file. Appended,
+# one write a line, never held open; past CALL_LOG_MAX_BYTES it moves to calls.log.1. Nothing the friend reads changes,
+# and nothing is decided from it. False or absent: nothing is written, nothing runs.
+_CL = _threading.local()  # .depth (inside a logged dispatch), .ctx (the step's msg and call), .cut (cut calls logged)
+_CL_COUNT = [0]
+_CL_LOCK = _threading.Lock()
+CALL_LOG_HOW = ("ran", "refused", "cut short", "spark block", "repeat stop", "bad arguments", "unknown tool", "error")
+# whose normal answer is the engine's own short sentence — `said` is that answer (masked, cut at 300). Left off: do_nothing
+# ("resting — " and the friend's reason as given), paint (file names made from the friend's prompt, the names in it, the
+# painter's hints), start_project and the projects' closers, seal_letter, keep_song, the date book, intentions, rules,
+# questions, the outbox, the stone's doers — their answers carry the friend's words or another module's, unread here.
+CALL_LOG_SAID = frozenset({
+    "write_journal", "remember", "leave_thread", "append_creation", "write_creation", "edit_creation", "move_creation",
+    "make_folder", "condense_day", "condense_period", "fold_visit", "edit_identity", "update_projects", "update_keeper",
+    "update_destiny", "next_spark", "speak"})
+# lengths only, even for a parenthetical note: the dreams, the veil, the world, the book, the keeper's practice, letters
+# from others, and code the friend runs (its output is the friend's program's); every reader — a page, a file, a memory,
+# a web page, search results, a picture's or a song's facts, the garden, the room, the shelf of skills — and the stone's
+# touches (the keeper's times); the friend's own forged tools too, and any call whose path is in the veil's, the
+# adventures', the world trip's or the dream book's folder (a reader's note put in front of a page must not let the page
+# through)
+CALL_LOG_NEVER = frozenset({
+    "read_dreams", "veil_finish", "veil_show", "veil_let_go", "world", "portfolio", "practice", "penpal",
+    "run_python", "run_skill_script", "create_tool",
+    "read_creation", "read_journal", "read_file", "read_html", "read_pdf", "read_epub", "use_skill", "recall",
+    "search_creations", "list_creations", "list_shared", "find_shared", "read_web", "search_web", "clip_web",
+    "news_headlines", "random_wikipedia", "search_wikipedia", "look_at", "look_outside", "listen_to", "watch",
+    "songbook", "garden", "room", "list_skills", "browse_skills", "fetch_skill", "feel",
+    "send_waiting", "let_go_waiting"})  # their no-match note lists the waiting letters' titles
+_CL_BELL_KINDS = ("drift", "set", "intense", "errand", "intention", "reverie", "desk", "asked", "month")
+_CL_PAREN_DONE = ("(eyes opening", "(spoken:", "(the stone,", "(nothing touched the stone")  # done, said in parentheses
+_CL_WORD_RE = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
+_CL_VOCAB: list = []
+_CL_KEEP_FILES = {"self.md", "projects.md", "keeper.md", "destiny.md", "readme.md", "config.py", "thread.log"}
+
+
+def call_log_on() -> bool:
+    return bool(getattr(config, "CALL_LOG", False))
+
+
+def _cl_parse(arguments) -> dict:
+    a = arguments
+    if isinstance(a, str):
+        try:
+            a = json.loads(a) if a.strip() else {}
+        except json.JSONDecodeError:
+            a = {"_raw": a}
+    return a if isinstance(a, dict) else {"_": a}
+
+
+def _cl_flat(v):
+    if isinstance(v, str):
+        return " ".join(v.split())
+    if isinstance(v, dict):
+        return {str(k): _cl_flat(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_cl_flat(x) for x in v]
+    return v
+
+
+def _cl_sig(a: dict) -> str:
+    raw = json.dumps(_cl_flat(a), sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha1(raw.encode("utf-8", "replace")).hexdigest()[:8]
+
+
+def _cl_args(a: dict) -> dict:
+    out: dict = {}
+    for i, (k, v) in enumerate(a.items()):
+        key = str(k) if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,39}", str(k)) else f"[key {len(str(k))}]"
+        if key in out:
+            key = f"{key} {i}"
+        if isinstance(v, str):
+            out[key] = len(v)
+        elif isinstance(v, (bool, int, float)) or v is None:
+            out[key] = v
+        else:
+            out[key] = len(json.dumps(v, ensure_ascii=False, default=str))
+    return out
+
+
+def _cl_strings(v) -> list:
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, dict):
+        return [s for x in v.values() for s in _cl_strings(x)]
+    if isinstance(v, (list, tuple)):
+        return [s for x in v for s in _cl_strings(x)]
+    return []
+
+
+def _cl_name(name) -> str:
+    """The name as the friend called it — unless it carries more than a name (a space, or past 64 characters): its length."""
+    n = str(name or "")
+    if re.fullmatch(r"\S{1,64}", n):
+        c = canonical_name(n)  # only a name the engine takes for a real tool: a made-up one may be words
+        if c in _BUILTIN_IMPL or c in _HER_TOOLS:
+            return n
+    return f"[{len(n)}]"
+
+
+def _cl_pairs(s: str, op: str, cl: str, words_only: bool = False, apos: bool = False) -> str:
+    """Every span inside op…cl (nested counted; a stray closer stretches the span before it; one never closed runs to
+    the end) → op + [its length] + cl. words_only: a span of one word stays as it is. apos: a closer between two
+    letters is an apostrophe."""
+    spans: list = []
+    depth, start = 0, 0
+    for i, ch in enumerate(s):
+        if ch == op and op != cl:
+            if depth == 0:
+                start = i
+            depth += 1
+        elif ch == cl:
+            if apos and 0 < i < len(s) - 1 and s[i - 1].isalnum() and s[i + 1].isalnum():
+                continue
+            if op == cl:
+                if depth == 0:
+                    start, depth = i, 1
+                else:
+                    spans.append([start, i, True])
+                    depth = 0
+            elif depth > 0:
+                depth -= 1
+                if depth == 0:
+                    spans.append([start, i, True])
+            elif spans and not apos:
+                spans[-1][1] = i
+    if depth > 0:
+        spans.append([start, len(s), False])
+    out, at = [], 0
+    for a, b, closed in spans:
+        inner = s[a + 1:b]
+        if words_only and not re.search(r"\s", inner):
+            continue
+        out.append(s[at:a] + op + f"[{len(inner)}]" + (cl if closed else ""))
+        at = b + 1 if closed else len(s)
+    out.append(s[at:])
+    return "".join(out)
+
+
+def _cl_singles(s: str) -> str:
+    """'…' (a straight single quote opening after a non-letter, closing before one) → '[N]'; an unclosed one stays.
+    Linear: each place's next closer is known from one pass back from the end."""
+    n = len(s)
+    nxt = [n] * (n + 1)
+    for j in range(n - 1, -1, -1):
+        nxt[j] = j if (s[j] == "'" and j > 0 and not s[j - 1].isspace()
+                       and (j == n - 1 or not s[j + 1].isalnum())) else nxt[j + 1]
+    out, at, i = [], 0, 0
+    while i < n:
+        if s[i] == "'" and (i == 0 or not s[i - 1].isalnum()) and i + 1 < n and not s[i + 1].isspace():
+            j = nxt[i + 1]
+            if j < n:
+                out.append(s[at:i] + f"'[{j - i - 1}]'")
+                at = i = j + 1
+                continue
+        i += 1
+    out.append(s[at:])
+    return "".join(out)
+
+
+def _cl_vocab() -> set:
+    """The words of the engine's own sentences: every string in tools.py that is not a docstring. Read once."""
+    if _CL_VOCAB:
+        return _CL_VOCAB[0]
+    import ast
+    words: set = set()
+    try:
+        tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+        docs = {id(n.body[0].value) for n in ast.walk(tree)
+                if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and n.body
+                and isinstance(n.body[0], ast.Expr) and isinstance(getattr(n.body[0], "value", None), ast.Constant)}
+        for n in ast.walk(tree):
+            if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs:
+                words.update(w.lower() for w in _CL_WORD_RE.findall(n.value))
+    except Exception:  # noqa: BLE001 — no vocabulary: every echoed word of theirs is masked
+        words = set()
+    _CL_VOCAB.append(words)
+    return words
+
+
+def _cl_echo(s: str, arguments) -> str:
+    """The friend's argument's words, wherever the engine's sentence repeats them: the whole argument as written, any run
+    of four of those words in a row, and any single one of them that is not one of the engine's own → [its length]."""
+    texts = [t for t in _cl_strings(arguments) if t.strip()]
+    if not texts:
+        return s
+    for t in sorted({x.strip() for x in texts if len(x.strip()) >= 3}, key=len, reverse=True):
+        s = re.sub(r"(?<!\w)" + re.escape(t) + r"(?!\w)", lambda m: f"[{len(m.group(0))}]", s)
+    seqs = [[w.lower() for w in _CL_WORD_RE.findall(t)] for t in texts]
+    theirs = {w for q in seqs for w in q}
+    grams = {tuple(q[i:i + 4]) for q in seqs for i in range(len(q) - 3)}
+    toks = list(_CL_WORD_RE.finditer(s))
+    low = [m.group(0).lower() for m in toks]
+    mark = [False] * len(toks)
+    for i in range(len(toks) - 3):
+        if tuple(low[i:i + 4]) in grams:
+            mark[i] = mark[i + 1] = mark[i + 2] = mark[i + 3] = True
+    vocab = _cl_vocab() if theirs else set()
+    for i, w in enumerate(low):
+        if w in theirs and not w.isdigit() and w not in vocab:
+            mark[i] = True
+    out, at, i = [], 0, 0
+    while i < len(toks):
+        if not mark[i]:
+            i += 1
+            continue
+        j = i
+        while j + 1 < len(toks) and mark[j + 1] and not s[toks[j].end():toks[j + 1].start()].strip(" ,;:—-"):
+            j += 1
+        a, b = toks[i].start(), toks[j].end()
+        out.append(s[at:a] + f"[{b - a}]")
+        at, i = b, j + 1
+    out.append(s[at:])
+    return "".join(out)
+
+
+def _cl_paths(s: str) -> str:
+    """A path or a file's name is the friend's: creations/[N], or [N] (the engine's own page names stay)."""
+    def path(m):  # one maximal run of path characters at a time: linear on any shape
+        tok = m.group(0)
+        k = min((i for i in (tok.find("/"), tok.find("\\")) if i >= 0), default=-1)
+        if k < 0 or not tok[k + 1:].strip("/\\") or not re.search(r"[^\W\d_]", tok):  # a letter anywhere in the run, a leading slash too
+            return tok
+        head, rest = tok[:k], tok[k + 1:]
+        if head in ("engine",):
+            return tok
+        return f"{head}/[{len(rest)}]" if head in ("creations", "journal", "memory") else f"[{len(tok)}]"
+    s = re.sub(r"[\w.\-/\\]+", path, s)
+    return re.sub(r"(?<![\w\[])[\w\-]+\.(?:md|txt|png|jpe?g|webp|gif|py|json|html?|pdf|epub|csv|log|wav|mp3|ogg)\b",
+                  lambda m: m.group(0) if m.group(0).lower() in _CL_KEEP_FILES else f"[{len(m.group(0))}]", s)
+
+
+def _cl_mask(s: str, arguments) -> str:
+    """What stands inside quotes → the quote, [its length], the quote; tool names in backticks stay, anything else in
+    them goes; paths and file names go; then any word of the friend's arguments the sentence repeats."""
+    s = str(s)
+    for t in sorted({x.strip() for x in _cl_strings(arguments) if len(x.strip()) >= 3}, key=len, reverse=True):
+        s = s.replace(t, f"[{len(t)}]")  # the arguments first, as written — spaces and all, before any pass
+    for op, cl in (("“", "”"), ("«", "»"), ("「", "」"), ("『", "』")):
+        s = _cl_pairs(s, op, cl)
+    s = _cl_pairs(s, "‘", "’", words_only=True, apos=True)
+    s = _cl_pairs(s, '"', '"')
+    s = _cl_singles(s)
+    s = re.sub(r"`([^`]*)`", lambda m: m.group(0) if m.group(1) and _cl_name(m.group(1)) == m.group(1)
+               else f"`[{len(m.group(1))}]`", s)
+    s = _cl_paths(s)
+    return _cl_echo(s, arguments)
+
+
+def _cl_never(tool: str, a: dict) -> bool:
+    if tool in CALL_LOG_NEVER or tool in _HER_TOOLS:
+        return True
+    folders = [str(getattr(config, k, d) or d).replace("\\", "/").strip("/").lower() for k, d in
+               (("VEIL_DIR", "veil"), ("ADVENTURE_DIR", "adventures"), ("WORLD_TRIP_DIR", "the-world"),
+                ("DREAM_PAINT_DIR", "dream_book"))]
+    for v in _cl_strings(a):
+        p = v.replace("\\", "/").strip().lstrip("./").lower()
+        p = p[len("creations/"):] if p.startswith("creations/") else p
+        if any(f and (p == f or p.startswith(f + "/")) for f in folders):
+            return True
+    return False
+
+
+def _cl_said(tool: str, a: dict, result, name: str = "") -> str | None:
+    if result is None or _cl_never(tool, a):
+        return None
+    r = str(result)
+    m = re.match(r"\((?:tool error in [^:\n]{1,80}|your tool [^\n]{1,80}? failed oddly): ", r)
+    if m:  # a fault's own text can be anything — a word of theirs in a KeyError: the head, and its length
+        r = m.group(0) + f"[{len(r) - m.end()}]"
+    theirs = dict(a, **({"\x00name": name} if name and _cl_name(name) != name else {}))  # a name with words in it: theirs too
+    if tool in CALL_LOG_SAID:
+        return _cl_mask(r[:1000], theirs)[:300]  # only the head is masked: linear, and the cut is 300 after
+    s = r.strip()
+    if len(r) <= 700 and _cl_one_paren(s):
+        return _cl_mask(r, theirs)[:300]
+    return None
+
+
+def _cl_one_paren(s: str) -> bool:
+    """One note in parentheses: the "(" at the start closes at the very last character, never before."""
+    if not (s.startswith("(") and s.endswith(")")):
+        return False
+    depth = 0
+    for i, ch in enumerate(s):
+        depth += (ch == "(") - (ch == ")")
+        if depth <= 0 and i < len(s) - 1:
+            return False
+    return depth == 0
+
+
+def _cl_how(result, ran: bool) -> str:
+    r = str(result or "").lstrip()
+    if not ran:
+        if r.startswith("(unknown tool"):
+            return "unknown tool"
+        if r.startswith(("(bad arguments", "(couldn't parse")):
+            return "bad arguments"
+        return "refused"
+    if r.startswith(("(tool error in", "(your tool ")):
+        return "error"
+    if r.startswith("(bad arguments"):
+        return "bad arguments"
+    if r.startswith("(") and not r.startswith(_CL_PAREN_DONE):
+        return "refused"
+    return "ran"
+
+
+def _cl_write(rec: dict) -> None:
+    """One line, one write, appended; past CALL_LOG_MAX_BYTES the file moves to calls.log.1 first. Never raises, never
+    makes a folder."""
+    import os as _os
+    try:
+        p = Path(config.MEMORY_DIR) / "calls.log"
+        line = json.dumps(rec, ensure_ascii=False, default=str) + "\n"
+    except Exception:  # noqa: BLE001
+        return
+    try:
+        cap = int(getattr(config, "CALL_LOG_MAX_BYTES", 2_000_000) or 0)
+        if cap and p.stat().st_size > cap:
+            _os.replace(p, p.with_name("calls.log.1"))
+    except Exception:  # noqa: BLE001 — not there yet, or another process moved it first
+        pass
+    try:
+        with open(p, "a", encoding="utf-8", errors="replace", newline="\n") as f:
+            f.write(line)
+    except Exception:  # noqa: BLE001 — a log is never the call's problem
+        pass
+
+
+def _cl_head() -> dict:
+    with _CL_LOCK:
+        _CL_COUNT[0] += 1
+        n = _CL_COUNT[0]
+    return {"t": datetime.now().isoformat(timespec="seconds"), "n": n}
+
+
+def _cl_line(name, arguments, result, ran: bool, how: str, ms=None, row=None) -> None:
+    rec = _cl_head()
+    rec["door"] = DOOR or "a visit"  # as steps.log and attempts.log name it
+    d = sys.modules.get("doors")
+    rec["who"] = ", ".join(sorted(x for x in getattr(d, "_marked", ()) if x != "brain")) or "console"
+    try:
+        pp, pf = sys.modules.get("penpal"), sys.modules.get("portfolio")
+        if (pp is not None and getattr(pp, "turn_guest", "")) or (pf is not None and pf.guest_here()):
+            rec["guest"] = True
+    except Exception:  # noqa: BLE001
+        pass
+    a = _cl_parse(arguments)
+    tool = canonical_name(str(name or ""))
+    rec["tool"] = _cl_name(name)
+    if tool != str(name or "") and (tool in _BUILTIN_IMPL or tool in _HER_TOOLS):
+        rec["as"] = tool
+    rec["args"] = _cl_args(a)
+    rec["sig"] = _cl_sig(a)
+    rec["ran"] = bool(ran)
+    rec["how"] = how
+    if row:
+        rec["row"] = row
+    said = _cl_said(tool, a, result, str(name or ""))
+    if said is not None:
+        rec["said"] = said
+    rec["said_len"] = len(str(result if result is not None else ""))
+    if ms is not None:
+        rec["ms"] = ms
+    _cl_write(rec)
+
+
+def _cl_seen(msg, call) -> None:
+    """The step's message and the call about to run (the door asked runaway_refusal or held_refusal_everywhere first):
+    dispatch reads it for the row the engine mended. Knob on only."""
+    _CL.ctx = (msg, call)
+
+
+def _cl_cut(msg, call, fn):
+    """runaway_refusal with the knob on: the call seen, and a call the engine cut short logged once (a door that asks
+    twice for the same call writes one line)."""
+    _cl_seen(msg, call)
+    said = fn(msg, call)
+    if said:
+        call_log_cut(msg, call, said)
+    return said
+
+
+def call_log_cut(msg, call, said):
+    """A call answered with the cut-short refusal (never run): its line, once per call. Returns said, untouched."""
+    if not said or not call_log_on():
+        return said
+    try:
+        seen = getattr(_CL, "cut", None)
+        if seen is None:
+            seen = _CL.cut = []
+        if any(m is msg and c is call for m, c in seen):
+            return said
+        seen.append((msg, call))
+        del seen[:-32]
+        fn = (call or {}).get("function") or {}
+        _cl_line(fn.get("name", ""), fn.get("arguments", {}), said, False, "cut short")
+    except Exception:  # noqa: BLE001
+        pass
+    return said
+
+
+def call_log_told(name, arguments, result, how: str) -> None:
+    """A call the door answered itself, the tool never asked (a spark's journal, the same failed call again, a door's own
+    refusal): its line. how "" — nothing (the dispatch or the cut logged it)."""
+    if not how or not call_log_on():
+        return
+    try:
+        _cl_line(name, arguments, result, False, how)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def call_bell(bell: str, kind=None) -> None:
+    """A turn the engine began, not the keeper: {"t", "n", "bell"} (+ "kind", one word of _CL_BELL_KINDS). kind may be a function,
+    asked only with the knob on. No text, ever."""
+    if not call_log_on():
+        return
+    try:
+        rec = _cl_head()
+        rec["bell"] = str(bell)
+        k = kind() if callable(kind) else kind
+        if isinstance(k, str) and k in _CL_BELL_KINDS:
+            rec["kind"] = k
+        _cl_write(rec)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _cl_row(ctx, arguments):
+    """[sent, all] when the door's call is the one whose sign-off row the engine mended (with_row_note adds its note)."""
+    try:
+        if not ctx:
+            return None
+        msg, call = ctx
+        if ((call or {}).get("function") or {}).get("arguments") is not arguments or not row_note(msg, call):
+            return None
+        rm = msg.get("row_mended") or {}
+        return [int(rm.get("sent") or 0), int(rm.get("all") or 0)]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _dispatch_logged(name, arguments) -> str:
+    """dispatch with the knob on, for the call the friend made (not its inner hops): run exactly as without, then one line."""
+    import time as _time
+    ctx = getattr(_CL, "ctx", None)
+    _CL.ctx = None
+    _CL.depth = 1
+    t0 = _time.perf_counter()
+    try:
+        result = dispatch(name, arguments)
+    except BaseException:
+        _CL.depth = 0
+        try:
+            _cl_line(name, arguments, None, dispatch_ran(), "error", ms=int((_time.perf_counter() - t0) * 1000))
+        except Exception:  # noqa: BLE001
+            pass
+        raise
+    _CL.depth = 0
+    try:
+        ran = dispatch_ran()
+        _cl_line(name, arguments, result, ran, _cl_how(result, ran), ms=int((_time.perf_counter() - t0) * 1000),
+                 row=_cl_row(ctx, arguments))
+    except Exception:  # noqa: BLE001
+        pass
+    return result
+
+
 def dispatch(name: str, arguments: dict | str) -> str:
     """Run a tool; its result goes back to the brain as a user turn, so a
     reserved-token string inside it (a file they read, a page, a log) is
     made harmless first (ollama_client.defang). The black box
     is told the tool's name while it runs — the name, never the arguments."""
+    if not getattr(_CL, "depth", 0) and call_log_on():  # CALL_LOG: the call the friend made — one line, after it
+        return _dispatch_logged(name, arguments)
     import ollama_client
     try:
         import doing
@@ -9664,6 +10350,15 @@ if getattr(config, "WAKE_ASK_REPEAT", False):  # a wake they ask for can repeat
                 "description": "optional: \"day\", \"workdays\" (your keeper's), or weekdays like \"sunday, tuesday\" — the "
                                "wake repeats at the clock time in at"}
 
+def _pf_home() -> str:
+    """The home currency's code, for the definition (PORTFOLIO_HOME_CURRENCY; USD when it isn't one)."""
+    try:
+        import portfolio as _pf
+        return _pf.home()
+    except Exception:  # noqa: BLE001
+        return "USD"
+
+
 def _portfolio_definition() -> dict:
     """(PORTFOLIO_ON) The portfolio tool as the friend sees it."""
     return _tool(
@@ -9675,6 +10370,12 @@ def _portfolio_definition() -> dict:
         "their phone; read it back to them. "
         + ("When your keeper has more than one broker account, record names the account it happened in (account); if "
            "they haven't said which, ask them. " if _accounts_on() else "")
+        + ("With their bank in the book, record also takes income and spending in it (account, price, symbol — "
+           f"{_pf_home()} if left out, label, date) and a transfer from one account to another (account it left, "
+           "to_account, price and symbol leaving, to_currency, to_amount — may be left out when the currency changes: "
+           "the day's rate is used). month: the month's page — the engine's — of the month your keeper last closed (or "
+           "month=\"2026-03\"), your reading of it, the closed months; with text: your monthly reading, sent to your "
+           "keeper with the page. " if _money_on() else "")
         + "history: the records so far. "
         + ("brief: your reading for the morning brief (text) — filed beside the book's numbers and sent to your keeper "
            "with them. " if _desk_on() else "")
@@ -9688,17 +10389,18 @@ def _portfolio_definition() -> dict:
         + "Numbers come only from here: a price or a "
         "total this tool did not give you, you do not know — say so. The arithmetic is the book's, never yours. You "
         "move no money and have no access to any account. What they hold is their private business.",
-        dict({"action": {"type": "string", "description": (("look, price, record, history, brief, watch, note or ledger" if _desk_on()
+        dict({"action": {"type": "string", "description": _pf_months((("look, price, record, history, brief, watch, note or ledger" if _desk_on()
                                                               else "look, price, record, history, watch, note or ledger")
                                                              if _watch_on() else
                                                              "look, price, record, history or brief" if _desk_on()
-                                                             else "look, price, record or history")},
+                                                             else "look, price, record or history"))},
          "symbol": {"type": "string", "description": "the share's or index's symbol as the price feed knows it (a "
                                                      "ticker, one with its exchange's suffix, or an index like ^GSPC); "
                                                      "for a deposit, withdrawal or fee: the currency's code (USD, EUR …)"
                                                      + ("; for watch, note, ledger, and look at one name: that name"
                                                         if _watch_on() else "")},
-         "kind": {"type": "string", "description": "for record: buy, sell, deposit, withdraw, dividend or fee"},
+         "kind": {"type": "string", "description": "for record: buy, sell, deposit, withdraw, dividend or fee"
+                                                   + ("; in their bank: income, spending or transfer" if _money_on() else "")},
          "qty": {"type": "string", "description": "for record: how many shares"},
          "price": {"type": "string", "description": "for record: the price of one share in its currency's main unit "
                                                     "(pounds, not pence); for a deposit, withdrawal, dividend or fee: "
@@ -9710,19 +10412,30 @@ def _portfolio_definition() -> dict:
                                                      if _watch_on() else "")}},
              **({"text": {"type": "string", "description": "; ".join(
                  (["for brief: your reading, in your own words"] if _desk_on() else [])
-                 + (["for note and ledger: your words, kept exactly as you write them"] if _watch_on() else []))}}
-                if (_desk_on() or _watch_on()) else {}),
+                 + (["for note and ledger: your words, kept exactly as you write them"] if _watch_on() else [])
+                 + (["for month: your monthly reading, in your own words"] if _money_on() else []))}}
+                if (_desk_on() or _watch_on() or _money_on()) else {}),
              **({"all": {"type": "string", "description": "for look with a symbol: \"yes\" shows every note, not only "
                                                           "those since your ledger"}} if _watch_on() else {}),
              **({"account": {"type": "string", "description": "for record: which of your keeper's broker accounts it "
-                                                              "happened in — the account's name, as they call it"}}
-                if _accounts_on() else {})),
+                                                              "happened in — the account's name, as they call it"
+                                                              + ("; for income and spending: their bank's; for a "
+                                                                 "transfer: the account it left" if _money_on() else "")}}
+                if _accounts_on() else {}),
+             **({"label": {"type": "string", "description": "for income and spending: a short word for what it was "
+                                                            "(salary, card, rent…)"},
+                 "to_account": {"type": "string", "description": "for a transfer: the account it went to"},
+                 "to_amount": {"type": "string", "description": "for a transfer: the amount that arrived"},
+                 "to_currency": {"type": "string", "description": "for a transfer: the currency that arrived"},
+                 "month": {"type": "string", "description": "for month: which month, like 2026-03 (left out: the "
+                                                            "last one closed)"}} if _money_on() else {})),
         ["action"],
     )
 
 
 if getattr(config, "PORTFOLIO_ON", False):  # the keeper's investment book (engine/portfolio.py)
-    _BUILTIN_IMPL["portfolio"] = portfolio_accounts if _accounts_on() else portfolio
+    _BUILTIN_IMPL["portfolio"] = (portfolio_money if _money_on() else  # PORTFOLIO_MONEY
+                                  portfolio_accounts if _accounts_on() else portfolio)
     _BUILTIN_DEFINITIONS.append(_portfolio_definition())
 
 

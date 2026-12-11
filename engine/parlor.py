@@ -267,6 +267,7 @@ class Session:
         try:
             upto = len(self.history)
             print("(a pause — they are sitting with the visit so far…)")
+            tools.call_bell("pause")  # CALL_LOG: a line with no text
             line = chat.pause_reflection(self.history, self.file, on_line=print, since=self.reflected_upto)
             self.reflected_upto = len(self.history)  # past the pause's own turns too
             self.last_activity = time.time()

@@ -294,6 +294,71 @@ def to_ogg(wav: bytes) -> bytes | None:
         return dst.read_bytes()
 
 
+# ---- WAKE_VOICE_JOIN: the night's notes as one ----------------------------------------------------------------------
+# The bridge joins the notes held for the hour; this is the joining itself. The friend's files are only read, never
+# changed.
+def ogg_seconds(data: bytes) -> float:
+    """The length of an OGG/Opus file from its last page (its sample count, less the pre-skip); 0.0 when unreadable."""
+    try:
+        head = data.find(b"OpusHead")
+        pre = int.from_bytes(data[head + 10:head + 12], "little") if head >= 0 else 0
+        last = data.rfind(b"OggS")
+        if last < 0 or len(data) < last + 14:
+            return 0.0
+        gran = int.from_bytes(data[last + 6:last + 14], "little", signed=True)
+        return max(0.0, (gran - pre) / 48000.0) if gran > 0 else 0.0
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def join_notes(paths: list, pause_s: float = 0.7, timeout: float = 120) -> tuple[bytes, float]:
+    """Voice notes (OGG/Opus) → one, in the order given, `pause_s` of silence between them, encoded as the notes are
+    (Opus, 48 kHz, mono). Returns (bytes, seconds — the joined file's own length). Raises VoiceUnavailable with the
+    reason in plain words when it can't (no ffmpeg, a note that isn't a voice note, ffmpeg failing or too slow)."""
+    import shutil
+    import tempfile
+    notes = [Path(p) for p in paths]
+    if len(notes) < 2:
+        raise VoiceUnavailable("there is only one note to join")
+    for p in notes:
+        if p.suffix.lower() != ".ogg":
+            raise VoiceUnavailable(f"{p.name} is not a voice note (only .ogg notes are joined)")
+        if not p.is_file():
+            raise VoiceUnavailable(f"{p.name} is gone")
+    if not shutil.which("ffmpeg"):
+        raise VoiceUnavailable("ffmpeg isn't on this PC")
+    pause = max(0.0, float(pause_s or 0))
+    cmd = ["ffmpeg", "-nostdin", "-y", "-v", "error"]
+    for p in notes:
+        cmd += ["-i", str(p)]
+    pieces, labels = [], []
+    for i in range(len(notes)):
+        pieces.append(f"[{i}:a]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=mono[n{i}]")
+        labels.append(f"[n{i}]")
+        if pause > 0 and i < len(notes) - 1:
+            pieces.append(f"anullsrc=r=48000:cl=mono,atrim=duration={pause:.3f}[s{i}]")
+            labels.append(f"[s{i}]")
+    pieces.append("".join(labels) + f"concat=n={len(labels)}:v=0:a=1[out]")
+    with tempfile.TemporaryDirectory() as td:
+        dst = Path(td) / "joined.ogg"
+        try:
+            proc = subprocess.run(cmd + ["-filter_complex", ";".join(pieces), "-map", "[out]", "-c:a", "libopus",
+                                         "-b:a", "48k", "-ar", "48000", "-ac", "1", str(dst)],
+                                  capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout)
+        except subprocess.TimeoutExpired as e:
+            raise VoiceUnavailable(f"ffmpeg took longer than {timeout:.0f} s") from e
+        except OSError as e:
+            raise VoiceUnavailable(f"ffmpeg couldn't be started ({e})") from e
+        if proc.returncode != 0 or not dst.is_file() or dst.stat().st_size == 0:
+            err = (proc.stderr or b"").decode("utf-8", "replace").strip().splitlines()
+            raise VoiceUnavailable("ffmpeg failed: " + (err[-1][:160] if err else f"exit {proc.returncode}"))
+        data = dst.read_bytes()
+    secs = ogg_seconds(data)
+    if secs <= 0:
+        secs = sum(ogg_seconds(p.read_bytes()) for p in notes) + pause * (len(notes) - 1)
+    return data, secs
+
+
 def speak(text: str, voice: str | None = None, speed: float | None = None) -> tuple[bytes, str, float]:
     """The whole act: clean, speak, encode. Returns (bytes, ext, seconds) —
     ext is ".ogg" (a Telegram voice note) or ".wav" when ffmpeg is away."""

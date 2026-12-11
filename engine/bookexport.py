@@ -477,6 +477,8 @@ def _book_read() -> tuple[list | None, str]:
         return None, "it isn't readable"
     if not isinstance(d, dict) or not isinstance(d.get("records"), list) or not all(isinstance(r, dict) for r in d["records"]):
         return None, "it isn't a book's shape"
+    if not pf.money_on() and any(pf._money_rec(r) for r in d["records"]):
+        return None, "it holds a bank account's records and the bank accounts are off"
     for r in d["records"]:
         bad = pf._bad_field(r)
         if bad:
@@ -484,11 +486,11 @@ def _book_read() -> tuple[list | None, str]:
     for r in d["records"]:
         a = r.get("account")
         if pf.accounts_on():
-            if a not in (None, "") and not (isinstance(a, str) and pf._ACCT_ID.fullmatch(a)):
+            if a not in (None, "") and not (isinstance(a, str) and (pf._ACCT_ID.fullmatch(a) or pf._any_id(a))):
                 return None, f"record #{r.get('id')} has an account that isn't one"
         elif a not in (None, "", pf.FIRST):
             return None, "it holds records of more than one broker account and the accounts are off"
-    return d["records"], ""
+    return pf.invest(d["records"]), ""  # the investing side only: nothing of a bank is copied out (PORTFOLIO_MONEY)
 
 
 def _first_name() -> str:
@@ -510,7 +512,8 @@ def _accounts() -> list | None:
         return None
     if pf._reg_problem(raw):
         return None
-    out = [{"id": x["id"], "name": " ".join(x["name"].split()), "hidden": bool(x.get("hidden"))} for x in json.loads(raw)]
+    out = [{"id": x["id"], "name": " ".join(x["name"].split()), "hidden": bool(x.get("hidden"))} for x in json.loads(raw)
+           if not pf.is_money(x["id"])]  # a bank is never named here (PORTFOLIO_MONEY)
     if not any(x["id"] == pf.FIRST for x in out):
         if any(pf.norm_name(x["name"]) == pf.norm_name(first["name"]) for x in out):
             first["name"] = "first"
