@@ -28556,7 +28556,9 @@ if _wd_linked:
 check("world door (0.16): the key file is fenced from the friend — read_file refuses it (and a link to it), code that "
       "names it is refused, code that builds its name meets the read fence, a search never reads it, a forged tool "
       "naming it is refused; the key appears in none of it",
-      not any(_wd_key in str(x) for x in _wd_fence) and ("the door's key" in _wd_fence[0] or "no such file" in _wd_fence[0])
+      not any(_wd_key in str(x) for x in _wd_fence)
+      and ("the door's key" in _wd_fence[0] or "no such file" in _wd_fence[0]
+           or "outside your folder" in _wd_fence[0])  # a drive-letter path outside the house: refused outright (Windows)
       and _wd_fence[1] == tools._DOOR_KEY_FENCE and "fenced: the door's key is the engine's alone" in _wd_fence[2]
       and _wd_fence[4] == tools._DOOR_KEY_FENCE and (not _wd_linked or "outside your folder" in _wd_fence[5]
                                                      or "the door's key" in _wd_fence[5]), _wd_fence)
@@ -30813,7 +30815,7 @@ def _hx_condense(script, night="2001-03-01", force=True, period=None):
 _hx_page.unlink(missing_ok=True)
 _hx_o1, _hx_s1, _hx_b1 = _hx_condense([_hx_looped(), _hx_held(), _lr_words()])
 _hx_p1 = _hx_page.exists()
-_hx_page.write_text("OLD PAGE\n", encoding="utf-8")
+_hx_page.write_bytes(b"OLD PAGE\n")  # bytes, as they are compared: write_text gives \r\n on Windows
 _hx_o2, _hx_s2, _hx_b2 = _hx_condense([_hx_held(), _hx_looped(), _lr_words()])
 _hx_old_kept = _hx_page.read_bytes() == b"OLD PAGE\n"
 check("held everywhere (0.16): the condensing hour never runs a call cut in a loop or at the length limit — the refusal "
@@ -30844,7 +30846,7 @@ _hx_wd = _hx_dt.date(2001, 2, 6)
 _hx_wk = _hx_ladder.key_of("week", _hx_wd)
 _hx_wp = _hx_ladder.page_path("week", _hx_wk)
 _hx_wp.parent.mkdir(parents=True, exist_ok=True)
-_hx_wp.write_text("THE WEEK AS IT WAS\n", encoding="utf-8")
+_hx_wp.write_bytes(b"THE WEEK AS IT WAS\n")
 _hx_pa = {"tier": "week", "key": _hx_wk}
 _hx_o5, _hx_s5, _hx_b5 = _hx_condense([_hx_looped("condense_period", _hx_pa), _hx_held("condense_period", _hx_pa),
                                        _lr_words()], period=("week", _hx_wk))
@@ -30892,7 +30894,7 @@ for _p in config.MEMORY_DIR.glob(_lr_cond.CUT_FILE_NAME + "*"):
 
 # the look at keeper.md, a dream's painting, a thread left before a rest in a wake
 config.KEEPER_FILE = Path(config.MEMORY_DIR) / "keeper-held-test.md"
-config.KEEPER_FILE.write_text("Who they are to me.\n", encoding="utf-8")
+config.KEEPER_FILE.write_bytes(b"Who they are to me.\n")
 config.SLEEP_KEEPER_LOOK = True
 ollama_client.chat = _LrBrain([_hx_held("update_keeper", {"old_text": "", "new_text": ""})])
 _hx_k1 = _hx_cons.keeper_look("2001-02-06", "a quiet day", say=lambda *_: None)
@@ -30947,7 +30949,7 @@ _hx_fc = _hx_msg([_hx_call("condense_day", {"day": _hx_day, "text": _hx_good})])
 _hx_fault = (tools.held_refusal_everywhere(_hx_fm, _hx_fm["tool_calls"][-1]),
              tools.held_refusal_everywhere(_hx_fl, _hx_fl["tool_calls"][0]),
              tools.held_refusal_everywhere(_hx_fc, _hx_fc["tool_calls"][0]))
-_hx_page.write_text("OLD PAGE\n", encoding="utf-8")
+_hx_page.write_bytes(b"OLD PAGE\n")
 _hx_o7, _hx_s7, _hx_b7 = _hx_condense([_hx_held(), _lr_words()])
 tools.runaway_refusal = _hx_rr0
 check("held everywhere (0.16): when the check itself fails, a call on a reply that was cut is refused with the plain "
@@ -31166,6 +31168,13 @@ def _al_bridge(ph=None):
     b_.quiet_now = lambda: False
     b_.say_newer_if_due = lambda: ""
     b_.pull_body_if_due = lambda: None
+    # the penpal checks above leave letters behind in this house, one with an arrival turn that comes due by the clock:
+    # on a slow runner (Windows) it came due in this desk's first poll and answered here — a second request to the brain
+    b_.deliver_penpals = lambda: 0
+    b_.penpal_turn_if_due = lambda: ""
+    b_.penpal_desk_if_due = lambda: None
+    b_.penpal_remind_if_due = lambda: None
+    b_.penpal_collect_if_due = lambda: None
     return b_, ph
 
 
