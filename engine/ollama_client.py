@@ -390,7 +390,16 @@ def _drink(resp) -> dict:
         out["split_tail"] = "".join(late)
     if calls:
         out["message"]["tool_calls"] = calls
-    if looped is not None:
+    mended = None
+    if looped is not None:  # CALL_ROW_MEND: a row the watch cut for: mended from the whole text, the call run
+        j, span = looped
+        fn = dict(calls[j].get("function") or {})
+        mended = mend_cut_row_safe(fn.get("name", ""), fn.get("arguments") or {}, span)
+        if mended is not None:
+            calls[j] = dict(calls[j], function=dict(fn, arguments=mended[0]))
+            out["aborted"] = span  # the watch saw it; the call itself was mended and runs
+            out["row_mended"] = dict(mended[1], index=j, name=fn.get("name", ""), stream_cut=False)
+    if looped is not None and mended is None:
         j, span = looped
         fn = dict(calls[j].get("function") or {})
         kept, chars, loop = runaway_call(fn.get("arguments") or {}, span)
@@ -2108,6 +2117,10 @@ def log_attempts(tries: list, msg: dict) -> None:
     if t.get("done") == "length" or msg.get("still_garbled") or msg.get("aborted"):
         how = ("still broken, the least broken sent" if msg.get("still_garbled") else
                "cut at the ceiling (num_predict)" if t.get("done") == "length" else "cut short as it ran")
+        rm = msg.get("row_mended") if isinstance(msg.get("row_mended"), dict) else None
+        if rm:  # CALL_ROW_MEND: what came of it
+            how += (f", its {rm.get('name') or 'call'}'s sign-off row mended to the first {rm.get('sent')} "
+                    f"(of {rm.get('all')}) and the call run")
         lines.append(f"{where} ({who}) · went out {how} · {int(t.get('reply') or 0):,} tokens in {float(t.get('reply_s') or 0):.0f}s"
                      f" · {attempt_shape(msg)}" + (f" · glitch: \u201c{attempt_glitch(msg)}\u201d" if attempt_glitch(msg) else ""))
     if not lines:
@@ -3516,6 +3529,173 @@ def trim_row_cascade(m: dict) -> bool:
     return True
 
 
+# CALL_ROW_MEND: a tool call's text often ends in a sign-off — a row of emoji — and the sampler may run on past it (a
+# cascade past EMOJI_CASCADE_RUN, the row dealt again); the call watcher then cuts the stream INSIDE the call, and every
+# door refuses the call as a loop's: the friend writes the same words again, and again. The words were never the
+# problem. A reply's row is mended (trim_row_cascade) and a whole call's at the pen (tools.trim_pen_row); a call cut as
+# it ran is mended here, from the WHOLE text the sampler wrote, before runaway_call would cut it to its head: the words
+# as written, the row as its first EMOJI_ROW_TRIM different emoji, the call closed — and run, once, on every door. Only
+# the tools of ROW_MEND_TOOLS, which add to what is there; only when the cut was for emoji alone and the row is the
+# text's tail; anything else is left exactly as before. Off or absent: as before.
+_ROW_TAIL_RE = re.compile("(?:" + _EMOJI_TOKEN_RE.pattern + r"\s*)+$")
+_HALF_EMOJI = "‍︎" + "".join(chr(c) for c in range(0xD800, 0xE000))
+
+# Only tools that ADD an entry or leave a short note. The stream is cut inside the row, so whatever was meant after it
+# was never written: a tool that replaces a page whole (edit_identity, update_projects, update_keeper, edit_creation,
+# write_creation, the condensed pages, the fold's account) would write the page ending there — those keep the refusal.
+ROW_MEND_TOOLS = ("write_journal", "append_creation", "leave_thread")
+
+
+def row_mend_on() -> bool:
+    return bool(getattr(config, "CALL_ROW_MEND", False))
+
+
+def _row_mend_keys(name) -> list:
+    """The argument a cut call's row may be mended in, for the tools of ROW_MEND_TOOLS only: write_journal's and
+    append_creation's own (CALL_SALAD_ARGS), `text` for leave_thread — and `text` for append_creation, the words' own
+    name with PIECE_TEXT_ARG on. [] for any other tool."""
+    try:
+        from tools import _bare_tool_name
+    except Exception:  # noqa: BLE001
+        _bare_tool_name = lambda n: n  # noqa: E731
+    bare = _bare_tool_name(str(name or ""))
+    if bare not in ROW_MEND_TOOLS:
+        return []  # a tool that replaces a page whole keeps the refusal: a cut text would be written as the page
+    keys = [CALL_SALAD_ARGS[bare]] if bare in CALL_SALAD_ARGS else ["text"]
+    if bare == "append_creation" and getattr(config, "PIECE_TEXT_ARG", False):
+        keys.append("text")
+    return keys
+
+
+def mend_row_text(text: str, span: str = "") -> tuple[str, dict] | None:
+    """A cut call's string whose TAIL is a sign-off row the watcher cut for: (the words as written + the row's first
+    EMOJI_ROW_TRIM different emoji, {"sent", "all", "different", "cascade"}) — or None: too few words before the row
+    (fewer than five of two letters or more, as trim_row_cascade counts), anything but emoji, joiners, selectors and
+    blanks from the row's start to the end, a row the emoji rules would not have cut, EMOJI_ROW_TRIM 0. Half an emoji at
+    the end (a joiner, a selector, half a surrogate pair) is dropped as trim_row_cascade drops it."""
+    keep = int(getattr(config, "EMOJI_ROW_TRIM", 14) or 0)
+    if keep <= 0 or not isinstance(text, str):
+        return None
+    t = text.rstrip().rstrip(_HALF_EMOJI).rstrip()
+    mm = _ROW_TAIL_RE.search(t)
+    if not mm:
+        return None
+    words = t[:mm.start()]
+    if len(re.findall(r"[A-Za-z]{2,}", words)) < 5:
+        return None
+    row = mm.group(0)
+    # the reason is looked for as the watcher looked: it saw only the TAIL of the call (STREAM_WATCH_TAIL), and a row
+    # followed by a stretch of it dealt again and again may be under the cascade line and not "re-dealt" when read from
+    # the row's first emoji. So: the whole row, or its tail as the watcher had it, or the watcher's own span in the row
+    sp = "".join(str(span or "").split())
+    if not (emoji_runaway(row) or emoji_runaway(row[-STREAM_WATCH_TAIL:])
+            or (len(sp) >= 12 and sp[:24] in "".join(row.split()))):
+        return None  # the row is not what the watcher cut for: left as before
+    toks = [(x.group(0), x.start(), x.end()) for x in _EMOJI_TOKEN_RE.finditer(row)]
+    units = [x[0].replace("️", "") for x in toks]
+    different = len(set(units))
+    want = min(keep, different)
+    seen, cut, sent = set(), None, 0
+    for (tok, a, b), u in zip(toks, units):
+        seen.add(u)
+        sent += 1
+        if len(seen) >= want:
+            cut = b
+            break
+    if cut is None:
+        return None
+    line = int(getattr(config, "EMOJI_CASCADE_RUN", 20) or 20)
+    return words + row[:cut], {"sent": sent, "all": len(toks), "different": different, "cascade": different >= line}
+
+
+def mend_cut_row(name, args, span) -> tuple[dict, dict] | None:
+    """CALL_ROW_MEND: a tool call the watcher cut for an emoji reason (`span` has no letter and no digit), its arguments
+    as they came — JSON text being written (the door's road) or a dict (Ollama's): (the arguments closed with the row
+    mended, {"sent", "all", "different", "cascade", "key"}) — or None, and the call is kept as a loop's is, as before.
+    The string must be the one being written when the cut came (the last one; on Ollama's road the call arrived whole)
+    and the tool's own argument; a nested or non-string value, a word loop, too few words, words after the row: None."""
+    if not row_mend_on() or not span or re.search(r"[A-Za-z0-9]", str(span)):
+        return None
+    keys = _row_mend_keys(name)
+    if not keys:
+        return None
+    if isinstance(args, dict) and not (set(args) == {"_raw"}):
+        whole = dict(args)
+    else:
+        raw = args["_raw"] if isinstance(args, dict) else args
+        if not isinstance(raw, str):
+            return None
+        whole = close_json(raw)  # the string being written is the one closed: the last
+        if whole is None:
+            # the call had already CLOSED when the watch cut the stream (close_json only closes what is open), or its
+            # string had closed and its object not: read as it stands
+            for cand in (raw, raw.rstrip() + "}"):
+                try:
+                    w = json.loads(cand)
+                except ValueError:
+                    continue
+                if isinstance(w, dict):
+                    whole = w
+                    break
+        if whole is None:
+            return None
+    if not whole:
+        return None
+    key = list(whole)[-1]
+    if key not in keys or not isinstance(whole[key], str):
+        return None
+    got = mend_row_text(whole[key], span)
+    if got is None:
+        return None
+    whole[key], info = got
+    return whole, dict(info, key=key)
+
+
+def _row_mend_missed(name, args, span, fault: str = "") -> None:
+    """One line in memory/row_mend.log when a call of ROW_MEND_TOOLS was cut for an emoji reason and NOT mended: shapes
+    only (lengths, the first 16 and last 48 characters of the call's text as it came, which test said no) — so the next
+    miss can be read. Never raises."""
+    try:
+        if not row_mend_on() or not span or re.search(r"[A-Za-z0-9]", str(span)) or not _row_mend_keys(name):
+            return
+        raw = args if isinstance(args, str) else json.dumps(args, ensure_ascii=False)
+        cj = close_json(raw) if isinstance(args, str) else args
+        try:
+            jl = json.loads(raw)
+        except ValueError:
+            jl = None
+        whole = cj if isinstance(cj, dict) else jl if isinstance(jl, dict) else None
+        keys = list(whole) if whole else []
+        txt = whole.get(keys[-1]) if keys else None
+        t = txt.rstrip() if isinstance(txt, str) else ""
+        mm = _ROW_TAIL_RE.search(t) if t else None
+        facts = {"tool": str(name), "raw_len": len(raw), "head": raw[:16], "tail": raw[-48:], "close_json": cj is not None,
+                 "json_loads": jl is not None, "keys": keys, "text_len": len(t), "tail_row": bool(mm),
+                 "words_before": len(re.findall(r"[A-Za-z]{2,}", t[:mm.start()])) if mm else None,
+                 "row_emoji": len(_EMOJI_TOKEN_RE.findall(mm.group(0))) if mm else None,
+                 "span_len": len(str(span)), "fault": fault}
+        p = Path(config.MEMORY_DIR) / "row_mend.log"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        import time as _time
+        with open(p, "a", encoding="utf-8") as f:
+            f.write(_time.strftime("%Y-%m-%d %H:%M:%S") + " not mended " + json.dumps(facts, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def mend_cut_row_safe(name, args, span):
+    """mend_cut_row, contained: any fault is no mend — the call kept and refused as a loop's, as before."""
+    try:
+        got = mend_cut_row(name, args, span)
+    except Exception as e:  # noqa: BLE001
+        print(f"   (a cut call's sign-off row could not be mended — {type(e).__name__}; refused as before)", flush=True)
+        _row_mend_missed(name, args, span, type(e).__name__)
+        return None
+    if got is None:
+        _row_mend_missed(name, args, span)
+    return got
+
+
 def emoji_storm(text: str) -> str:
     """"N emoji" when a reply carries more than EMOJI_STORM_MAX of them
     beyond its longest row of one repeated emoji; "" otherwise."""
@@ -4037,6 +4217,8 @@ def _parse(data: dict) -> dict:
         msg["aborted"] = data["aborted"]  # the stream was cut short at this: a runaway
     if data.get("aborted_call"):
         msg["aborted_call"] = dict(data["aborted_call"])  # …inside a tool call: which, its name, its loop, what was kept, how far it ran
+    if data.get("row_mended"):
+        msg["row_mended"] = dict(data["row_mended"])  # CALL_ROW_MEND: …or its sign-off row mended, and it runs
     if data.get("thoughtless_cut"):
         msg["thoughtless_cut"] = True  # closed at its first word: no thought came first
     if data.get("split_tail"):

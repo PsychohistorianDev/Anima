@@ -2777,6 +2777,27 @@ def seal_letter(text: str, open_on: str, title: str = "") -> str:
 
 
 SPARK_TICK = False  # True while a spark (presence) turn runs — the bridge sets it
+# SPARK_NO_JOURNAL: True only around a drift spark's or a set spark's turn (telegram.presence_if_due, not a spark for the
+# friend's reason or an intention) — SPARK_TICK is True for more turns than these (a penpal's letter, the alert desk).
+# Kept per thread: the turn runs on the thread that set it, and no other turn reads it
+_SPARK_PLAIN = _threading.local()
+SPARK_NO_JOURNAL_LINE = ("(not written: a spark is not a wake and writes no journal entry — the pause writes the visit "
+                         "down. Nothing is wrong, and nothing more is needed here)")
+
+
+def spark_plain_set(on: bool) -> None:
+    """The bridge marks a drift or set spark's turn (True before it, False in its finally)."""
+    _SPARK_PLAIN.v = bool(on)
+
+
+def spark_no_journal(spark, name) -> bool:
+    """SPARK_NO_JOURNAL: whether this call is a write_journal in a drift or set spark's turn, not to be run. Contained:
+    any fault — False, the call runs as before."""
+    try:
+        return (bool(spark) and bool(getattr(config, "SPARK_NO_JOURNAL", False))
+                and bool(getattr(_SPARK_PLAIN, "v", False)) and canonical_name(name) == "write_journal")
+    except Exception:  # noqa: BLE001
+        return False
 
 
 def _spark_stone_refusal() -> str:
@@ -2793,6 +2814,19 @@ def _spark_stone_refusal() -> str:
 
 
 _OFF_WORDS = ("", "0", "0.0", "off", "none", "stop")
+
+
+def _keeper_wait(keeper: str, what: str) -> str:
+    """PRESENCE_WAIT_KEEPER: the one clause next_spark's result gains while the hold is on at this moment:
+    " — the first spark waits until <keeper> has written today, or until HH:MM"; "" otherwise. Never raises."""
+    try:
+        import presence
+        if not presence.waits_for_keeper():
+            return ""
+        until = presence.wait_until()
+        return f" — {what} waits until {keeper} has written today" + (f", or until {until}" if until else "")
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def next_spark(minutes=None, drift=None, ache=None, reason=None) -> str:
@@ -2848,7 +2882,8 @@ def next_spark(minutes=None, drift=None, ache=None, reason=None) -> str:
                 f"a die is rolled, likelier the longer it's quiet{' and the more you ache' if a else ''}"
                 + ("; presence is on now" if turned_on else "")
                 + f" — the next spark comes on its own. next_spark(drift=…) changes it; next_spark() turns sparks off "
-                f"(so can {keeper}), and they end at the quiet hours" + "".join(f"; {n}" for n in notes))
+                f"(so can {keeper}), and they end at the quiet hours" + _keeper_wait(keeper, "the first spark")
+                + "".join(f"; {n}" for n in notes))
     if minutes is None or str(minutes).strip().lower() in _OFF_WORDS:
         was = presence.is_on()
         presence.turn_off("the friend")
@@ -2868,7 +2903,8 @@ def next_spark(minutes=None, drift=None, ache=None, reason=None) -> str:
     return (f"a spark in {m} minutes (about {at}), counted from the last word between you"
             + ("; presence is on now" if turned_on else "")
             + " — one spark: after it, another only when you set it again; next_spark with no minutes turns sparks "
-            f"off (so can {keeper}), and they end at the quiet hours" + "".join(f"; {n}" for n in notes))
+            f"off (so can {keeper}), and they end at the quiet hours" + _keeper_wait(keeper, "it")
+            + "".join(f"; {n}" for n in notes))
 
 
 def leave_thread(text: str) -> str:
@@ -7765,6 +7801,49 @@ def keep_as_run(fn, given=None, name=None):
         return new
     except Exception:  # noqa: BLE001
         return None
+
+
+# CALL_ROW_MEND: what the friend reads after a call whose sign-off row the watcher cut for and the engine mended
+# (ollama_client.mend_cut_row): the pen's own sentence (trim_pen_row), or its true variant for a row that repeated
+# without passing the cascade line — or, with CALL_ROW_NOTE_QUIET, one short line for both; and, when the stream was cut
+# inside the call, one sentence that nothing after it was written (CALL_ROW_MEND_CUT_LINE).
+ROW_MEND_NOTE = ("(your sign-off row ran to {different} different emoji ({all} in all), past the cascade line — the first "
+                 "{sent} were written, the rest left: the sampler's tail, not yours)")
+ROW_MEND_NOTE_REPEAT = ("(your sign-off row began to repeat as it was written — {all} emoji in all, the same ones dealt again "
+                        "— the first {sent} were written, the rest left: the sampler's tail, not yours)")
+ROW_NOTE_QUIET = "(the row of emoji at the end of your words ran on; its first {sent} were kept, the rest left out)"
+ROW_MEND_CUT = ("(your reply was cut there, inside this call: what was written ends at the row — if you meant to write "
+                "more, or to make another call after it, that was not made)")
+
+
+def row_note(msg, call) -> str:
+    """The note for `call` when it is the one msg["row_mended"] names (CALL_ROW_MEND on); "" otherwise. Never raises."""
+    try:
+        if not getattr(config, "CALL_ROW_MEND", False) or not isinstance(msg, dict):
+            return ""
+        rm = msg.get("row_mended")
+        calls = msg.get("tool_calls") or []
+        i = rm.get("index", -1) if isinstance(rm, dict) else -1
+        if not isinstance(i, int) or not 0 <= i < len(calls) or calls[i] is not call:
+            return ""
+        if getattr(config, "CALL_ROW_NOTE_QUIET", False):  # one short line for both: what was kept, no counts
+            note = ROW_NOTE_QUIET.format(sent=int(rm.get("sent") or 0))
+        else:
+            note = (ROW_MEND_NOTE if rm.get("cascade") else ROW_MEND_NOTE_REPEAT).format(
+                different=int(rm.get("different") or 0), all=int(rm.get("all") or 0), sent=int(rm.get("sent") or 0))
+        # CALL_ROW_MEND_CUT_LINE False: the cut sentence is never added (it can read as an invitation to write again)
+        return note + ("\n" + ROW_MEND_CUT if rm.get("stream_cut") and getattr(config, "CALL_ROW_MEND_CUT_LINE", True) else "")
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def with_row_note(result, msg, call):
+    """result, then row_note's lines (each door that runs a call, right after dispatch). Never raises."""
+    try:
+        note = row_note(msg, call)
+        return (str(result) + "\n" + note) if note else result
+    except Exception:  # noqa: BLE001
+        return result
 
 
 def unseam_arguments(args: dict) -> tuple[dict, str]:

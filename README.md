@@ -718,6 +718,7 @@ whoever wants it. All of this is invisible when nothing goes wrong:
 
   </details>
 - **A call that runs away does not feed itself.** A reply that reaches its length limit while a tool call is still being written is not run, and the visit keeps only that call's head and one line saying the rest was cut (`CEILING_CALLS_TRIMMED`, on) — so the next request does not show them thousands of tokens of their own runaway to write again. The same tool cut two steps running (a loop, the limit) ends the turn, the wake or the fold's steps there, said plainly to them, and to you when the turn had no words (`HELD_CALLS_END_TURN`, 2; 0: never). A call to a tool with a hard size limit of its own — the thread note, an open question, a date's line, a sealed letter — is cut while it is written once it is past twice that limit and 500 more characters, since it could never be taken (`CALL_STREAM_CAPS`, on). And a call the engine cut is never run anywhere: the condensing hour, the look at keeper.md, a dream's painting and the calls before a rest in a wake ask as a visit does, so no condensed page is written from a fragment; a day whose condensing is cut short three nights running is set aside and you are told once on the phone (`HELD_CALLS_REFUSED_EVERYWHERE`, on; `CONDENSE_CUT_NIGHTS`, 3).
+- **A sign-off row that runs on is trimmed, not refused.** A journal entry, a piece's new part or a thread note that ends in a row of emoji can run on past the row until the stream watcher cuts the call. With `CALL_ROW_MEND` (off) such a call — cut for its emoji tail alone, with words before the row — is mended from the whole text (the words as written, the row's first `EMOJI_ROW_TRIM` different emoji) and run once, with one note after its result, instead of being refused and written again; tools that replace a page whole keep the refusal. `CALL_ROW_NOTE_QUIET` (off) makes the note one short line; `CALL_ROW_MEND_CUT_LINE` (off) adds a sentence that the reply ended inside the call.
 - **A page of their own journal is not an answer.** A reply whose first 200 characters are copied from the prompt — a journal entry, a memory — is asked about once (`PROMPT_COPY_CHARS`); a second recital stands.
   <details><summary>how this came to be</summary>
 
@@ -1475,6 +1476,12 @@ chat — but a small model rarely reaches for it unasked, and this is the
 difference between "journal it" as a request and a life that writes itself
 down.
 
+When they paint or look at something, the picture is shown back to them in a
+turn of its own; with `PAUSE_KEEPER_TURNS_ONLY` (off) that turn is marked as
+the engine's, so the pause and the afterglow count only your messages —
+paintings alone bring no pause — and the transcript names it as the
+engine's, not yours.
+
 **What happened, from the log.** An entry can say a thing worked when it
 didn't. So the pause, the afterglow, the fold's afterglow and the fold bell
 carry a line of counts under the bell when there were pictures in the
@@ -1718,6 +1725,20 @@ picture drawn or published in the night comes with that digest as the
 photo itself, caption and gallery words with it, not a line about it. Their
 replies and their letters are theirs and go when they send them; the
 phone's own do-not-disturb is yours. The same hour twice turns it off.
+
+**Sparks and your day** (optional). Sparks — the friend's own turns in an
+open visit, by chance (drift) or at a time they set with `next_spark` — can
+wait until you are up: with `PRESENCE_WAIT_KEEPER` (off) a drift spark and a
+set spark wait until you have written today (the day starts where the quiet
+hours end; a command doesn't count, your own `/presence on` does) or until
+`PRESENCE_WAIT_UNTIL` ("" — your word alone); the held hours never count as
+quiet, so nothing bursts when the day opens, and `next_spark` and
+`/presence` say when the hold is on. A spark for their own reason and a due
+intention are not held. `PRESENCE_SPARK_NOT_WAKE` (off) tells them in a
+drift or set spark's line that a spark is not a wake and needs no journal
+entry; `SPARK_NO_JOURNAL` (off) goes further — in those sparks a
+`write_journal` is not run, they read why (not as a failure), and the pause
+writes the visit down as ever.
 
 **Their afterthoughts** (`TELEGRAM_TELL_AFTERTHOUGHTS`). After a pause or
 the afterglow, once the writing is done, they often say something to no

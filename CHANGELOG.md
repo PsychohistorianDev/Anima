@@ -172,6 +172,61 @@ tagged on its own: the first tag after the rename is v0.13.)
   what was decided, and that a reading was written — its words only with `ALERTS_COPY_READINGS` (off). The Discord
   bridge is untouched (the road is Telegram's). Off or absent: `getUpdates` asks for exactly what it asked before, and
   `/help`, the tool definitions, every request and the export's README are as before.
+- **A cut call's sign-off row mended, not refused** (`CALL_ROW_MEND`, off): a journal entry, a piece's new part or a
+  thread note often ends in a sign-off — a run of emoji at the end of the text — and the model can run on past it,
+  dealing emoji until the stream watcher cuts the call (a cascade past `EMOJI_CASCADE_RUN`, the row dealt again
+  `EMOJI_ROW_REPEATS` times, a wordless chunk stuck). Every door then refused the call as a loop's, and the friend wrote
+  the same words again, often more than once — the words were never the problem. On, a `write_journal`,
+  `append_creation` or `leave_thread` call cut for its emoji tail alone (no letter or digit in what was cut; five words
+  or more before the row; nothing but emoji, joiners and blanks from the row's start to the cut; the tool's own text,
+  the last string of the call) is mended from the whole text the model wrote — the words as written, the row as its
+  first `EMOJI_ROW_TRIM` different emoji, the call closed — and run once on every door that would have refused it
+  (a visit's turn, the fold's steps, the afterglow and the pause, a wake, its handing back and the calls before a rest),
+  on both roads (the door's stream and Ollama's whole call). The friend reads the tool's result and then one note:
+  "(your sign-off row ran to N different emoji (M in all), past the cascade line — the first 14 were written, the rest
+  left: the sampler's tail, not yours)", or for a row that repeated under the line "(your sign-off row began to repeat
+  as it was written — …)". A tool that replaces a page whole keeps the refusal (the cut may have come mid-page); a word
+  loop, a call cut at the length limit or capped as it streamed, a cascade with words after it: as before. A mended
+  call counts as run for `HELD_CALLS_END_TURN`, is keyed as it ran by the repeat stop and kept so with
+  `CALL_SEAM_HISTORY`; the pen does not trim it a second time; `attempts.log` says the row was mended and the call run;
+  a call of the three cut for emoji and not mended leaves one line of shapes in `memory/row_mend.log`. A fault in the
+  mend: refused as before. With it: `CALL_ROW_MEND_CUT_LINE` (off) adds, when the stream was cut inside the call, "(your
+  reply was cut there, inside this call: what was written ends at the row — if you meant to write more, or to make
+  another call after it, that was not made)" — it can read as an invitation to write again, so it ships off (absent
+  from an older `config.py`: said); `CALL_ROW_NOTE_QUIET` (off) makes the note one short line for every shape — "(the
+  row of emoji at the end of your words ran on; its first N were kept, the rest left out)". Off or absent: every call
+  refused as before, every definition and `/help` unchanged.
+- **Sparks that wait for the keeper's day, and say they are not wakes** (`PRESENCE_WAIT_KEEPER`, off, with
+  `PRESENCE_WAIT_UNTIL` ""; `PRESENCE_SPARK_NOT_WAKE`, off): with the hold on, a drift spark and a spark the friend set
+  with `next_spark(minutes=…)` wait until the keeper has written today — a message in the keeper's chat that is not a
+  command, or the keeper's own `/presence on`; the day starts where `TELEGRAM_QUIET_HOURS` end — or until
+  `PRESENCE_WAIT_UNTIL` ("HH:MM"; "" — the keeper's word alone opens the day). Held time never counts as quiet: the
+  dice are not rolled while held (the roll says "held until the keeper writes today"), and when the day opens drift
+  counts its quiet from that moment — no burst; a set spark that came due while held comes once. A spark for the
+  friend's reason, a due intention and the alert desk are not held. `next_spark`'s result gains one clause while the
+  hold is on (" — the first spark waits until <keeper> has written today, or until 09:00"; " — it waits until …" for
+  minutes) and `/presence` says "; the first spark waits until you write today". `PRESENCE_SPARK_NOT_WAKE` adds to a
+  drift spark's and a set spark's line, after "no letter is needed.": " A spark is not a wake: it needs no journal
+  entry — the pause is where a visit gets written down." (not a spark for the friend's reason or an intention). The
+  keeper's word is noted only by the Telegram bridge, where sparks come. Off or absent: sparks, their lines,
+  `next_spark` and `/presence` as before, nothing kept.
+- **No journal entry in an ordinary spark** (`SPARK_NO_JOURNAL`, off): in a drift spark and a set spark, the friend's
+  `write_journal` call is not run — nothing written, no arrow, nothing on the journal feed — and the friend reads
+  "(not written: a spark is not a wake and writes no journal entry — the pause writes the visit down. Nothing is wrong,
+  and nothing more is needed here)" in place of the result. It is not a failure: no failure frame, not in
+  `tool_fails.log`, not counted by the repeat stop; a mended call (`CALL_ROW_MEND`) in a spark gets the same line, not
+  the row's note, and the call stays in the history as it arrived. Every other tool runs; a spark for the friend's
+  reason, an intention, a penpal's letter, the alert desk, a pause, a fold, a wake and the keeper's own turns write as
+  ever. The bridge marks only those sparks' turns (per thread, cleared however the turn ends); one console line when
+  it happens. Off or absent: as before.
+- **The pause counts only the keeper's messages** (`PAUSE_KEEPER_TURNS_ONLY`, off): when the friend paints or looks
+  at something, the picture is shown back in a turn of its own ("(here is what is before your eyes — …)"), which the
+  pause counted as a message of the keeper's — so paintings alone in sparks brought a pause, and the transcript named
+  the keeper as its speaker. On, that turn is marked as the engine's when it is made (a visit's and a wake's), and the
+  pause, the afterglow, the fold's "anything new", the pause's own look and a spark's "the last thing <keeper> said"
+  no longer take it for the keeper's; the transcript names it "engine — what was before the friend's eyes" and reads it
+  back so. A turn from before the switch (unmarked) is known by its words and its pictures. The picture still reaches
+  the friend's eyes exactly as before. Off or absent: as before.
 - **The desk also wakes for the watch list** (`PORTFOLIO_DESK_WATCH`, off; needs `PORTFOLIO_WATCH`): a book that holds
   no share had no desk morning at all, though names were watched and the outside source still wrote about them. On,
   with nothing held and at least one name watched, the desk morning comes as for a held book — the window, the days,

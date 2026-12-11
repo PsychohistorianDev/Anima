@@ -1126,6 +1126,10 @@ def _lookback(system, history, log, state: dict, reverie: bool = False) -> bool:
                 held = tools.runaway_refusal(msg, call)  # kept apart, for HELD_CALLS_END_TURN
                 result = held or tools.dispatch(name, fn.get("arguments", {}))
                 if not held:
+                    try:  # CALL_ROW_MEND: a cut call's row mended — the result, then the note; contained
+                        result = tools.with_row_note(result, msg, call)
+                    except Exception:  # noqa: BLE001 — the result goes on without the note
+                        pass
                     held_run.ran()
                     try:  # CALL_SEAM_HISTORY: kept as it ran, before the next request — contained
                         tools.keep_as_run(fn)
@@ -1219,6 +1223,10 @@ def _run_lead(history: list, log: list, calls: list, msg: dict | None = None) ->
         held = tools.held_refusal_everywhere(msg, c) if msg is not None else ""  # "" with the knob off
         result = held or tools.dispatch(name, fn.get("arguments", {}))
         if not held:
+            try:  # CALL_ROW_MEND: a cut call's row mended — the result, then the note; contained
+                result = tools.with_row_note(result, msg, c)
+            except Exception:  # noqa: BLE001 — the result goes on without the note
+                pass
             try:  # CALL_SEAM_HISTORY: kept as it ran, before the next request — contained
                 tools.keep_as_run(fn)
             except Exception:  # noqa: BLE001 — the message as it arrived
@@ -1751,6 +1759,10 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
                 held = tools.runaway_refusal(msg, call)  # kept apart, for HELD_CALLS_END_TURN
                 result = held or tools.dispatch(name, fn.get("arguments", {}))  # a call cut short in a loop is told, not run
                 if not held:
+                    try:  # CALL_ROW_MEND: a cut call's row mended — the result, then the note; contained
+                        result = tools.with_row_note(result, msg, call)
+                    except Exception:  # noqa: BLE001 — the result goes on without the note
+                        pass
                     held_run.ran()
                     try:  # CALL_SEAM_HISTORY: kept as it ran, before the next request — contained
                         tools.keep_as_run(fn)
@@ -1838,7 +1850,7 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
         if imgs:
             history.append({"role": "user",
                             "content": "(here is what is before your eyes — what you asked to look at, or what you just made)",
-                            "images": imgs})
+                            "images": imgs, **chat.eyes_marks()})
         if resting:
             break
     else:

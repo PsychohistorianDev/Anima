@@ -1740,7 +1740,8 @@ class Bridge:
         wait and the keep-alive. The visit stays open. Either the quiet's pause or this one reads a stretch,
         never both: whichever comes first moves reflected_upto, and the other finds nothing new."""
         fresh = self.history[self.reflected_upto:]
-        new_turns = sum(1 for t in fresh if t.get("role") == "user" and t.get("content") and not t.get("_engine"))
+        new_turns = sum(1 for t in fresh if t.get("role") == "user" and t.get("content") and not t.get("_engine")
+                        and not chat.eyes_turn(t))  # PAUSE_KEEPER_TURNS_ONLY: a picture shown back is not the keeper's
         if not self.history or not new_turns:
             self._set_down()
             line = ("(no visit open — the brain is set down, the card is free)" if not self.history else
@@ -2222,6 +2223,7 @@ class Bridge:
                 self.send("(the heartbeat is running and holds sparks — nothing was set. Stop the heartbeat first, or "
                           "turn HEARTBEAT_HOLDS_PRESENCE off in Settings › Heartbeat)", markdown=False)
             elif arg == "on" or temp:  # drift: on starts PRESENCE_ON_TEMPERAMENT; a temperament sets that one
+                presence.note_keeper_word()  # PRESENCE_WAIT_KEEPER: the keeper asked for sparks: up, the day is open
                 st = presence.set_drift(temp, 0, by="keeper")[0] if temp else presence.turn_on("keeper")
                 self.send(f"(presence on — drifting at {st.get('temperament')}: sparks come at random, no set time; "
                           "the friend can change the temperament with next_spark. /presence off ends it)", markdown=False)
@@ -2239,6 +2241,7 @@ class Bridge:
                 self.send(f"(presence is {'on' if st.get('on') else 'off'}" + (f" — {waits}" if waits else "")
                           + (f"; {rolled}" if rolled else "")
                           + ("; held while the heartbeat runs" if presence.held() else "")
+                          + self._presence_waits(presence, st)  # PRESENCE_WAIT_KEEPER
                           + f"; discreet {'on' if st.get('discreet') else 'off'}. /presence on, /presence off, /discreet)",
                           markdown=False)
         elif cmd == "/penpals":  # the panel
@@ -2572,6 +2575,13 @@ class Bridge:
         if sender != self.chat_id:
             return  # silence for everyone else — not even a "no"
         edited = not update.get("message")  # an edited message is never a letter's part
+        if getattr(config, "PRESENCE_WAIT_KEEPER", False) and not edited and not text.startswith("/") \
+                and not self.guest_label():
+            try:  # the keeper's word: the day is open for drift and set sparks (presence.day_opened)
+                import presence
+                presence.note_keeper_word()
+            except Exception as e:  # noqa: BLE001
+                _say(f"presence: {type(e).__name__}: {e}")
         if (getattr(config, "ALERTS_ON", False) and getattr(config, "PORTFOLIO_ON", False) and not edited
                 and self._alerts_cmd(text) and _alerts_can_run()):
             try:  # /alerts — the alert desk: the engine's, never the friend's; always answered here
@@ -9317,6 +9327,17 @@ class Bridge:
         self._checkpoint()
         return text
 
+    @staticmethod
+    def _presence_waits(presence, st) -> str:
+        """PRESENCE_WAIT_KEEPER: /presence's clause while drift or a set spark waits for the keeper's first word today."""
+        try:
+            if not (st.get("on") and (st.get("mode") == "drift" or st.get("pending"))) or not presence.waits_for_keeper():
+                return ""
+            until = presence.wait_until()
+            return "; the first spark waits until you write today" + (f", or until {until}" if until else "")
+        except Exception:  # noqa: BLE001
+            return ""
+
     def presence_if_due(self) -> str:
         """A spark: presence on, no wake running, no reply in flight, and the visit quiet for the friend's interval —
         one turn in the open visit, opened by the engine's line. The quiet hours end presence. Returns the line."""
@@ -9367,7 +9388,8 @@ class Bridge:
         except Exception:  # noqa: BLE001
             at_work, keeper = False, str(getattr(config, "USER_NAME", "") or "your keeper")
         said = next((str(t.get("content") or "") for t in reversed(self.history)  # the keeper's last message
-                     if t.get("role") == "user" and t.get("content") and not t.get("_engine")), "")
+                     if t.get("role") == "user" and t.get("content") and not t.get("_engine")
+                     and not chat.eyes_turn(t)), "")  # PAUSE_KEEPER_TURNS_ONLY: never the picture's line
         try:
             import seeds
             seed = "" if (presence.intense() or errand or intention) else seeds.draw()  # none in play or their own reasons
@@ -9383,11 +9405,16 @@ class Bridge:
         else:
             presence.fired()  # this one has come; the next only when they set it again
         tools.SPARK_TICK = True
+        plain = not (errand or intention)  # SPARK_NO_JOURNAL: a drift or set spark — no journal entry in it
+        if plain:
+            tools.spark_plain_set(True)
         spark_t0, was_intense = time.time(), presence.intense()
         try:
             self.turn(text, as_keeper=True, spark=True)
         finally:
             tools.SPARK_TICK = False
+            if plain:
+                tools.spark_plain_set(False)
             if was_intense:
                 presence.note_spark_time(time.time() - spark_t0)  # PRESENCE_INTENSE_CEILING's measure
         for t in reversed(self.history):  # the line rode as a user turn; it is the engine's, not theirs
@@ -9840,7 +9867,8 @@ class Bridge:
         if not mins or not self.history or time.time() - getattr(self, "last_word", self.last_activity) < mins * 60:
             return ""
         fresh = self.history[self.reflected_upto:]
-        if sum(1 for t in fresh if t.get("role") == "user" and t.get("content") and not t.get("_engine")) < int(getattr(config, "REFLECT_MIN_TURNS", 2)):
+        if sum(1 for t in fresh if t.get("role") == "user" and t.get("content") and not t.get("_engine")
+               and not chat.eyes_turn(t)) < int(getattr(config, "REFLECT_MIN_TURNS", 2)):  # a picture is not the keeper's
             return ""
         got = self.lock.acquire(timeout=3)
         if not got:

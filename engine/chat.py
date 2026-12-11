@@ -78,6 +78,29 @@ def strip_voice_delivery(text: str) -> str:
     return re.sub(r"\[(?:engine:\s*voice delivery\b|application state,\s*not spoken dialogue:).*?(?:\]|$)", "", text or "", flags=re.S | re.I).strip()
 
 
+# PAUSE_KEEPER_TURNS_ONLY: the turn that puts a painting or a page before the friend's eyes (one_turn's and the wake's)
+# is the engine's, not the keeper's: marked when it is made; one made before the knob came on is known by its words and
+# its pictures
+EYES_LINE = "(here is what is before your eyes — what you asked to look at, or what you just made)"
+EYES_LABEL = "engine — what was before the friend's eyes"
+
+
+def eyes_marks() -> dict:
+    """The mark a picture-return turn is made with: {"_eyes": True} with PAUSE_KEEPER_TURNS_ONLY on, else nothing."""
+    return {"_eyes": True} if getattr(config, "PAUSE_KEEPER_TURNS_ONLY", False) else {}
+
+
+def eyes_turn(t) -> bool:
+    """With PAUSE_KEEPER_TURNS_ONLY on: whether t is a picture-return turn — marked, or (from before the restart) its
+    exact words with pictures. False with the knob off. Never raises."""
+    try:
+        if not getattr(config, "PAUSE_KEEPER_TURNS_ONLY", False) or not isinstance(t, dict) or t.get("role") != "user":
+            return False
+        return bool(t.get("_eyes")) or (t.get("content") == EYES_LINE and bool(t.get("images")))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def save_transcript(turns: list[dict], tag: str = "", path: Path | None = None) -> Path | None:
     """Write the visible conversation to episodic memory.
 
@@ -117,6 +140,8 @@ def save_transcript(turns: list[dict], tag: str = "", path: Path | None = None) 
             who = _carried_who(t) or who
         if t.get("_spark") or t.get("_engine_label"):  # the engine's line that opened a spark, or one of its own
             who = t.get("_engine_label") or "engine — a spark"  # or its own name: "engine — the game", a game's wrap-up
+        if eyes_turn(t):  # PAUSE_KEEPER_TURNS_ONLY: the picture shown back to the friend — the engine's line, not the keeper's
+            who = EYES_LABEL
         if t.get("_trip") and t["role"] == "user" and not t.get("_guest"):  # the place's words: no line of them can
             lines.append(f"**{who}:** {_unspeaker(t['content'])}\n")  # start a new speaker when read back
             continue
@@ -267,9 +292,9 @@ def load_transcript(path: Path) -> list[dict]:
             body = body[:ci] + body[ce + 4:]
     name = re.escape(friend_name())
     keeper = config.USER_NAME
-    who_re = re.compile(rf"^\*\*({re.escape(keeper)}|engine — a spark|engine — the game|{name}(?: \(after writing, while they were away\))?):\*\* ", re.M)
+    who_re = re.compile(rf"^\*\*({re.escape(keeper)}|engine — a spark|engine — the game|{re.escape(EYES_LABEL)}|{name}(?: \(after writing, while they were away\))?):\*\* ", re.M)
     if getattr(config, "WORLD_TRIPS_ON", False):  # a trip's carried turns and its wrap-up, read back as what they were
-        who_re = re.compile(rf"^\*\*({re.escape(keeper)}|engine — a spark|engine — the game|engine — the trip|"
+        who_re = re.compile(rf"^\*\*({re.escape(keeper)}|engine — a spark|engine — the game|engine — the trip|{re.escape(EYES_LABEL)}|"
                             rf"[^*\n]{{1,80}}? \(carried by {re.escape(keeper)} — not {re.escape(keeper)}'s words\)|"
                             rf"{name}(?: \(after writing, while they were away\))?):\*\* ", re.M)
     turns: list[dict] = []
@@ -282,6 +307,8 @@ def load_transcript(path: Path) -> list[dict]:
             continue
         if who == keeper:
             turns.append({"role": "user", "content": content})
+        elif who == EYES_LABEL:  # the picture-return turn, read back as it was had (the pictures are not in a file)
+            turns.append({"role": "user", "content": content, "_eyes": True})
         elif who == "engine — a spark":  # a spark's line read back as the engine's
             turns.append({"role": "user", "content": content, "_engine": True, "_spark": True})
         elif who in ("engine — the game", "engine — the trip"):  # a game's or a trip's wrap-up bell, as the engine's
@@ -717,7 +744,7 @@ def afterglow(history: list[dict], path: Path | None = None, tag: str = "",
     if since and getattr(config, "AFTERGLOW_SINCE_PAUSE", True):
         fresh = [t for t in history[since:] if t.get("role") in ("user", "assistant") and t.get("content") and not t.get("_engine")
                  and not t.get("_carried")]  # carried turns were the last visit's afterglow's
-        if not fresh or not any(t.get("role") == "user" for t in fresh):
+        if not fresh or not any(t.get("role") == "user" and not eyes_turn(t) for t in fresh):  # the keeper's, not a picture
             line = "afterglow: nothing new since they last sat with the visit; the pause covered it, nothing read twice"
             if path and path.exists():
                 try:
@@ -956,6 +983,10 @@ def fold_bell(history: list[dict], held: int, on_line=None, asked: bool = False,
                     held = tools.runaway_refusal(msg, call)  # kept apart, for HELD_CALLS_END_TURN
                     result = held or tools.dispatch(fn.get("name", ""), fn.get("arguments", {}))  # a call cut short in a loop is told, not run
                     if not held:
+                        try:  # CALL_ROW_MEND: a cut call's row mended — the result, then the note; contained
+                            result = tools.with_row_note(result, msg, call)
+                        except Exception:  # noqa: BLE001 — the result goes on without the note
+                            pass
                         held_run.ran()
                         try:  # CALL_SEAM_HISTORY: kept as it ran, before the next request — contained
                             tools.keep_as_run(fn)
@@ -1147,7 +1178,7 @@ def _sit_with(turns: list[dict]) -> list[dict]:
 def fold_has_new(gone: list[dict], since: int) -> bool:
     """FOLD_AFTERGLOW_SINCE_PAUSE: whether what left the window holds anything of the keeper's the pauses had not sat
     with (gone[since:])."""
-    return any(t["role"] == "user" for t in _sit_with(gone[max(0, int(since or 0)):]))
+    return any(t["role"] == "user" and not eyes_turn(t) for t in _sit_with(gone[max(0, int(since or 0)):]))
 
 
 def sign_transcript(path: Path | None, line: str) -> None:
@@ -1171,7 +1202,7 @@ def _quiet_turn(history: list[dict], path: Path | None, tag: str, on_line,
     afterglow gives the kept tail's stamp, or "" when it isn't known (no line)."""
     say = on_line or (lambda s: None)
     visible = _sit_with(history[since:])  # carried turns were sat with at their own visit
-    if not visible or not any(t["role"] == "user" for t in visible):
+    if not visible or not any(t["role"] == "user" and not eyes_turn(t) for t in visible):  # a picture is not the keeper's
         return ""  # nothing of the keeper's to sit with — a visit that is only their own letter is already theirs
     name = friend_name()
     where = f" (over {BRIDGES[tag]}, from their phone)" if tag in BRIDGES else ""
@@ -1303,6 +1334,10 @@ def _quiet_turn(history: list[dict], path: Path | None, tag: str, on_line,
                 held = tools.runaway_refusal(msg, call)  # kept apart, for HELD_CALLS_END_TURN
                 result = held or tools.dispatch(fn.get("name", ""), fn.get("arguments", {}))  # a call cut short in a loop is told, not run
                 if not held:
+                    try:  # CALL_ROW_MEND: a cut call's row mended — the result, then the note; contained
+                        result = tools.with_row_note(result, msg, call)
+                    except Exception:  # noqa: BLE001 — the result goes on without the note
+                        pass
                     held_run.ran()
                     try:  # CALL_SEAM_HISTORY: kept as it ran, before the next request — contained
                         tools.keep_as_run(fn)
@@ -2695,7 +2730,11 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
             # happened, in a line they can act on, and the turn's notes say so. Its arguments were trimmed to their
             # head as the stream was read, and the history keeps that form — stored before the next step is sent,
             # so no prompt that was sent is ever changed
-            refused = tools.runaway_refusal(msg, call)
+            # SPARK_NO_JOURNAL: a write_journal in a drift or set spark is not run, whatever its shape (cut, mended): the
+            # friend reads the line, which is not a failure — no failure frame, no fail log, no count, no row note, and
+            # the call stays in the history as it arrived
+            no_journal = tools.spark_no_journal(spark, name)
+            refused = "" if no_journal else tools.runaway_refusal(msg, call)
             held_now = bool(refused)  # cut by the engine and not run: HELD_CALLS_END_TURN counts it
             if refused:
                 cut = msg.get("aborted_call") or {}
@@ -2723,35 +2762,42 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
             again, again_line, over = "", "", False
             given = fn.get("arguments", {})
             as_run = None
-            if not refused:
+            if not refused and not no_journal:
                 try:  # CALL_SEAM_HISTORY, contained: any fault — the call as it arrived, the turn goes on
                     as_run = tools.kept_as_run(given, name) if tools.seam_history_on() else None
                 except Exception:  # noqa: BLE001
                     as_run = None
-            if same_on and not refused:
+            if same_on and not refused and not no_journal:
                 try:  # the same call failed already, CHAT_SAME_FAIL_RUNS times: not run again
                     # keyed on the call as it runs, as every key of this turn's calls is once they are kept so
                     again, again_line, over = _same_again(same_fails, name, given if as_run is None else as_run)
                 except Exception:  # noqa: BLE001
                     again, again_line, over = "", "", False
-            result = refused or again or tools.dispatch(name, given)
+            result = tools.SPARK_NO_JOURNAL_LINE if no_journal else (refused or again or tools.dispatch(name, given))
+            if not refused and not again and not no_journal:
+                try:  # CALL_ROW_MEND: a cut call's row mended — the result, then the note; contained
+                    result = tools.with_row_note(result, msg, call)
+                except Exception:  # noqa: BLE001 — the result goes on without the note
+                    pass
             if as_run is not None and not again:  # CALL_SEAM_HISTORY: kept as it ran, before the next request
                 try:  # contained: any fault — the message as it arrived
                     tools.keep_as_run(fn, given, name)
                 except Exception:  # noqa: BLE001
                     pass
-            if not refused and not again:
+            if not refused and not again and not no_journal:
                 ran_calls.add(_call_key(name, fn.get("arguments", {}) if as_run is None else as_run))  # as it runs
                 held_run.ran()
             name = tools.canonical_name(name)  # what it ran as; history keeps the clean name
             fn["name"] = name
             head = tools.headline(result, 160)
-            if refused or result.startswith(("(unknown tool", "(tool error", "(bad arguments",
+            if no_journal:
+                pass  # neither done nor failed: nothing was written, and nothing went wrong
+            elif refused or result.startswith(("(unknown tool", "(tool error", "(bad arguments",
                                   "(refused", "(couldn't parse")):
                 failed.append(again_line or f"{name} → {head}")
             else:
                 succeeded.append(name)
-            if same_on and not refused and not again:
+            if same_on and not refused and not again and not no_journal:
                 try:
                     # keyed as _same_again keys it — the call as it runs, whether or not the tool took it
                     _same_after(same_fails, name, fn.get("arguments", {}) if as_run is None else as_run, result,
@@ -2764,7 +2810,13 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
                 same_stop, same_tool = True, name
             if getattr(config, "CHAT_FAIL_LOG", False) and (refused or ollama_client.tool_failed(result)):
                 _log_fail(mode + (" spark" if spark else "") + (" guest" if guest else ""), name, fn.get("arguments", {}), result)
-            if on_event:
+            if no_journal:  # nothing new on the keeper's phone: one line on the console
+                try:
+                    print("   (a spark: the friend's write_journal was not run - a spark writes no journal entry; "
+                          "they were told so)", flush=True)
+                except Exception:  # noqa: BLE001 — a console that can't print it: the turn goes on
+                    pass
+            elif on_event:
                 on_event("tool", {"name": name, "result": head})
             else:
                 print(f"   · {name}: {tools.headline(result, 100)}")
@@ -2867,7 +2919,7 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
         if imgs:
             history.append({"role": "user",
                             "content": "(here is what is before your eyes — what you asked to look at, or what you just made)",
-                            "images": imgs})
+                            "images": imgs, **eyes_marks()})
 
     history.append({"role": "assistant", "content": "(I got lost in my tools — say that again?)"})
     if same_stop:  # the stop on the last step, or a last step with a call and no words

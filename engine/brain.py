@@ -376,6 +376,7 @@ def _drink_openai(resp) -> dict:
         msg["tool_calls"] = [{"function": {"name": c["name"], "arguments": _args("".join(c["arguments"]))}}
                              for _, c in sorted(calls.items())]
     cut = None
+    mended_row = None  # CALL_ROW_MEND
     if cut_call is not None and cut_call in calls:
         # the call a loop was caught in stays (a call was made), its arguments its head, closed and trimmed — the
         # loop never reaches the history (ollama_client.runaway_call); `index` is its place in tool_calls
@@ -389,9 +390,17 @@ def _drink_openai(resp) -> dict:
                 print(f"   (the capped call's head could not be cut — {type(e).__name__}; kept as a loop's is)", flush=True)
                 kept, chars, loop = _oc.runaway_call("".join(calls[cut_call]["arguments"]), aborted)
         else:
-            kept, chars, loop = _oc.runaway_call("".join(calls[cut_call]["arguments"]), aborted)
+            # CALL_ROW_MEND: a sign-off row the watch cut for, mended from the WHOLE text written so far, before
+            # runaway_call would keep only its head — the call closed, run, and told (tools.with_row_note)
+            mended = _oc.mend_cut_row_safe(calls[cut_call]["name"], "".join(calls[cut_call]["arguments"]), aborted)
+            if mended is not None:
+                mended_row = dict(mended[1], index=i, name=calls[cut_call]["name"], stream_cut=True)
+                kept = mended[0]
+            else:
+                kept, chars, loop = _oc.runaway_call("".join(calls[cut_call]["arguments"]), aborted)
         msg["tool_calls"][i]["function"]["arguments"] = kept
-        cut = {"index": i, "name": calls[cut_call]["name"], "span": loop, "kept": kept, "chars": chars}
+        if mended_row is None:
+            cut = {"index": i, "name": calls[cut_call]["name"], "span": loop, "kept": kept, "chars": chars}
         if capped:
             cut["capped"] = capped
     out = _counted(model, msg, fin, t, u) if (ended or t or u) else {"message": msg}
@@ -402,6 +411,8 @@ def _drink_openai(resp) -> dict:
         out["aborted"] = aborted
         if cut:
             out["aborted_call"] = cut
+        if mended_row is not None:
+            out["row_mended"] = mended_row
     if cut_early:
         out["thoughtless_cut"] = True
     if aborted or cut_early or not out.get("eval_count"):

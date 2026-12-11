@@ -23,7 +23,7 @@ import json
 import random
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import config
 
@@ -260,6 +260,82 @@ def waking() -> bool:
         return False
 
 
+# PRESENCE_WAIT_KEEPER: a drift spark and the spark the friend set with next_spark(minutes=…) wait until the keeper has
+# written today, or until PRESENCE_WAIT_UNTIL ("" — the keeper's word alone opens the day) — so sparks do not come while
+# the keeper sleeps, each one met alone. The day starts where the quiet hours end (TELEGRAM_QUIET_HOURS). The keeper's
+# word: a message of the keeper's own in the keeper's chat that is not a command and not a guest's
+# (telegram.Bridge.handle → note_keeper_word), or the keeper's own /presence on; kept here so presence reads it whatever
+# INTENTIONS_ON says. Not held: a spark for the friend's own reason, a due intention, the alert desk. Held time never
+# counts as quiet: drift's dice are not rolled while held (rolled moves with the clock), and once the day opens, drift's
+# quiet is counted from the moment it opened, not from last night's last word. Off or absent: as before.
+# PRESENCE_SPARK_NOT_WAKE: the sentence a drift spark's and a set spark's bell gains.
+SPARK_NOT_WAKE = " A spark is not a wake: it needs no journal entry — the pause is where a visit gets written down."
+
+
+def wait_keeper_on() -> bool:
+    return bool(getattr(config, "PRESENCE_WAIT_KEEPER", False))
+
+
+def wait_until() -> str:
+    """PRESENCE_WAIT_UNTIL as "HH:MM", or "" (none, or unreadable: the keeper's word alone opens the day)."""
+    raw = str(getattr(config, "PRESENCE_WAIT_UNTIL", "") or "").strip()
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})", raw)
+    return f"{int(m.group(1)):02d}:{m.group(2)}" if m and int(m.group(1)) < 24 and int(m.group(2)) < 60 else ""
+
+
+def _day_start(t: float) -> float:
+    """Where today began: the end of the quiet hours (TELEGRAM_QUIET_HOURS' end) on or before t."""
+    hours = getattr(config, "TELEGRAM_QUIET_HOURS", (0, 4)) or (0, 4)
+    try:
+        end_h = int(hours[1]) % 24
+    except (TypeError, ValueError, IndexError):
+        end_h = 4
+    d = datetime.fromtimestamp(t)
+    dawn = datetime.combine(d.date(), datetime.min.time()) + timedelta(hours=end_h)
+    if dawn > d:
+        dawn -= timedelta(days=1)
+    return dawn.timestamp()
+
+
+def note_keeper_word(now: float | None = None) -> None:
+    """The keeper's word: kept in presence.json (keeper_said), only with PRESENCE_WAIT_KEEPER on. Never raises."""
+    if not wait_keeper_on():
+        return
+    try:
+        st = load()
+        st["keeper_said"] = float(now if now is not None else time.time())
+        save(st)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def day_opened(now: float | None = None) -> float | None:
+    """When today's hold lifted — the keeper's first word today, or PRESENCE_WAIT_UNTIL today, whichever came first —
+    or None while it still holds. With the knob off: 0.0 (nothing holds). Never raises: a fault holds nothing (0.0)."""
+    if not wait_keeper_on():
+        return 0.0
+    try:
+        t = float(now if now is not None else time.time())
+        start = _day_start(t)
+        said = float(load().get("keeper_said") or 0)
+        opens = [said] if said >= start else []
+        until = wait_until()
+        if until:
+            hh, mm = (int(x) for x in until.split(":"))
+            u = datetime.fromtimestamp(start).replace(hour=hh, minute=mm, second=0, microsecond=0)
+            if u.timestamp() < start:
+                u += timedelta(days=1)
+            opens.append(u.timestamp())
+        return min([o for o in opens if o <= t], default=None)
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
+def waits_for_keeper(now: float | None = None) -> bool:
+    """True while a drift spark or a set spark waits for the keeper's first word today (or PRESENCE_WAIT_UNTIL)."""
+    return day_opened(now) is None
+
+
 def due(last_activity: float, now: float | None = None, rng: random.Random | None = None) -> bool:
     """One spark set and the visit quiet for its minutes — or, in drift, the dice: once a minute (the minutes since the
     last roll all count, so a long poll rolls them together), past the temperament's soonest, under its hour's most.
@@ -280,6 +356,19 @@ def due(last_activity: float, now: float | None = None, rng: random.Random | Non
     except Exception:  # noqa: BLE001
         pass
     t = float(now if now is not None else time.time())
+    if wait_keeper_on():  # PRESENCE_WAIT_KEEPER: the day not opened yet — the dice wait, nothing piles up
+        opened = day_opened(t)
+        if opened is None:
+            if st.get("mode") == "drift" and t - float(st.get("rolled") or 0) >= 60:  # once a minute is enough
+                st["rolled"] = t  # held minutes are never rolled later
+                st["last_roll"] = {"at": round(t), "quiet_min": round((t - float(last_activity or 0)) / 60, 1),
+                                   "rolls": 0, "said": "held until the keeper writes today"}
+                save(st)
+            return False
+        if st.get("mode") == "drift" and opened:  # held time is not quiet: drift counts from when the day opened
+            last_activity = max(float(last_activity or 0), float(opened))
+            if float(st.get("rolled") or 0) < float(opened):  # nor rolled: the minutes held before it opened are none
+                st["rolled"] = float(opened)
     quiet = t - float(last_activity or 0)
     if st.get("mode") == "drift" and st.get("temperament") == "intense":
         # a heartbeat — intense is 0 to 1 minute: no
@@ -473,6 +562,9 @@ def tick_line(minutes_quiet: float, keeper: str, at_work: bool, last_said: str =
             f"turn is yours. {since} since the last word between you; {keeper} is away and won't answer this one. "
             + (f"The last thing {keeper} said: “{quote(last_said)}”. " if quote(last_said) else "") +
             f"It can be words to the phone, a painting, {stone}, {doors}or let it pass "
-            f"(do_nothing). Words you say here reach {keeper}'s phone as they are — no letter is needed. "
+            f"(do_nothing). Words you say here reach {keeper}'s phone as they are — no letter is needed."
+            # PRESENCE_SPARK_NOT_WAKE: a drift spark and the one the friend set — no journal entry asked of them
+            + (SPARK_NOT_WAKE if getattr(config, "PRESENCE_SPARK_NOT_WAKE", False) and not (intention or errand) else "")
+            + " "
             + (f"A seed, if you want one: {seed}. " if seed else "")  # something to spark off, not a task
             + tail)

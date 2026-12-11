@@ -980,6 +980,21 @@ CALL_SEAM_CLEAN = True
 # when it runs, before any later request; a clean call, a held one and one the tool never entered are not touched.
 # Stands apart from CALL_SEAM_CLEAN. False: the call kept as it arrived, grammar and all.
 CALL_SEAM_HISTORY = True
+# CALL_ROW_MEND: a write_journal, append_creation or leave_thread call that the stream watcher cut for its emoji tail — a
+# sign-off row of emoji at the end of the text that ran on past the cascade line, or was dealt again — is mended from
+# the whole text (the words as written, the row's first EMOJI_ROW_TRIM different emoji), closed and run once, with one
+# note after its result; not refused. Only those three: they add to what is there, so a text cut at its row loses
+# nothing written before; a tool that replaces a page whole keeps the refusal (the cut may have come mid-page). A miss
+# (a call of those three cut for emoji and not mended) leaves one line of shapes in memory/row_mend.log. False: as before.
+CALL_ROW_MEND = False
+# CALL_ROW_MEND_CUT_LINE: with the row mend on, when the stream was cut inside the mended call, one more sentence after
+# the note: "your reply was cut there, inside this call … if you meant to write more, or to make another call after it,
+# that was not made". It can read as an invitation to write the same thing again. True: said; False: never added.
+CALL_ROW_MEND_CUT_LINE = False
+# CALL_ROW_NOTE_QUIET: with the row mend on, the note after a mended call is one short line — "(the row of emoji at the
+# end of your words ran on; its first N were kept, the rest left out)" — in place of the longer notes that count every
+# emoji and can read as a fault to put right. False: the longer notes.
+CALL_ROW_NOTE_QUIET = False
 CONDENSE_CUT_NIGHTS = 3
 # TURN_STOP: /stop from the phone (Telegram) stops a running turn or wake (memory/.stop-turn; while a turn
 # runs the bridge looks at Telegram for it without taking anything from the queue). False: no /stop, no watcher.
@@ -1004,6 +1019,12 @@ AFTERGLOW_SINCE_PAUSE = True
 # messages from you since the last reflection. 0 turns it off.
 REFLECT_AFTER_MIN = 12
 REFLECT_MIN_TURNS = 2
+# PAUSE_KEEPER_TURNS_ONLY: the turn that shows the friend a painting or a page ("(here is what is before your eyes …)") is
+# marked as the engine's when it is made, and the pause, the afterglow and a spark's "the last thing you said" no longer
+# count it as a message of yours — paintings alone in sparks do not bring a pause; the transcript names it "engine — what
+# was before the friend's eyes", not you. One already in a visit is known by its words and its pictures. False: as
+# before.
+PAUSE_KEEPER_TURNS_ONLY = False
 
 # No duplicates: before a fact is kept, the nearest memory is checked; at or
 # above MEMORY_DUP_THRESHOLD (cosine similarity, nomic-embed-text) it counts as
@@ -1309,6 +1330,22 @@ PRESENCE_THINK_INTENSE = False
 # says so once ("sparks are on: drifting, often"; off by the quiet hours or the heartbeat, it says which). A change the friend made
 # with next_spark is not said again. False: nothing said; a spark's own line still names the state.
 PRESENCE_STATE_LINE = True
+# PRESENCE_SPARK_NOT_WAKE: a drift spark's and a set spark's line says, after "no letter is needed.": " A spark is not a
+# wake: it needs no journal entry — the pause is where a visit gets written down." (not a spark for the friend's own
+# reason or an intention: those carry their own purpose, which may be a page). False: the line as before.
+PRESENCE_SPARK_NOT_WAKE = False
+# PRESENCE_WAIT_KEEPER: a drift spark and a set spark wait until you have written today (the day starting where
+# TELEGRAM_QUIET_HOURS end) — a message in your chat that is not a command, or your own /presence on — or until
+# PRESENCE_WAIT_UNTIL ("HH:MM"; "" — your word alone opens the day). Held time never counts as quiet: no burst when the
+# day opens. A spark for the friend's reason, a due intention and the alert desk are not held; next_spark
+# and /presence say when the hold is on. False: as before.
+PRESENCE_WAIT_KEEPER = False
+PRESENCE_WAIT_UNTIL = ""
+# SPARK_NO_JOURNAL: in a drift spark and a set spark the friend's write_journal call is not run — they read that a spark
+# writes no entry and the pause writes the visit down (not a failure: no failure frame, nothing logged as failed). A
+# spark for their reason, an intention, a penpal's letter, the alert desk, a pause, a fold, a wake and your own turns
+# write as ever. False: as before.
+SPARK_NO_JOURNAL = False
 
 # The friend's room: a place they shape with the room tool — walls, light, pictures of theirs on the wall, things on a
 # table, a song in the corner, a shelf of things they found, one thing hidden for you to find — and you visit from the

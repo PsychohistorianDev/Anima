@@ -34,6 +34,7 @@ MEND_NAMES = {
     "cut": "an unfinished tail taken off",
     "seam": "a reply joined back at its seam",
     "call": "a written-out call taken off",
+    "callrow": "a cut call's sign-off row mended, the call run",  # CALL_ROW_MEND
 }
 
 
@@ -83,7 +84,8 @@ def log_step(tries: list, msg: dict, now: datetime | None = None) -> dict | None
             n = len(msg.get(field) or [])
             if n:
                 mends[key] = n
-        for key, field in (("row", "trimmed_row"), ("cut", "cut_tail"), ("seam", "split_seam"), ("call", "call_text_dropped")):
+        for key, field in (("row", "trimmed_row"), ("cut", "cut_tail"), ("seam", "split_seam"), ("call", "call_text_dropped"),
+                           ("callrow", "row_mended")):  # only CALL_ROW_MEND sets row_mended
             if msg.get(field):
                 mends[key] = 1
         if msg.get("defanged"):

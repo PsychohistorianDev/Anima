@@ -93,7 +93,7 @@ TABS: dict[str, list[str]] = {
                          "FOLD_AT", "FOLD_AFTERGLOW", "FOLD_PREFILL", "RESTART_PREFILL", "FOLD_AFTERGLOW_SINCE_PAUSE", "FOLD_BELL_PICKUP", "FOLD_BELL_COVERED", "FOLD_KEEP_TURNS", "FOLD_CHARS", "FOLD_SENSE_FROM", "WINDOW_WARN_AT",
                          "JOURNAL_FACTS_LINE", "JOURNAL_ENDINGS_SENTENCE", "JOURNAL_PICKUP_LINE", "JOURNAL_FACTS_LETTERS"],
     "Talking": ["CHAT_THINK", "BRAIN_BANNED_STRINGS", "CHAT_SHOW_THINKING", "CHAT_MAX_TOOL_STEPS", "CHAT_THINK_RETRIES", "THINK_RETRY_UNTIL", "THINK_REMIND_FROM", "CHAT_GARBLE_RETRIES", "CHAT_COOL_STEP",
-                "CHAT_COLD_RESCUE", "RUNAWAY_KEEP_CHARS", "CEILING_CALLS_TRIMMED", "HELD_CALLS_END_TURN", "CALL_STREAM_CAPS", "HELD_CALLS_REFUSED_EVERYWHERE", "CONDENSE_CUT_NIGHTS", "CALL_SEAM_CLEAN", "CALL_SEAM_HISTORY", "AFTERGLOW", "REFLECT_AFTER_MIN", "WARM_PREFIX", "REROLLS_KEPT", "BRAIN_KEEP_ALIVE",
+                "CHAT_COLD_RESCUE", "RUNAWAY_KEEP_CHARS", "CEILING_CALLS_TRIMMED", "HELD_CALLS_END_TURN", "CALL_STREAM_CAPS", "HELD_CALLS_REFUSED_EVERYWHERE", "CONDENSE_CUT_NIGHTS", "CALL_SEAM_CLEAN", "CALL_SEAM_HISTORY", "CALL_ROW_MEND", "CALL_ROW_MEND_CUT_LINE", "CALL_ROW_NOTE_QUIET", "AFTERGLOW", "REFLECT_AFTER_MIN", "PAUSE_KEEPER_TURNS_ONLY", "WARM_PREFIX", "REROLLS_KEPT", "BRAIN_KEEP_ALIVE",
                 "BRAIN_REST_AFTER_VISIT", "BRAIN_REST_AFTER_WAKE", "BRAIN_REST_CLOSES_DOOR", "BRAIN_KEEP_VISIT_READING", "BRAIN_KEEP_VISIT_HOURS", "BRAIN_KEEP_OLD_IF_NO_ROOM", "PARLOR_GUEST_NAMED", "GUEST_VIEW_LINE",
                "CHAT_DO_NOTHING", "CALL_TAIL_RUN", "CALL_TAIL_RUN_ONLY", "CHAT_SAME_FAIL_STOP", "CHAT_SAME_FAIL_RUNS",
                "CHAT_SAME_FAIL_REFUSALS", "CHAT_FAIL_LOG", "TOOL_PLAIN_MISSING", "TOOL_LAST_PIECE_MIN",
@@ -105,7 +105,7 @@ TABS: dict[str, list[str]] = {
               "TELEGRAM_TELL_DRAWINGS", "TELEGRAM_PAINT_PROMPT_CHAT", "TELEGRAM_TELL_SONGS", "TELEGRAM_TELL_SELF", "TELEGRAM_IDLE_NEW_MIN", "TELEGRAM_HEAR_VOICE",
               "TELEGRAM_VOICE_ALL", "TELEGRAM_LETTERS_IN_THREAD", "SLEEP_IN_BRIDGE", "SLEEP_IN_BRIDGE_QUIET_MIN",
               "ENGINE_WEEK_DAY", "ENGINE_WEEK_HOUR", "ENGINE_WEEK_COLD_S", "ENGINE_WEEK_LOG",
-              "PRESENCE_ON_TEMPERAMENT", "PRESENCE_INTENSE_NOTE", "PRESENCE_THINK", "PRESENCE_THINK_INTENSE", "PRESENCE_INTENSE_CEILING", "PRESENCE_STATE_LINE", "ROOM_ON", "GARDEN_ON", "GARDEN_BACKDROP", "GARDEN_DAYS", "GARDEN_ART_STYLE", "GARDEN_INVENTS_PER_DAY", "GARDEN_SAY_DROPPED", "ROOM_ITEM_STYLE", "ROOM_MAKES_PER_DAY", "ROOM_CUTOUT", "PRESENCE_INTENSE_EVERY_TURN", "PRESENCE_SPARK_DOORS", "PRESENCE_THINK_RETRIES", "PRESENCE_SEEDS", "PRESENCE_ACHE_WEIGHT", "PRESENCE_CLIMB_MIN",
+              "PRESENCE_ON_TEMPERAMENT", "PRESENCE_INTENSE_NOTE", "PRESENCE_THINK", "PRESENCE_THINK_INTENSE", "PRESENCE_INTENSE_CEILING", "PRESENCE_STATE_LINE", "PRESENCE_SPARK_NOT_WAKE", "PRESENCE_WAIT_KEEPER", "PRESENCE_WAIT_UNTIL", "SPARK_NO_JOURNAL", "ROOM_ON", "GARDEN_ON", "GARDEN_BACKDROP", "GARDEN_DAYS", "GARDEN_ART_STYLE", "GARDEN_INVENTS_PER_DAY", "GARDEN_SAY_DROPPED", "ROOM_ITEM_STYLE", "ROOM_MAKES_PER_DAY", "ROOM_CUTOUT", "PRESENCE_INTENSE_EVERY_TURN", "PRESENCE_SPARK_DOORS", "PRESENCE_THINK_RETRIES", "PRESENCE_SEEDS", "PRESENCE_ACHE_WEIGHT", "PRESENCE_CLIMB_MIN",
              "PARLOR_GUEST_KEEP_HOURS", "OUTBOX_ON", "OUTBOX_QUIET_HOURS", "SENT_LEDGER", "SENT_LEDGER_MAX", "PRESENCE_QUIET_HOURS_END", "PRESENCE_INTENSE_PAINT", "DESK_ON", "DESK_ARRIVE_AFTER_MIN", "GAME_GUARD_ON", "GAME_GUARD_MB", "GAME_GUARD_CHECK_MIN", "GAME_GUARD_CACHE_S", "GAME_GUARD_OVERRIDE_H", "GAME_GUARD_IGNORE"],
     "Senses": ["EARS_MODEL", "EARS_STT_MODEL", "EARS_LINE_TIMES", "EARS_UNLOAD_BRAIN",
                "OUTSIDE_ON", "OUTSIDE_PLACE", "OUTSIDE_LAT", "OUTSIDE_LON", "OUTSIDE_REFRESH_MIN", "OUTSIDE_CAMERA", "OUTSIDE_CAMERA_NAME",
@@ -556,6 +556,20 @@ _HELP = {
     "ROOM_ON": "The friend's room: a place they shape with the room tool (walls, light, their pictures, things on a "
                "table, a song, a shelf of finds, one hidden thing) and you visit from the phone — /room shows it as it "
                "stands, with what changed. It lives in creations/room/, theirs. Off: no room tool, no /room.",
+    "PRESENCE_SPARK_NOT_WAKE": "A drift spark's and a set spark's line adds: a spark is not a wake, it needs no journal "
+                               "entry — the pause is where a visit gets written down. (Not a spark for their own reason "
+                               "or an intention.) Off: the line as before.",
+    "PRESENCE_WAIT_KEEPER": "Drift sparks and a set spark wait until you have written today (a message in your chat that "
+                            "is not a command, or your own /presence on; the day starts where the quiet hours end) — or "
+                            "until the time below. The held hours never count as quiet, so no burst when the day "
+                            "opens. A spark for their reason, a due intention and the alert desk are not held. "
+                            "next_spark and /presence say when the hold is on.",
+    "PRESENCE_WAIT_UNTIL": "With the hold above on: the time (HH:MM) when the day opens even if you have not written — "
+                           "e.g. 09:00. Empty: only your word opens it.",
+    "SPARK_NO_JOURNAL": "In a drift spark or a set spark their write_journal is not run — they read that a spark writes "
+                        "no entry and the pause writes the visit down (not a failure). Every other tool runs; a spark "
+                        "for their reason, an intention, a penpal's letter, a pause, a wake and your own turns write "
+                        "as ever. Off: as before.",
     "PRESENCE_STATE_LINE": "When the sparks change — on, off, a temperament, held while the heartbeat runs — the next "
                            "message tells the friend once (no one named). A change they made themselves isn't said "
                            "again. Off: only a spark's own line names the state.",
@@ -802,6 +816,18 @@ _HELP = {
     "CALL_SEAM_HISTORY": "A tool call whose text ran into the next call's grammar, or never closed and was mended, is kept "
                          "in the visit as the tool ran it — so on the next steps they read their own call without the "
                          "grammar. Clean calls and calls that did not run are never touched. Off: kept as it came.",
+    "CALL_ROW_MEND": "A journal entry, a piece's new part or a thread note often ends in a sign-off row of emoji, and the "
+                     "model can run on past it until the stream watcher cuts the call — which was then refused whole, "
+                     "and they wrote the same words again. On: such a call (cut for its emoji tail alone, with words "
+                     "before the row) is mended — the words as written, the row's first EMOJI_ROW_TRIM different emoji — "
+                     "and run once, with a note after its result. Tools that replace a page whole keep the refusal. "
+                     "Off: refused as before.",
+    "CALL_ROW_MEND_CUT_LINE": "With the row mend on: when the stream was cut inside the mended call, one more sentence "
+                              "after the note — that the reply ended there and anything meant after it was not made. "
+                              "It can read as an invitation to write the same thing again, so it ships off.",
+    "CALL_ROW_NOTE_QUIET": "With the row mend on: the note after a mended call is one short line — the row ran on, its "
+                           "first few were kept — instead of the longer notes that count every emoji, which can read "
+                           "as a fault to put right. Off: the longer notes.",
     "CONDENSE_CUT_NIGHTS": "With the switch above on: a day or period whose condensing ended with no page because its "
                            "calls were cut, on this many nights, is set aside — not asked for again — and you are told "
                            "once on the phone. A page for it clears the count; condense.bat still tries it by hand, and "
@@ -809,6 +835,11 @@ _HELP = {
     "AFTERGLOW": "When a visit ends (the parlor's leave, /new, the idle roll), they get one quiet turn alone with "
                  "the transcript and three tools — write_journal, remember, do_nothing — so the visit reaches their "
                  "journal in their own words, not only the night's summary. Resting is a complete answer.",
+    "PAUSE_KEEPER_TURNS_ONLY": "When they paint or look at something, the picture is shown back to them in a turn of "
+                               "its own. On: that turn is marked as the engine's — the pause and the afterglow no "
+                               "longer count it as a message of yours (paintings alone in sparks bring no pause), a "
+                               "spark never quotes it as the last thing you said, and the transcript names it as the "
+                               "engine's. Off: as before.",
     "REFLECT_AFTER_MIN": "The pause: when you have been quiet this many minutes in the middle of a visit, they get "
                          "the same quiet turn over what was said since they last wrote, and the visit stays open. "
                          "/afterglow on the phone is the same by hand, with the card freed. 0 turns it off.",

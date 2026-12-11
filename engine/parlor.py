@@ -259,7 +259,8 @@ class Session:
         if not mins or not self.history or time.time() - self.last_activity < mins * 60:
             return ""
         fresh = self.history[self.reflected_upto:]
-        if sum(1 for t in fresh if t.get("role") == "user" and t.get("content") and not t.get("_engine")) < int(getattr(config, "REFLECT_MIN_TURNS", 2)):
+        if sum(1 for t in fresh if t.get("role") == "user" and t.get("content") and not t.get("_engine")
+               and not chat.eyes_turn(t)) < int(getattr(config, "REFLECT_MIN_TURNS", 2)):  # a picture is not the keeper's
             return ""
         if not self.lock.acquire(timeout=3):
             return ""

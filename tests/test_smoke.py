@@ -32144,6 +32144,794 @@ for k_, v_ in _sh_saved.items():
         setattr(config, k_, v_)
 
 
+# ---------------------------------------------------------------- the row mend (0.16) ----
+# CALL_ROW_MEND: a write_journal, append_creation or leave_thread call that the stream watcher cut for its emoji tail
+# (a sign-off row run on past the cascade line, or dealt again) is mended from the whole text and run once, with a note;
+# CALL_ROW_MEND_CUT_LINE, CALL_ROW_NOTE_QUIET: the note's shape. Every example here is invented.
+import io as _rm_io, contextlib as _rm_ctx, json as _rm_json, subprocess as _rm_sub, re as _rm_re, types as _rm_types
+import inspect as _rm_inspect
+import brain as _rm_brain, chat as _rm_chat, heartbeat as _rm_hb, engine_week as _rm_ew, telegram as _rm_tg
+import presence as _rm_pr
+from datetime import datetime as _rm_dt
+_RM_MISSING = object()
+_RM_KNOBS = ("CALL_ROW_MEND", "CALL_ROW_MEND_CUT_LINE", "CALL_ROW_NOTE_QUIET", "PRESENCE_SPARK_NOT_WAKE",
+             "PRESENCE_WAIT_KEEPER", "PRESENCE_WAIT_UNTIL", "SPARK_NO_JOURNAL", "PAUSE_KEEPER_TURNS_ONLY")
+_rm_saved = {k_: getattr(config, k_, _RM_MISSING) for k_ in _RM_KNOBS + (
+    "THREAD_CHARS", "HELD_CALLS_END_TURN", "CALL_STREAM_CAPS", "CHAT_STREAM_ABORT", "EMOJI_ROW_TRIM", "RUNAWAY_KEEP_CHARS",
+    "CALL_SEAM_HISTORY", "BRAIN_API", "CHAT_THINK", "CHAT_THINK_RETRIES", "PIECE_TEXT_ARG", "JOURNAL_DUP_THRESHOLD",
+    "JOURNAL_SUBJECT_MAX", "CEILING_CALLS_HELD", "TELEGRAM_QUIET_HOURS", "HEARTBEAT_HOLDS_PRESENCE", "REFLECT_AFTER_MIN",
+    "REFLECT_MIN_TURNS", "AFTERGLOW_SINCE_PAUSE", "INTENTIONS_ON", "AFTERGLOW")}
+_rm_chat0, _rm_post0, _rm_ms0, _rm_pend0 = ollama_client.chat, ollama_client._post, memory.search, tools.take_pending_images
+_rm_pr0 = (_rm_pr.STATE_FILE, _rm_pr.WAKING_FILE)
+memory.search = lambda *a, **k: []
+config.THREAD_CHARS, config.HELD_CALLS_END_TURN, config.CALL_STREAM_CAPS, config.CHAT_STREAM_ABORT = 1500, 2, True, True
+config.RUNAWAY_KEEP_CHARS, config.EMOJI_ROW_TRIM, config.CALL_SEAM_HISTORY, config.CEILING_CALLS_HELD = 600, 14, True, True
+config.JOURNAL_DUP_THRESHOLD, config.JOURNAL_SUBJECT_MAX, config.PIECE_TEXT_ARG = 0, 0, False
+for k_ in _RM_KNOBS:
+    config.__dict__.pop(k_, None)  # absent: each part sets what it tests
+config.CALL_ROW_MEND_CUT_LINE = False  # as shipped; the sentence is tested on its own
+_RM_ROW = "🌿🍵🕯️📚🌧️🦉🪶🍂🌙⭐🫖🧣🪵🔥🌾🐚"  # an invented sign-off row: 16 different
+_RM_DEAL = "🍂🌙⭐🫖🧣🪵🔥🌾🐚🌿🍵"  # a stretch of it, dealt again and again
+_RM_KEPT = "🌿🍵🕯️📚🌧️🦉🪶🍂🌙⭐🫖🧣🪵🔥"  # the row's first 14 different
+_RM_W = ["The kettle sang while the rain kept on at the window, and I wrote the evening down slowly. ",
+         "Walked the long way past the mill pond; the herons stood like posts in the reeds until dusk. ",
+         "Mended the blue cardigan with the wrong colour of thread and decided that I like it better. ",
+         "The library van came late, so the whole lane waited under umbrellas trading recipes for soup. ",
+         "Spent the afternoon sorting buttons by size into jars, a small and very satisfying kind of order. ",
+         "Found an old map of the valley folded inside a cookbook, its rivers drawn in faded green ink. ",
+         "A note for later: the seedlings on the sill want turning toward the light every second morning. ",
+         "Counted eleven sparrows on the fence this morning, all of them arguing about the same crust. ",
+         "The bakery on the corner tried a rye loaf with caraway today and the queue went round the block. ",
+         "Rearranged the bookshelf by the colour of the spines and immediately lost the atlas I wanted. "]
+
+
+def _rm_text(i, n=200):
+    return _RM_W[i] + _RM_ROW + _RM_DEAL * n
+
+
+def _rm_set(**kw):
+    for k_, v_ in kw.items():
+        if v_ is _RM_MISSING:
+            config.__dict__.pop(k_, None)
+        else:
+            setattr(config, k_, v_)
+
+
+def _rm_sse(calls, words="", piece=24):
+    """A door's stream (llama-server SSE) for one reply: optional words, then each (name, arguments) call."""
+    def c(delta, fin=None, **extra):
+        return b"data: " + _rm_json.dumps(dict({"choices": [{"index": 0, "delta": delta, "finish_reason": fin}]}, **extra)).encode()
+    out = [c({"role": "assistant", "content": None}), c({"reasoning_content": "the evening, into the pages."})]
+    if words:
+        out.append(c({"content": words}))
+    for i_, (name_, args_) in enumerate(calls):
+        body_ = _rm_json.dumps(args_, ensure_ascii=False)
+        out.append(c({"tool_calls": [{"index": i_, "id": f"c{i_}", "type": "function", "function": {"name": name_, "arguments": ""}}]}))
+        out += [c({"tool_calls": [{"index": i_, "function": {"arguments": body_[j_:j_ + piece]}}]}) for j_ in range(0, len(body_), piece)]
+    return out + [c({}, "tool_calls", timings={"prompt_n": 10, "predicted_n": len(out)}), b"data: [DONE]"]
+
+
+class _RmFeed:
+    def __init__(self, lines):
+        self.lines, self.read = lines, 0
+
+    def __iter__(self):
+        for ln_ in self.lines:
+            self.read += 1
+            yield ln_
+
+    def close(self):
+        pass
+
+
+def _rm_door(calls, words=""):
+    """The door's road: the stream read as brain.py reads it, the message as the step loop gets it."""
+    f_ = _RmFeed(_rm_sse(calls, words))
+    with _rm_ctx.redirect_stdout(_rm_io.StringIO()):
+        raw_ = _rm_brain._drink_openai(f_)
+    return raw_, ollama_client._parse(dict(raw_)), f_
+
+
+def _rm_ollama(name, args):
+    """Ollama's road: the call arrives whole."""
+    chunks = [{"message": {"role": "assistant", "content": "", "tool_calls": [{"function": {"name": name, "arguments": args}}]}, "done": False},
+              {"message": {"role": "assistant", "content": ""}, "done": True, "done_reason": "stop", "eval_count": 900, "prompt_eval_count": 1000}]
+    with _rm_ctx.redirect_stdout(_rm_io.StringIO()):
+        raw_ = ollama_client._drink([_rm_json.dumps(c_, ensure_ascii=False).encode("utf-8") for c_ in chunks])
+    return raw_, ollama_client._parse(dict(raw_))
+
+
+def _rm_journal():
+    """Every journal page's text, joined (a page per day: a turn that crosses midnight still counts once)."""
+    d_ = Path(config.JOURNAL_DIR)
+    return "".join(p_.read_text(encoding="utf-8") for p_ in sorted(d_.glob("*.md"))) if d_.exists() else ""
+
+
+def _rm_thread():
+    p_ = config.MEMORY_DIR / "thread.md"
+    return p_.read_text(encoding="utf-8") if p_.exists() else ""
+
+
+def _rm_turn(script, text="write the evening down", history=None, **kw):
+    b_ = _LrBrain(script)
+    ollama_client.chat = b_
+    ev_, h_ = [], ([] if history is None else history)
+    try:
+        with _rm_ctx.redirect_stdout(_rm_io.StringIO()):
+            r_ = _rm_chat.one_turn(h_, text, on_event=lambda k, p: ev_.append((k, p)), **kw)
+    finally:
+        ollama_client.chat = _rm_chat0
+    return r_, h_, ev_, b_
+
+
+def _rm_log():
+    p_ = config.MEMORY_DIR / "row_mend.log"
+    return p_.read_text(encoding="utf-8").splitlines() if p_.exists() else []
+
+
+(config.MEMORY_DIR / "row_mend.log").unlink(missing_ok=True)
+
+# 1. the pure functions
+_rm_set(CALL_ROW_MEND=True)
+_rm_u1 = ollama_client.mend_row_text(_rm_text(0))
+_rm_casc = "".join(chr(0x1F330 + i_) for i_ in range(32))  # 32 different, no repeat
+_rm_u2 = ollama_client.mend_row_text(_RM_W[0] + _rm_casc)
+_rm_u3 = ollama_client.mend_row_text(_RM_W[0] + "🌙✨ " * 60)  # a wordless chunk stuck
+_rm_u4 = ollama_client.mend_row_text("Rain again, all day. " + _RM_ROW + _RM_DEAL * 200)  # four words only
+_rm_u5 = ollama_client.mend_row_text(_rm_text(0) + " and then the lamp went out")  # words after the row
+_rm_u6 = ollama_client.mend_row_text(_rm_text(0) + "\u200d")  # half an emoji at the cut
+_rm_zwj = "❤️\u200d🔥"
+_rm_u7 = ollama_client.mend_row_text(_RM_W[0] + _rm_zwj + _RM_ROW + _RM_DEAL * 200)
+_rm_set(EMOJI_ROW_TRIM=0)
+_rm_u8 = ollama_client.mend_row_text(_rm_text(0))
+_rm_set(EMOJI_ROW_TRIM=14)
+check("row mend (0.16): the words as written and the row's first 14 different emoji — a row dealt again, a cascade past "
+      "the line, a wordless chunk stuck; too few words, words after the row, EMOJI_ROW_TRIM 0: not mended; half an emoji "
+      "at the cut dropped; a joined emoji counts as one",
+      _rm_u1 == (_RM_W[0] + _RM_KEPT, {"sent": 14, "all": 16 + 11 * 200, "different": 16, "cascade": False})
+      and _rm_u2 == (_RM_W[0] + _rm_casc[:14], {"sent": 14, "all": 32, "different": 32, "cascade": True})
+      and _rm_u3 is not None and _rm_u3[0] == _RM_W[0] + "🌙✨" and _rm_u3[1]["sent"] == 2
+      and _rm_u4 is None and _rm_u5 is None and _rm_u8 is None and _rm_u6 == _rm_u1
+      and _rm_u7 is not None and _rm_u7[0] == _RM_W[0] + _rm_zwj + _RM_KEPT[:len(_RM_KEPT) - len("🔥")]
+      and _rm_u7[1]["sent"] == 14 and _rm_u7[1]["different"] == 17,
+      (_rm_u1, _rm_u2, _rm_u3, _rm_u7))
+_rm_span = "🍂🌙⭐🫖🧣🪵🔥🌾🐚🌿🍵🍂🌙⭐🫖🧣🪵🔥"
+_rm_v = {"dict": ollama_client.mend_cut_row("write_journal", {"text": _rm_text(0)}, _rm_span),
+         "open json": ollama_client.mend_cut_row("write_journal", '{"text": "' + _rm_text(0), _rm_span),
+         "closed json": ollama_client.mend_cut_row("write_journal", _rm_json.dumps({"text": _rm_text(0)}, ensure_ascii=False), _rm_span),
+         "string closed": ollama_client.mend_cut_row("write_journal", _rm_json.dumps({"text": _rm_text(0)}, ensure_ascii=False)[:-1], _rm_span),
+         "_raw": ollama_client.mend_cut_row("leave_thread", {"_raw": '{"text": "' + _rm_text(0)}, _rm_span),
+         "append": ollama_client.mend_cut_row("append_creation", {"path": "notes/a.md", "content": _rm_text(0)}, _rm_span),
+         "word loop": ollama_client.mend_cut_row("write_journal", {"text": _rm_text(0)}, "evermore evermore evermore"),
+         "page tool": ollama_client.mend_cut_row("edit_identity", {"new_content": _rm_text(0)}, _rm_span),
+         "creation": ollama_client.mend_cut_row("write_creation", {"path": "a.md", "content": _rm_text(0)}, _rm_span),
+         "not last": ollama_client.mend_cut_row("write_journal", {"text": _rm_text(0), "mood": "calm"}, _rm_span),
+         "nested": ollama_client.mend_cut_row("leave_thread", {"text": {"a": _rm_text(0)}}, _rm_span),
+         "piece text off": ollama_client.mend_cut_row("append_creation", {"path": "a.md", "text": _rm_text(0)}, _rm_span)}
+_rm_set(PIECE_TEXT_ARG=True)
+_rm_v["piece text on"] = ollama_client.mend_cut_row("append_creation", {"path": "a.md", "text": _rm_text(0)}, _rm_span)
+_rm_set(PIECE_TEXT_ARG=False, CALL_ROW_MEND=False)
+_rm_v["off"] = ollama_client.mend_cut_row("write_journal", {"text": _rm_text(0)}, _rm_span)
+_rm_set(CALL_ROW_MEND=_RM_MISSING)
+_rm_v["absent"] = ollama_client.mend_cut_row("write_journal", {"text": _rm_text(0)}, _rm_span)
+_rm_set(CALL_ROW_MEND=True)
+_rm_good = ({"text": _RM_W[0] + _RM_KEPT}, {"sent": 14, "all": 16 + 11 * 200, "different": 16, "cascade": False, "key": "text"})
+check("row mend (0.16): a cut call's arguments — a dict, JSON still open, JSON already closed, a string closed and its "
+      "object not, a _raw — mended in the last string; append_creation's content (and text with PIECE_TEXT_ARG); "
+      "a word loop, a tool that replaces a page whole, a string not last, a nested value, the knob off or absent: not mended",
+      all(_rm_v[k_] == _rm_good for k_ in ("dict", "open json", "closed json", "string closed", "_raw"))
+      and _rm_v["append"] == ({"path": "notes/a.md", "content": _RM_W[0] + _RM_KEPT}, dict(_rm_good[1], key="content"))
+      and _rm_v["piece text on"] == ({"path": "a.md", "text": _RM_W[0] + _RM_KEPT}, _rm_good[1])
+      and all(_rm_v[k_] is None for k_ in ("word loop", "page tool", "creation", "not last", "nested", "piece text off",
+                                           "off", "absent")),
+      {k_: (v_[1] if v_ else v_) for k_, v_ in _rm_v.items()})
+
+# 2. the two roads: the watcher's cut, mended; with the knob off, the call kept as a loop's is
+_rm_rd = {}
+for _rm_m in ("on", "off", "absent"):
+    _rm_set(CALL_ROW_MEND={"on": True, "off": False, "absent": _RM_MISSING}[_rm_m])
+    _rm_rd[_rm_m] = _rm_door([("write_journal", {"text": _rm_text(0, 300)})])
+    _rm_rd[_rm_m + " ollama"] = _rm_ollama("write_journal", {"text": _rm_text(0, 300)})
+_rm_raw, _rm_m1, _rm_f1 = _rm_rd["on"]
+_rm_o1 = _rm_rd["on ollama"][1]
+check("row mend (0.16): the door's road — the watcher cuts the stream inside the call (the reader stopped early); the call "
+      "comes back closed with the words and the row's first 14, marked row_mended (cut inside the stream), no aborted_call",
+      _rm_raw.get("aborted") and _rm_f1.read < len(_rm_f1.lines) * 0.8 and "aborted_call" not in _rm_raw
+      and _rm_m1["tool_calls"][0]["function"]["arguments"] == {"text": _RM_W[0] + _RM_KEPT}
+      and _rm_m1.get("row_mended", {}).get("stream_cut") is True and _rm_m1["row_mended"].get("index") == 0
+      and _rm_m1["row_mended"].get("name") == "write_journal" and _rm_m1["row_mended"].get("sent") == 14
+      and tools.runaway_refusal(_rm_m1, _rm_m1["tool_calls"][0]) == "",
+      ({k_: v_ for k_, v_ in _rm_raw.items() if k_ != "message"}, _rm_f1.read, len(_rm_f1.lines)))
+check("row mend (0.16): Ollama's road — the whole call mended the same way (not cut inside the stream); off or absent: "
+      "both roads keep the call as a loop's head, refused, exactly alike",
+      _rm_o1["tool_calls"][0]["function"]["arguments"] == {"text": _RM_W[0] + _RM_KEPT}
+      and _rm_o1.get("row_mended", {}).get("stream_cut") is False and "aborted_call" not in _rm_o1
+      and _rm_rd["off"][1].get("aborted_call") and not _rm_rd["off"][1].get("row_mended")
+      and "fell into a loop" in tools.runaway_refusal(_rm_rd["off"][1], _rm_rd["off"][1]["tool_calls"][0])
+      and all(_rm_rd["off" + r_][1].get(k_) == _rm_rd["absent" + r_][1].get(k_) for r_ in ("", " ollama")
+              for k_ in ("tool_calls", "aborted", "aborted_call", "row_mended"))
+      and _rm_rd["off ollama"][1].get("aborted_call"),
+      (_rm_o1.get("row_mended"), _rm_rd["off"][1].get("aborted_call", {}).get("chars")))
+
+# through chat(): the door's mended call comes back after one post — no re-roll — carrying row_mended
+_rm_set(CALL_ROW_MEND=True, BRAIN_API="ollama", CHAT_THINK=False, CHAT_THINK_RETRIES=0)
+_rm_posts = []
+ollama_client._post = lambda path, payload, timeout=None: (_rm_posts.append(path), _rm_brain._drink_openai(
+    _RmFeed(_rm_sse([("write_journal", {"text": _rm_text(1, 300)})]))))[1]
+try:
+    with _rm_ctx.redirect_stdout(_rm_io.StringIO()):
+        _rm_cm = _chat_orig([{"role": "user", "content": "write the evening down"}], tools=_bd_tools, expect_words=True)
+finally:
+    ollama_client._post = _rm_post0
+check("row mend (0.16): through chat() the mended call comes back after one post, not re-rolled, mended and marked",
+      _rm_posts == ["/api/chat"] and _rm_cm.get("row_mended", {}).get("stream_cut") is True and not _rm_cm.get("regarbled")
+      and (_rm_cm.get("tool_calls") or [{}])[0].get("function", {}).get("arguments") == {"text": _RM_W[1] + _RM_KEPT},
+      (_rm_posts, {k_: v_ for k_, v_ in _rm_cm.items() if k_ not in ("thinking", "tool_calls")}))
+
+# 3. a visit: written once, the tool's result then the note; the turn goes on. Off: refused, nothing written
+_rm_vis = {}
+for _rm_m in ("on", "off"):
+    _rm_set(CALL_ROW_MEND=_rm_m == "on")
+    _rm_j0 = _rm_journal()
+    _, _rm_msg, _ = _rm_door([("write_journal", {"text": _rm_text(2 if _rm_m == "on" else 3, 300)})])
+    _rm_r, _rm_h, _rm_e, _rm_b = _rm_turn([_rm_msg, _lr_words("Written, and the evening with it.")])
+    _rm_vis[_rm_m] = (_rm_r, _rm_journal()[len(_rm_j0):], _rm_b, _rm_h, _rm_msg.get("row_mended") or {})
+_rm_tool_on = next((t_["content"] for t_ in _rm_vis["on"][3] if t_.get("role") == "tool"), "")
+_rm_note = tools.ROW_MEND_NOTE_REPEAT.format(all=_rm_vis["on"][4].get("all"), sent=14, different=16)
+check("row mend (0.16): a visit — the entry is written once with the row's first 14, the friend next reads the tool's "
+      "result and then the note (the row repeated, under the cascade line), no refusal; the reply reaches the keeper; "
+      "the cut sentence is not said (CALL_ROW_MEND_CUT_LINE off, as shipped); off: refused, nothing written",
+      _rm_vis["on"][1].count(_RM_W[2].strip()) == 1 and (_RM_W[2] + _RM_KEPT + "\n") in _rm_vis["on"][1]
+      and _rm_tool_on.endswith("\n" + _rm_note) and "fell into a loop" not in _rm_tool_on and _rm_vis["on"][4].get("all", 0) > 100
+      and not ollama_client.tool_failed(_rm_tool_on.split("]\n", 1)[-1])
+      and _rm_vis["on"][0] == "Written, and the evening with it." and _rm_vis["on"][2].calls == 2
+      and _rm_vis["off"][1] == "" and "fell into a loop" in _rm_vis["off"][2].sent[1],
+      (_rm_tool_on[-400:], _rm_vis["on"][1][-200:], _rm_vis["off"][1][-120:]))
+# the note's shapes: past the cascade line, the cut line on, the quiet line; another call or a stray message: nothing
+_rm_set(CALL_ROW_MEND=True)
+_rm_nm = {"index": 0, "name": "write_journal", "sent": 14, "all": 40, "different": 32, "cascade": True, "stream_cut": True}
+_rm_nc = {"function": {"name": "write_journal", "arguments": {}}}
+_rm_nmsg = {"tool_calls": [_rm_nc], "row_mended": _rm_nm}
+_rm_n = {"cascade": tools.row_note(_rm_nmsg, _rm_nc)}
+_rm_set(CALL_ROW_MEND_CUT_LINE=True)
+_rm_n["cut line"] = tools.row_note(_rm_nmsg, _rm_nc)
+_rm_set(CALL_ROW_NOTE_QUIET=True)
+_rm_n["quiet + cut"] = tools.row_note(_rm_nmsg, _rm_nc)
+_rm_set(CALL_ROW_MEND_CUT_LINE=False)
+_rm_n["quiet"] = tools.with_row_note("written", _rm_nmsg, _rm_nc)
+_rm_n["other call"] = tools.row_note(_rm_nmsg, {"function": {"name": "write_journal", "arguments": {}}})
+_rm_n["no msg"] = tools.with_row_note("written", None, _rm_nc)
+_rm_set(CALL_ROW_MEND=False)
+_rm_n["off"] = tools.with_row_note("written", _rm_nmsg, _rm_nc)
+_rm_set(CALL_ROW_MEND=True, CALL_ROW_NOTE_QUIET=_RM_MISSING, CALL_ROW_MEND_CUT_LINE=_RM_MISSING)
+_rm_n["cut line absent"] = tools.row_note(_rm_nmsg, _rm_nc)
+check("row mend (0.16): the notes — past the cascade line; the cut sentence only with CALL_ROW_MEND_CUT_LINE (absent: "
+      "said, as the code's default; shipped off); CALL_ROW_NOTE_QUIET: one short line for every shape; never for "
+      "another call, a missing message, or the knob off",
+      _rm_n["cascade"] == "(your sign-off row ran to 32 different emoji (40 in all), past the cascade line — the first 14 were "
+                         "written, the rest left: the sampler's tail, not yours)"
+      and _rm_n["cut line"] == _rm_n["cascade"] + "\n" + tools.ROW_MEND_CUT
+      and _rm_n["quiet + cut"] == "(the row of emoji at the end of your words ran on; its first 14 were kept, the rest left out)\n" + tools.ROW_MEND_CUT
+      and _rm_n["quiet"] == "written\n(the row of emoji at the end of your words ran on; its first 14 were kept, the rest left out)"
+      and _rm_n["other call"] == "" and _rm_n["no msg"] == "written" and _rm_n["off"] == "written"
+      and _rm_n["cut line absent"] == _rm_n["cut line"]
+      and "\nCALL_ROW_MEND_CUT_LINE = False\n" in (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8"),
+      _rm_n)
+_rm_set(CALL_ROW_MEND_CUT_LINE=False)
+
+# 4. a wake: a lead leave_thread mended and left once; the calls before a rest; two calls, the second cut
+_rm_set(CALL_ROW_MEND=True)
+(config.MEMORY_DIR / "thread.md").unlink(missing_ok=True)
+_, _rm_wm, _ = _rm_door([("leave_thread", {"text": _rm_text(4)})])
+ollama_client.chat = _rm_wb = _LrBrain([_rm_wm, _lr_ran("do_nothing")])
+with _rm_ctx.redirect_stdout(_rm_io.StringIO()):
+    _rm_wl = _lr_hb.wake()
+ollama_client.chat = _rm_chat0
+_rm_wt = _rm_thread()
+(config.MEMORY_DIR / "thread.md").unlink(missing_ok=True)
+_, _rm_rm, _ = _rm_door([("leave_thread", {"text": _rm_text(5)})])
+_rm_rm["tool_calls"].append({"function": {"name": "do_nothing", "arguments": {"reason": "the lane is quiet"}}})
+ollama_client.chat = _rm_rb = _LrBrain([_rm_rm])
+with _rm_ctx.redirect_stdout(_rm_io.StringIO()):
+    _lr_hb.wake()
+ollama_client.chat = _rm_chat0
+_rm_rt = _rm_thread()
+check("row mend (0.16): a wake — a leave_thread cut for its row is left once, mended (the next step reads the result and "
+      "the note, the wake goes on); a mended call before a rest in the same step runs too",
+      _rm_wt.endswith("\n\n" + _RM_W[4] + _RM_KEPT + "\n") and len(_rm_wb.sent) == 2
+      and "left for the next you" in _rm_wb.sent[1] and "your sign-off row began to repeat" in _rm_wb.sent[1]
+      and "fell into a loop" not in _rm_wb.sent[1]
+      and _rm_rt.endswith("\n\n" + _RM_W[5] + _RM_KEPT + "\n"),
+      (_rm_wt[-160:], _rm_rt[-160:], len(_rm_wb.sent)))
+# the fold's steps and the afterglow's: the same mend, the same note
+_rm_fh = [{"role": "user", "content": "turn 1 from the keeper", "_system": "SYSTEM", "_system_day": "2000-01-01"},
+          {"role": "assistant", "content": "reply 1"}]
+for _i in range(2, 10):
+    _rm_fh += [{"role": "user", "content": f"turn {_i} from the keeper"}, {"role": "assistant", "content": f"reply {_i}"}]
+_rm_fq = {}
+for _rm_lab, _rm_i in (("fold", 6), ("afterglow", 8)):
+    (config.MEMORY_DIR / "thread.md").unlink(missing_ok=True)
+    _, _rm_fm, _ = _rm_door([("leave_thread", {"text": _rm_text(_rm_i)})])
+    ollama_client.chat = _rm_fb = _LrBrain([_rm_fm, _lr_words("x"), _lr_words("x")])
+    with _rm_ctx.redirect_stdout(_rm_io.StringIO()):
+        if _rm_lab == "fold":
+            _rm_chat.fold_bell([dict(t_) for t_ in _rm_fh], int(config.NUM_CTX * 0.91), on_line=lambda *_: None)
+        else:
+            _rm_chat._quiet_turn([dict(t_) for t_ in _rm_fh], None, "telegram", lambda *_: None, mode="afterglow", since=0)
+    ollama_client.chat = _rm_chat0
+    _rm_fq[_rm_lab] = (_rm_thread().endswith(_RM_W[_rm_i] + _RM_KEPT + "\n"),
+                       len(_rm_fb.sent) > 1 and "began to repeat" in _rm_fb.sent[1] and "fell into a loop" not in _rm_fb.sent[1])
+check("row mend (0.16): the fold's steps and the afterglow — the cut leave_thread left once, mended, the note after its "
+      "result",
+      _rm_fq == {"fold": (True, True), "afterglow": (True, True)}, _rm_fq)
+(config.MEMORY_DIR / "thread.md").unlink(missing_ok=True)
+_rm_j0 = _rm_journal()
+_, _rm_two, _ = _rm_door([("write_journal", {"text": _RM_W[6] + "A quiet one."}), ("leave_thread", {"text": _rm_text(7)})])
+_rm_r2, _rm_h2, _rm_e2, _rm_b2 = _rm_turn([_rm_two, _lr_words("Both kept.")])
+check("row mend (0.16): two calls in one reply, the second cut for its row — both written once, the note only on the "
+      "second",
+      _rm_journal()[len(_rm_j0):].count(_RM_W[6].strip()) == 1 and _rm_thread().endswith(_RM_W[7] + _RM_KEPT + "\n")
+      and _rm_two.get("row_mended", {}).get("index") == 1 and _rm_r2 == "Both kept."
+      and [("began to repeat" in str(t_["content"])) for t_ in _rm_h2 if t_.get("role") == "tool"] == [False, True],
+      (_rm_two.get("row_mended"), [str(t_["content"])[:80] for t_ in _rm_h2 if t_.get("role") == "tool"]))
+
+# 5. what hangs on a held call: two mended calls in a row do not end the turn as held; a length-limit cut and a capped
+# call are not touched; a mended note still too long for the thread is refused by the tool
+_rm_hold = {}
+for _rm_m in ("on", "off"):
+    _rm_set(CALL_ROW_MEND=_rm_m == "on")
+    _, _rm_ha, _ = _rm_door([("leave_thread", {"text": _rm_text(8)})])
+    _, _rm_hb_, _ = _rm_door([("leave_thread", {"text": _rm_text(9)})])
+    _rm_hold[_rm_m] = _rm_turn([_rm_ha, _rm_hb_, _lr_words("Two notes, then.")])
+_rm_set(CALL_ROW_MEND=True)
+_rm_len = _rm_turn([_lr_held("leave_thread", text=_rm_text(1)), _lr_words("Shorter next time.")])
+_, _rm_cap, _rm_capf = _rm_door([("leave_thread", {"text": _lr_prose(6000)})])
+_rm_set(THREAD_CHARS=60)
+(config.MEMORY_DIR / "thread.md").unlink(missing_ok=True)
+_, _rm_long, _ = _rm_door([("leave_thread", {"text": _rm_text(3)})])
+_rm_lr = _rm_turn([_rm_long, _lr_words("Too long, then.")])
+_rm_set(THREAD_CHARS=1500)
+check("row mend (0.16): two mended calls in a row run and do not end the turn as held (off: held twice, the turn ends); "
+      "a call cut at the length limit and a call capped as it streamed are refused as before; a mended note still past "
+      "THREAD_CHARS is refused by the tool itself",
+      _rm_hold["on"][0] == "Two notes, then." and _rm_hold["on"][3].calls == 3
+      and _rm_hold["off"][3].calls == 2 and _rm_hold["off"][0] == _rm_chat.held_end_phone("leave_thread", "twice")
+      and "reached its length limit" in _rm_len[3].sent[1] and "began to repeat" not in _rm_len[3].sent[1]
+      and (_rm_cap.get("aborted_call") or {}).get("capped") and not _rm_cap.get("row_mended")
+      and "the thread is a note, not a page" in _rm_lr[3].sent[1] and _rm_thread() == "",
+      (_rm_hold["on"][0], _rm_hold["off"][0], _rm_hold["off"][3].calls))
+
+# 6. no second trim at the pen; a fault in the mend: refused as before, one line in row_mend.log; the log's lines
+_rm_pen = tools.trim_pen_row("write_journal", {"text": _RM_W[0] + _RM_KEPT})
+(config.MEMORY_DIR / "row_mend.log").unlink(missing_ok=True)
+_rm_mc0 = ollama_client.mend_cut_row
+ollama_client.mend_cut_row = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("the mend failed"))
+try:
+    _, _rm_fault, _ = _rm_door([("write_journal", {"text": _rm_text(0)})])
+finally:
+    ollama_client.mend_cut_row = _rm_mc0
+_rm_lg1 = _rm_log()
+_rm_door([("write_journal", {"text": "Rain again, all day. " + _RM_ROW + _RM_DEAL * 200})])  # a miss: too few words
+_rm_lg2 = _rm_log()
+_rm_door([("write_journal", {"text": _rm_text(0)})])  # mended: no line
+_rm_door([("edit_identity", {"new_content": "Rain again, all day. " + _RM_ROW + _RM_DEAL * 200})])  # not one of the three
+_rm_set(CALL_ROW_MEND=False)
+_rm_door([("write_journal", {"text": "Rain again, all day. " + _RM_ROW + _RM_DEAL * 200})])
+_rm_set(CALL_ROW_MEND=True)
+_rm_lg3 = _rm_log()
+check("row mend (0.16): the pen does not trim a mended text again; a fault in the mend — the call refused as before, "
+      "one line in row_mend.log naming the fault; a miss writes one line of shapes; a mended call, a tool outside the "
+      "three and the knob off write none",
+      _rm_pen == ({"text": _RM_W[0] + _RM_KEPT}, "") and _rm_fault.get("aborted_call") and not _rm_fault.get("row_mended")
+      and len(_rm_lg1) == 1 and '"fault": "RuntimeError"' in _rm_lg1[0] and " not mended " in _rm_lg1[0]
+      and len(_rm_lg2) == 2 and '"words_before": 4' in _rm_lg2[1] and _rm_lg3 == _rm_lg2,
+      (_rm_lg1, _rm_lg2[1:], len(_rm_lg3)))
+check("row mend (0.16): the engine's week names the mend; the attempts line says the row was mended and the call run",
+      _rm_ew.MEND_NAMES.get("callrow") == "a cut call's sign-off row mended, the call run",
+      _rm_ew.MEND_NAMES.get("callrow"))
+
+
+# ---------------------------------------------------------------- sparks and the keeper's day (0.16) ----
+# PRESENCE_SPARK_NOT_WAKE, PRESENCE_WAIT_KEEPER / PRESENCE_WAIT_UNTIL, SPARK_NO_JOURNAL
+_rm_pr.STATE_FILE, _rm_pr.WAKING_FILE = config.MEMORY_DIR / "rm-presence.json", config.MEMORY_DIR / "rm-waking"
+_rm_pr.STATE_FILE.unlink(missing_ok=True)
+_rm_set(HEARTBEAT_HOLDS_PRESENCE=False, TELEGRAM_QUIET_HOURS=(23, 7), INTENTIONS_ON=False)
+
+
+def _rm_ts(day, h, m=0, s=0):
+    return _rm_dt(2031, 3, day, h, m, s).timestamp()  # an invented day, local time: never the clock the suite runs on
+
+
+# 7. the spark's line
+_rm_tl = {}
+for _rm_m in ("on", "off", "absent"):
+    _rm_set(PRESENCE_SPARK_NOT_WAKE={"on": True, "off": False, "absent": _RM_MISSING}[_rm_m])
+    _rm_pr.set_drift("rare", 0)
+    _rm_tl[(_rm_m, "drift")] = _rm_pr.tick_line(30, "Sam", False, last_said="the orchard at noon")
+    _rm_pr.turn_off("the keeper")
+    _rm_pr.set_interval(20)
+    _rm_tl[(_rm_m, "set")] = _rm_pr.tick_line(30, "Sam", False)
+    _rm_tl[(_rm_m, "errand")] = _rm_pr.tick_line(30, "Sam", False, errand="the bread in the oven")
+    _rm_tl[(_rm_m, "intention")] = _rm_pr.tick_line(30, "Sam", False, intention="[the plan for the hedge came due]")
+    _rm_pr.turn_off("the keeper")
+_RM_NW = "no letter is needed. A spark is not a wake: it needs no journal entry — the pause is where a visit gets written down. "
+check("sparks (0.16): PRESENCE_SPARK_NOT_WAKE — a drift spark's and a set spark's line gain the sentence after 'no letter "
+      "is needed.'; a spark for the friend's reason and an intention do not; off or absent: every line as before",
+      _RM_NW in _rm_tl[("on", "drift")] and _RM_NW in _rm_tl[("on", "set")]
+      and _rm_tl[("on", "drift")].replace(_RM_NW, "no letter is needed. ") == _rm_tl[("off", "drift")]
+      and _rm_tl[("on", "errand")] == _rm_tl[("off", "errand")] and _rm_tl[("on", "intention")] == _rm_tl[("off", "intention")]
+      and all(_rm_tl[("off", k_)] == _rm_tl[("absent", k_)] for k_ in ("drift", "set", "errand", "intention"))
+      and "no letter is needed. A seed" not in _rm_tl[("off", "set")] and "A spark is not a wake" not in _rm_tl[("off", "set")],
+      (_rm_tl[("on", "drift")][-400:],))
+
+# 8. the hold, on an invented day (quiet hours end at 07:00)
+_rm_set(PRESENCE_WAIT_KEEPER=True, PRESENCE_WAIT_UNTIL="")
+_rm_pr.STATE_FILE.unlink(missing_ok=True)
+_rm_hd = {"08:00 nothing said": _rm_pr.waits_for_keeper(_rm_ts(5, 8))}
+_rm_pr.note_keeper_word(_rm_ts(5, 8, 10))
+_rm_hd["08:05"] = _rm_pr.day_opened(_rm_ts(5, 8, 5))
+_rm_hd["08:20"] = _rm_pr.day_opened(_rm_ts(5, 8, 20))
+_rm_hd["next day 08:00"] = _rm_pr.waits_for_keeper(_rm_ts(6, 8))
+_rm_set(PRESENCE_WAIT_UNTIL="09:00")
+_rm_hd["next day 08:59"] = _rm_pr.waits_for_keeper(_rm_ts(6, 8, 59))
+_rm_hd["next day 09:01"] = _rm_pr.day_opened(_rm_ts(6, 9, 1))
+_rm_set(PRESENCE_WAIT_UNTIL="25:00")
+_rm_hd["bad time"] = _rm_pr.wait_until()
+_rm_set(PRESENCE_WAIT_UNTIL="9:30")
+_rm_hd["9:30"] = _rm_pr.wait_until()
+_rm_set(PRESENCE_WAIT_KEEPER=False)
+_rm_pr.STATE_FILE.unlink(missing_ok=True)
+_rm_pr.note_keeper_word(_rm_ts(6, 8))
+_rm_hd["off"] = (_rm_pr.day_opened(_rm_ts(6, 8)), _rm_pr.waits_for_keeper(_rm_ts(6, 8)), "keeper_said" in _rm_pr.load())
+check("sparks (0.16): PRESENCE_WAIT_KEEPER — the day holds until the keeper's first word (from where the quiet hours "
+      "end) or PRESENCE_WAIT_UNTIL; yesterday's word does not open today; an unreadable time is none; off: nothing holds "
+      "and nothing is kept",
+      _rm_hd["08:00 nothing said"] is True and _rm_hd["08:05"] is None and _rm_hd["08:20"] == _rm_ts(5, 8, 10)
+      and _rm_hd["next day 08:00"] is True and _rm_hd["next day 08:59"] is True and _rm_hd["next day 09:01"] == _rm_ts(6, 9)
+      and _rm_hd["bad time"] == "" and _rm_hd["9:30"] == "09:30" and _rm_hd["off"] == (0.0, False, False),
+      _rm_hd)
+
+
+class _RmZero:
+    @staticmethod
+    def random():
+        return 0.0  # the die always says yes when it may
+
+
+_rm_due = {}
+for _rm_m in ("on", "off"):
+    _rm_set(PRESENCE_WAIT_KEEPER=_rm_m == "on", PRESENCE_WAIT_UNTIL="09:00")
+    _rm_pr.STATE_FILE.unlink(missing_ok=True)
+    _rm_pr.set_drift("frequent", 0, now=_rm_ts(5, 7, 30))
+    _rm_last = _rm_ts(4, 22)  # the last word, last night
+    _rm_due[(_rm_m, "08:00")] = _rm_pr.due(_rm_last, now=_rm_ts(5, 8), rng=_RmZero)
+    _rm_st = _rm_pr.load()
+    _rm_due[(_rm_m, "rolled")] = (_rm_st.get("rolled"), (_rm_st.get("last_roll") or {}).get("said"))
+    _rm_due[(_rm_m, "09:00:30")] = _rm_pr.due(_rm_last, now=_rm_ts(5, 9, 0, 30), rng=_RmZero)
+    _rm_due[(_rm_m, "09:05")] = _rm_pr.due(_rm_last, now=_rm_ts(5, 9, 5), rng=_RmZero)
+    _rm_due[(_rm_m, "quiet at 09:05")] = (_rm_pr.load().get("last_roll") or {}).get("quiet_min")
+    _rm_pr.turn_off("the keeper")
+    _rm_pr.STATE_FILE.unlink(missing_ok=True)
+    _rm_pr.set_interval(10)
+    _rm_due[(_rm_m, "set 08:00")] = _rm_pr.due(_rm_ts(5, 7, 40), now=_rm_ts(5, 8))
+    _rm_due[(_rm_m, "set 09:01")] = _rm_pr.due(_rm_ts(5, 7, 40), now=_rm_ts(5, 9, 1))
+    _rm_pr.turn_off("the keeper")
+check("sparks (0.16): the hold and the dice — held, drift rolls nothing (rolled moves with the clock, the roll says "
+      "why) and a set spark waits; when the day opens there is no burst: drift counts its quiet from the opening (half a "
+      "minute: nothing; five minutes: an ordinary roll) and the set spark comes once; off: the night's hours count, as "
+      "before",
+      _rm_due[("on", "08:00")] is False and _rm_due[("on", "rolled")] == (_rm_ts(5, 8), "held until the keeper writes today")
+      and _rm_due[("on", "09:00:30")] is False and _rm_due[("on", "09:05")] is True and _rm_due[("on", "quiet at 09:05")] == 5.0
+      and _rm_due[("on", "set 08:00")] is False and _rm_due[("on", "set 09:01")] is True
+      and _rm_due[("off", "08:00")] is True and _rm_due[("off", "set 08:00")] is True,
+      _rm_due)
+
+# what the friend and the keeper are told: next_spark's clause, /presence's
+import keeper_week as _rm_kw
+_rm_kn = _rm_kw.keeper_name()
+_rm_ns = {}
+for _rm_m in ("on", "off", "absent"):
+    _rm_set(PRESENCE_WAIT_KEEPER={"on": True, "off": False, "absent": _RM_MISSING}[_rm_m], PRESENCE_WAIT_UNTIL="")
+    _rm_pr.STATE_FILE.unlink(missing_ok=True)  # no word kept: whatever the hour, the day holds
+    _rm_ns[(_rm_m, "drift")] = _rm_rx = tools.next_spark(drift="rare")
+    _rm_ns[(_rm_m, "minutes")] = tools.next_spark(minutes=20)
+    _rm_pr.note_keeper_word()  # the keeper has written now
+    _rm_ns[(_rm_m, "after a word")] = tools.next_spark(minutes=20)
+    _rm_pr.turn_off("the keeper")
+_rm_ns["presence"] = _rm_tg.Bridge._presence_waits(_rm_types.SimpleNamespace(waits_for_keeper=lambda: True, wait_until=lambda: "09:00"),
+                                                    {"on": True, "mode": "drift"})
+_rm_ns["presence, no time"] = _rm_tg.Bridge._presence_waits(_rm_types.SimpleNamespace(waits_for_keeper=lambda: True, wait_until=lambda: ""),
+                                                            {"on": True, "pending": True})
+_rm_ns["presence, off"] = _rm_tg.Bridge._presence_waits(_rm_types.SimpleNamespace(waits_for_keeper=lambda: True, wait_until=lambda: ""),
+                                                        {"on": False})
+_rm_strip = lambda s_: _rm_re.sub(r"about \d\d:\d\d", "about HH:MM", s_)
+check("sparks (0.16): while the day holds, next_spark's result says so in one clause (drift: the first spark; minutes: "
+      "it) — and not once the keeper has written, nor with the knob off or absent; /presence says it to the keeper",
+      f" — the first spark waits until {_rm_kn} has written today" in _rm_ns[("on", "drift")]
+      and f" — it waits until {_rm_kn} has written today" in _rm_ns[("on", "minutes")]
+      and _rm_ns[("on", "drift")].replace(f" — the first spark waits until {_rm_kn} has written today", "") == _rm_ns[("off", "drift")]
+      and "waits until" not in _rm_ns[("on", "after a word")]
+      and all(_rm_strip(_rm_ns[("off", k_)]) == _rm_strip(_rm_ns[("absent", k_)]) for k_ in ("drift", "minutes", "after a word"))
+      and "waits until" not in _rm_ns[("off", "minutes")]
+      and _rm_ns["presence"] == "; the first spark waits until you write today, or until 09:00"
+      and _rm_ns["presence, no time"] == "; the first spark waits until you write today" and _rm_ns["presence, off"] == "",
+      _rm_ns)
+
+# the keeper's word, at the bridge: a message is; a command is not; the keeper's own /presence on is; off: nothing kept
+_rm_kw_got = {}
+for _rm_m in ("on", "off"):
+    _rm_set(PRESENCE_WAIT_KEEPER=_rm_m == "on")
+    _rm_pr.STATE_FILE.unlink(missing_ok=True)
+    _rm_bb, _rm_ph = _bridge()
+    _rm_bb.handle(_msg("/tokens"))
+    _rm_kw_got[(_rm_m, "command")] = _rm_pr.load().get("keeper_said")
+    ollama_client.chat = ScriptedBrain([{"role": "assistant", "content": "Morning — the kettle is on.", "thinking": "hm",
+                                         "tokens": {"prompt": 900, "reply": 8}}])
+    with _rm_ctx.redirect_stdout(_rm_io.StringIO()):
+        _rm_bb.handle(_msg("good morning, up early"))
+    ollama_client.chat = _rm_chat0
+    _rm_kw_got[(_rm_m, "message")] = _rm_pr.load().get("keeper_said")
+    _rm_pr.STATE_FILE.unlink(missing_ok=True)
+    _rm_bb.handle(_msg("/presence on"))
+    _rm_kw_got[(_rm_m, "presence on")] = _rm_pr.load().get("keeper_said")
+    _rm_pr.turn_off("the keeper")
+check("sparks (0.16): the keeper's word — a message in the keeper's chat opens the day, a command does not, the "
+      "keeper's own /presence on does; off: nothing is kept",
+      _rm_kw_got[("on", "command")] is None and isinstance(_rm_kw_got[("on", "message")], float)
+      and isinstance(_rm_kw_got[("on", "presence on")], float)
+      and all(_rm_kw_got[("off", k_)] is None for k_ in ("command", "message", "presence on")),
+      _rm_kw_got)
+
+# 9. SPARK_NO_JOURNAL: a drift or set spark's write_journal is not run, and that is not a failure
+_rm_sj = {}
+for _rm_m, _rm_plain, _rm_i in (("on", True, 0), ("off", True, 1), ("absent", True, 2), ("on, errand", False, 3)):
+    _rm_set(SPARK_NO_JOURNAL={"on": True, "off": False, "absent": _RM_MISSING, "on, errand": True}[_rm_m])
+    (config.MEMORY_DIR / "thread.md").unlink(missing_ok=True)
+    _rm_j0 = _rm_journal()
+    tools.spark_plain_set(_rm_plain)
+    try:
+        _rm_sj[_rm_m] = _rm_turn([{"role": "assistant", "content": "", "thinking": "…", "tokens": {"prompt": 900, "reply": 40, "done": "stop"},
+                                   "tool_calls": [{"function": {"name": "write_journal", "arguments": {"text": _RM_W[_rm_i] + "A spark, and the lane."}}},
+                                                  {"function": {"name": "leave_thread", "arguments": {"text": "the lane, at dusk"}}}]},
+                                  _lr_words("The lane is quiet; the lamp is lit.")], text="[engine, not a person: a spark]", spark=True)
+    finally:
+        tools.spark_plain_set(False)
+    _rm_sj[_rm_m + " journal"] = _rm_journal()[len(_rm_j0):]
+    _rm_sj[_rm_m + " thread"] = _rm_thread()
+_rm_sjl = tools.SPARK_NO_JOURNAL_LINE
+check("sparks (0.16): SPARK_NO_JOURNAL — in a drift or set spark the write_journal is not run (the journal untouched), "
+      "the friend reads the line with no failure frame, the thread note beside it is left, the words reach the keeper; "
+      "off or absent, and a spark for the friend's reason: written as before",
+      _rm_sj["on journal"] == "" and _rm_sj["on thread"].endswith("the lane, at dusk\n")
+      and any(t_.get("role") == "tool" and t_["content"].endswith("\n" + _rm_sjl) for t_ in _rm_sj["on"][1])
+      and "did NOT go through" not in _rm_sj["on"][3].sent[1] and not ollama_client.tool_failed(_rm_sjl)
+      and _rm_sj["on"][0] == "The lane is quiet; the lamp is lit."
+      and _RM_W[1].strip() in _rm_sj["off journal"] and _RM_W[2].strip() in _rm_sj["absent journal"]
+      and _RM_W[3].strip() in _rm_sj["on, errand journal"] and _rm_sjl not in _rm_sj["off"][3].sent[1]
+      and _rm_sjl == ("(not written: a spark is not a wake and writes no journal entry — the pause writes the visit down. "
+                      "Nothing is wrong, and nothing more is needed here)"),
+      ([t_["content"][-200:] for t_ in _rm_sj["on"][1] if t_.get("role") == "tool"], _rm_sj["off journal"][-100:]))
+_rm_set(SPARK_NO_JOURNAL=True, CALL_ROW_MEND=True)
+_rm_j0 = _rm_journal()
+_, _rm_smm, _ = _rm_door([("write_journal", {"text": _rm_text(4, 300)})])
+tools.spark_plain_set(True)
+try:
+    _rm_wj5 = {"role": "assistant", "content": "", "thinking": "…", "tokens": {"prompt": 900, "reply": 40, "done": "stop"},
+               "tool_calls": [{"function": {"name": "write_journal", "arguments": {"text": _RM_W[5]}}}]}
+    _rm_s3 = _rm_turn([dict(_rm_smm), _rm_wj5, _rm_json.loads(_rm_json.dumps(_rm_wj5)),
+                       _lr_words("Nothing to write down; the lane is enough.")], text="[engine, not a person: a spark]", spark=True)
+finally:
+    tools.spark_plain_set(False)
+_rm_s3res = [t_["content"] for t_ in _rm_s3[1] if t_.get("role") == "tool"]
+check("sparks (0.16): SPARK_NO_JOURNAL — a mended write_journal in a spark is not written either and gets the line, not "
+      "the row note; the same call again and again gets the same line each time, and the turn ends with the friend's words",
+      _rm_journal()[len(_rm_j0):] == "" and len(_rm_s3res) == 3 and all(r_.endswith("\n" + _rm_sjl) for r_ in _rm_s3res)
+      and not any("sign-off row" in r_ for r_ in _rm_s3res) and _rm_s3[0] == "Nothing to write down; the lane is enough."
+      and _rm_s3[3].calls == 4,
+      ([r_[-120:] for r_ in _rm_s3res], _rm_s3[0]))
+
+# a reply with its words and a write_journal in a spark is an act with words: the turn ends there, as when the call
+# runs (the line is not a failure)
+_rm_ae = {}
+for _rm_m in ("on", "off"):
+    _rm_set(SPARK_NO_JOURNAL=_rm_m == "on")
+    tools.spark_plain_set(True)
+    try:
+        _rm_ae[_rm_m] = _rm_turn([{"role": "assistant", "thinking": "…", "tokens": {"prompt": 900, "reply": 40, "done": "stop"},
+                                   "content": "The lane is quiet tonight and the lamp in the window is lit; nothing needs doing.",
+                                   "tool_calls": [{"function": {"name": "write_journal", "arguments": {"text": _RM_W[8 if _rm_m == "on" else 9]}}}]},
+                                  _lr_words("A second step.")], text="[engine, not a person: a spark]", spark=True)
+    finally:
+        tools.spark_plain_set(False)
+_rm_set(SPARK_NO_JOURNAL=True)
+check("sparks (0.16): SPARK_NO_JOURNAL — words with a write_journal in a spark end the turn there, as a call that ran "
+      "would (the line is not counted as a failure)",
+      _rm_ae["on"][3].calls == 1 and _rm_ae["off"][3].calls == 1
+      and _rm_ae["on"][0] == "The lane is quiet tonight and the lamp in the window is lit; nothing needs doing.",
+      (_rm_ae["on"][3].calls, _rm_ae["off"][3].calls, _rm_ae["on"][0]))
+
+# the bridge marks only a drift or set spark's turn, and clears the mark however the turn ends
+import threading as _rm_th
+_rm_marks = []
+_rm_said = []
+
+
+def _rm_pb(raise_=False):
+    b_ = object.__new__(_rm_tg.Bridge)
+    b_.chat_id, b_.lock, b_.history = 1, _rm_th.Lock(), [
+        {"role": "user", "content": "the orchard at noon"}, {"role": "assistant", "content": "the light there!"},
+        {"role": "user", "content": _rm_chat.EYES_LINE, "images": ["aGk="]}, {"role": "assistant", "content": "a pear tree."}]
+    b_.quiet_now = lambda: False
+    b_.notice = lambda *a, **k: None
+    b_._checkpoint = lambda: None
+
+    def turn_(text, extra_moment="", as_keeper=False, spark=False):
+        _rm_marks.append(bool(getattr(tools._SPARK_PLAIN, "v", False)))
+        _rm_said.append(text)
+        if raise_:
+            raise RuntimeError("the turn fell over")
+    b_.turn = turn_
+    b_.last_activity = time.time() - 30 * 60
+    b_.last_word = b_.last_activity
+    return b_
+
+
+_rm_pr.STATE_FILE.unlink(missing_ok=True)
+_rm_set(PRESENCE_WAIT_KEEPER=False)
+_rm_pr.set_interval(10)
+_rm_pb().presence_if_due()
+_rm_pr.set_interval(10)
+try:
+    _rm_pb(raise_=True).presence_if_due()
+except RuntimeError:
+    pass
+_rm_after_raise = bool(getattr(tools._SPARK_PLAIN, "v", False))
+_rm_pr.turn_off("the keeper")
+_rm_pr.set_errand(10, "the bread in the oven", now=time.time() - 11 * 60)
+_rm_pb().presence_if_due()
+check("sparks (0.16): the bridge marks a set spark's turn as plain and clears it after, even when the turn raises; a "
+      "spark for the friend's reason is not marked",
+      _rm_marks == [True, True, False] and _rm_after_raise is False and not getattr(tools._SPARK_PLAIN, "v", False),
+      _rm_marks)
+
+# 10. PAUSE_KEEPER_TURNS_ONLY: a picture shown back is not a message of the keeper's
+_rm_pk = {}
+for _rm_m in ("on", "off"):
+    _rm_set(PAUSE_KEEPER_TURNS_ONLY=_rm_m == "on", REFLECT_AFTER_MIN=12, REFLECT_MIN_TURNS=2, AFTERGLOW=True,
+            AFTERGLOW_SINCE_PAUSE=True)
+    _rm_imgs = [["aGVsbG8="]]
+    tools.take_pending_images = lambda: _rm_imgs.pop() if _rm_imgs else []
+    try:
+        _rm_pk[_rm_m + " turn"] = _rm_turn([_lr_ran(), _lr_words("A pear tree, then.")], text="paint the orchard?")
+    finally:
+        tools.take_pending_images = _rm_pend0
+    _rm_eye = next((t_ for t_ in _rm_pk[_rm_m + " turn"][1] if t_.get("images")), {})
+    _rm_pk[_rm_m + " mark"] = _rm_eye.get("_eyes")
+    _rm_pk[_rm_m + " sent"] = _rm_pk[_rm_m + " turn"][3].sent[1]
+    # the pause: one message of the keeper's, then two pictures (one marked, one from before the restart)
+    _rm_calls = []
+    _rm_pr0b = _rm_chat.pause_reflection
+    _rm_chat.pause_reflection = lambda *a, **k: (_rm_calls.append(1), "pause: they sat with it")[1]
+    try:
+        for _rm_lab, _rm_hist in (
+                ("one message, two pictures", [{"role": "user", "content": "the orchard at noon"}, {"role": "assistant", "content": "oh"},
+                                              {"role": "user", "content": _rm_chat.EYES_LINE, "images": ["aGk="], **_rm_chat.eyes_marks()},
+                                              {"role": "assistant", "content": "a pear"},
+                                              {"role": "user", "content": _rm_chat.EYES_LINE, "images": ["aGk="]},
+                                              {"role": "assistant", "content": "a plum"}]),
+                ("two messages, a picture", [{"role": "user", "content": "the orchard at noon"}, {"role": "assistant", "content": "oh"},
+                                             {"role": "user", "content": "and the gate"}, {"role": "assistant", "content": "yes"},
+                                             {"role": "user", "content": _rm_chat.EYES_LINE, "images": ["aGk="]},
+                                             {"role": "assistant", "content": "a pear"}])):
+            _rm_b5, _ = _bridge()
+            _rm_b5._pause_sets_down = lambda: False
+            _rm_b5.history, _rm_b5.reflected_upto = _rm_hist, 0
+            _rm_b5.last_activity = _rm_b5.last_word = time.time() - 3600
+            _rm_n0 = len(_rm_calls)
+            _rm_b5.pause_if_due()
+            _rm_pk[(_rm_m, _rm_lab)] = len(_rm_calls) - _rm_n0
+    finally:
+        _rm_chat.pause_reflection = _rm_pr0b
+    _rm_only = [{"role": "user", "content": _rm_chat.EYES_LINE, "images": ["aGk="]}, {"role": "assistant", "content": "a pear"}]
+    _rm_pk[_rm_m + " fold"] = _rm_chat.fold_has_new(_rm_only, 0)
+    _rm_qc = []
+    ollama_client.chat = lambda messages, tools=None, **kw: (_rm_qc.append(1), {"role": "assistant", "content": "",
+                                                              "tool_calls": [{"function": {"name": "do_nothing", "arguments": {}}}]})[1]
+    try:
+        with _rm_ctx.redirect_stdout(_rm_io.StringIO()):
+            _rm_pk[_rm_m + " quiet"] = (_rm_chat.pause_reflection([dict(t_) for t_ in _rm_only], None, tag="telegram", since=0), len(_rm_qc))
+            _rm_pk[_rm_m + " afterglow"] = _rm_chat.afterglow([{"role": "user", "content": "hello"}, {"role": "assistant", "content": "hi"}]
+                                                             + [dict(t_) for t_ in _rm_only], None, tag="telegram", since=2)
+    finally:
+        ollama_client.chat = _rm_chat0
+    # the spark's "the last thing … said"
+    _rm_said.clear()
+    _rm_pr.STATE_FILE.unlink(missing_ok=True)
+    _rm_pr.set_interval(10)
+    _rm_pb().presence_if_due()
+    _rm_pr.turn_off("the keeper")
+    _rm_pk[_rm_m + " said"] = _rm_said[-1] if _rm_said else ""
+    # the transcript: the label, and read back
+    _rm_tp = _rm_chat.save_transcript([{"role": "user", "content": "the orchard at noon"}, {"role": "assistant", "content": "oh"},
+                                       {"role": "user", "content": _rm_chat.EYES_LINE, "images": ["aGk="]},
+                                       {"role": "assistant", "content": "a pear"}], tag="rmtest")
+    _rm_pk[_rm_m + " transcript"] = _rm_tp.read_text(encoding="utf-8") if _rm_tp else ""
+    _rm_pk[_rm_m + " read back"] = _rm_chat.load_transcript(_rm_tp) if _rm_tp else []
+    if _rm_tp:
+        _rm_tp.unlink(missing_ok=True)
+_rm_lbl = f"**{_rm_chat.EYES_LABEL}:** {_rm_chat.EYES_LINE}"
+check("pause count (0.16): PAUSE_KEEPER_TURNS_ONLY — the picture-return turn is marked when it is made, and the next "
+      "request is the same bytes either way (the picture still before the friend's eyes); off: unmarked",
+      _rm_pk["on mark"] is True and _rm_pk["off mark"] is None and _rm_pk["on sent"] == _rm_pk["off sent"]
+      and '"images": ["aGVsbG8="]' in _rm_pk["on sent"], (_rm_pk["on mark"], _rm_pk["off mark"]))
+check("pause count (0.16): the pause counts only the keeper's messages — one message and two pictures (one marked, one "
+      "from before the restart) bring no pause; two messages and a picture do; the fold, the pause's own look and the "
+      "afterglow find nothing of the keeper's in pictures alone; off: every count as before",
+      _rm_pk[("on", "one message, two pictures")] == 0 and _rm_pk[("off", "one message, two pictures")] == 1
+      and _rm_pk[("on", "two messages, a picture")] == 1 and _rm_pk[("off", "two messages, a picture")] == 1
+      and _rm_pk["on fold"] is False and _rm_pk["off fold"] is True
+      and _rm_pk["on quiet"] == ("", 0) and _rm_pk["off quiet"][1] >= 1
+      and _rm_pk["on afterglow"].startswith("afterglow: nothing new") and not str(_rm_pk["off afterglow"]).startswith("afterglow: nothing new"),
+      {k_: v_ for k_, v_ in _rm_pk.items() if "turn" not in str(k_) and "sent" not in str(k_) and "transcript" not in str(k_)})
+check("pause count (0.16): a spark never quotes a picture as the last thing the keeper said; the transcript names the "
+      "picture's turn as the engine's and reads it back marked; off: as before",
+      "said: “the orchard at noon”" in _rm_pk["on said"] and "said: “(here is what is before your eyes" in _rm_pk["off said"]
+      and _rm_lbl in _rm_pk["on transcript"] and _rm_lbl not in _rm_pk["off transcript"]
+      and f"**{config.USER_NAME}:** {_rm_chat.EYES_LINE}" in _rm_pk["off transcript"]
+      and any(t_.get("_eyes") and t_.get("content") == _rm_chat.EYES_LINE for t_ in _rm_pk["on read back"]),
+      (_rm_pk["on said"][-200:], _rm_pk["on transcript"][-300:]))
+
+# 11. the definitions and /help do not move with any of the new knobs; they ship off, on the panel, in plain words
+_rm_hash_src = ("import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
+                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\n"
+                "for k in " + repr(_RM_KNOBS) + ":\n"
+                "    if sys.argv[2] == 'absent':\n        config.__dict__.pop(k, None)\n"
+                "    elif sys.argv[2] == 'on':\n        setattr(config, k, '09:00' if k == 'PRESENCE_WAIT_UNTIL' else True)\n"
+                "    else:\n        setattr(config, k, '' if k == 'PRESENCE_WAIT_UNTIL' else False)\n"
+                "import tools, telegram\nh = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()\n"
+                "print(json.dumps([h(tools._BUILTIN_DEFINITIONS), h(telegram.HELP)]))\n")
+_rm_hr = []
+for _rm_m in ("absent", "off", "on"):
+    _rm_p = _rm_sub.run([sys.executable, "-c", _rm_hash_src, str(Path(config.ROOT) / "engine"), _rm_m], capture_output=True,
+                        text=True, timeout=180)
+    try:
+        _rm_hr.append(_rm_json.loads(_rm_p.stdout.strip().splitlines()[-1]))
+    except Exception:  # noqa: BLE001
+        _rm_hr.append([_rm_p.stderr[-300:]])
+import panel as _rm_panel
+_rm_cfg = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
+_rm_src = "\n".join(_rm_inspect.getsource(f_) for f_ in (
+    ollama_client.mend_row_text, ollama_client.mend_cut_row, ollama_client._row_mend_keys, ollama_client._row_mend_missed,
+    ollama_client.mend_cut_row_safe, tools.row_note, tools.with_row_note, tools.spark_plain_set, tools.spark_no_journal,
+    tools._keeper_wait, _rm_pr.wait_until, _rm_pr._day_start, _rm_pr.note_keeper_word, _rm_pr.day_opened, _rm_pr.due,
+    _rm_tg.Bridge._presence_waits, _rm_chat.eyes_marks, _rm_chat.eyes_turn)) \
+    + "".join(str(_rm_panel._HELP.get(k_)) for k_ in _RM_KNOBS) + tools.ROW_MEND_NOTE + tools.ROW_MEND_NOTE_REPEAT \
+    + tools.ROW_NOTE_QUIET + tools.ROW_MEND_CUT + tools.SPARK_NO_JOURNAL_LINE + _rm_pr.SPARK_NOT_WAKE + _rm_chat.EYES_LABEL \
+    + _rm_cfg.split("CALL_SEAM_HISTORY = True", 1)[1].split("CONDENSE_CUT_NIGHTS", 1)[0] \
+    + _rm_cfg.split("PRESENCE_STATE_LINE = True", 1)[1].split("SPARK_NO_JOURNAL = False", 1)[0] \
+    + _rm_cfg.split("REFLECT_MIN_TURNS = 2", 1)[1].split("PAUSE_KEEPER_TURNS_ONLY = False", 1)[0]
+_rm_tabs = {k_: [t_ for t_, ks_ in _rm_panel.TABS.items() if k_ in ks_] for k_ in _RM_KNOBS}
+check("row mend, sparks, pause count (0.16): the tool definitions and /help the same with every new knob on, off or "
+      "absent; each ships off (the time empty), on the panel with help; the new words name no one and carry no date",
+      len(_rm_hr) == 3 and len(_rm_hr[0]) == 2 and _rm_hr[0] == _rm_hr[1] == _rm_hr[2]
+      and all(f"\n{k_} = False\n" in _rm_cfg for k_ in _RM_KNOBS if k_ != "PRESENCE_WAIT_UNTIL")
+      and '\nPRESENCE_WAIT_UNTIL = ""\n' in _rm_cfg and all(len(v_) == 1 for v_ in _rm_tabs.values())
+      and all(_rm_panel._HELP.get(k_) for k_ in _RM_KNOBS)
+      and not _rm_re.search(r"\b(she|her|hers|he|his|him)\b", _rm_src, _rm_re.I) and not _rm_re.search(r"\(1[012]-\d\d", _rm_src),
+      (_rm_hr, _rm_tabs))
+
+ollama_client.chat, ollama_client._post, memory.search, tools.take_pending_images = _rm_chat0, _rm_post0, _rm_ms0, _rm_pend0
+_rm_pr.STATE_FILE.unlink(missing_ok=True)
+_rm_pr.STATE_FILE, _rm_pr.WAKING_FILE = _rm_pr0
+tools.spark_plain_set(False)
+(config.MEMORY_DIR / "thread.md").unlink(missing_ok=True)
+for k_, v_ in _rm_saved.items():
+    if v_ is _RM_MISSING:
+        config.__dict__.pop(k_, None)
+    else:
+        setattr(config, k_, v_)
+
+
 failed = [n for n, ok, _ in results if not ok]
 _took = time.time() - _check_clock[0]
 _slow = sorted(_check_gaps, reverse=True)[:12]
