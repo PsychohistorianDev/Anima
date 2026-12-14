@@ -34664,6 +34664,473 @@ check("call (0.16): README says what the call is, that it is experimental, how t
       "A call on Discord" in _b3_readme and "EXPERIMENTAL" in _b3_readme and "setup_call.py" in _b3_readme
       and "CALL_KEEP_SOUND" in _b3_readme and "CALL_ON" in _b3_ch and "GAME_GUARD_IGNORE" in _b3_ch)
 
+# ---------------------------------------------------------------- the seam log (0.16) ----
+# REPLY_SEAM_LOG: a line of sizes and kinds for every reply read from llama-server (memory/seam.log); REPLY_LOST_NOTE:
+# the keeper's one line when the server wrote tokens that never arrived. A stand-in door of its own (the brain's
+# door section's, smaller): it streams exactly the lines a check gives it, answers /tokenize with a fake tokenizer (a
+# token every four characters) that can be down, and counts every request. Every word here is invented; no check
+# sleeps or reads the clock (a slow tokenizer is a count that waits on an event, the budget set to nothing).
+import json as _sk_json, re as _sk_re, threading as _sk_thr, io as _sk_io, contextlib as _sk_ctx
+import brain as _sk_brain, chat as _sk_chat
+from http.server import BaseHTTPRequestHandler as _SkBase, ThreadingHTTPServer as _SkServer
+_SK_MISSING = object()
+_SK_KNOBS = ("REPLY_SEAM_LOG", "REPLY_LOST_NOTE")
+_sk_saved = {k_: getattr(config, k_, _SK_MISSING) for k_ in _SK_KNOBS + (
+    "BRAIN_API", "BRAIN_URL", "CHAT_STREAM_ABORT", "CHAT_THINK", "CHAT_THINK_RETRIES", "ENGINE_WEEK_LOG", "TURN_STOP",
+    "CALL_ON", "PRESENCE_ON", "STREAM_THINK_MAX_CHARS", "BRAIN_BANNED_STRINGS", "PENPAL_LETTER_THINK")}
+_sk_stubs = (_sk_brain.ensure_up, _sk_brain._restore, _sk_brain.door_status, _sk_brain.count_tokens,
+             _sk_brain.SEAM_COUNT_BUDGET_S, ollama_client.chat, memory.search)
+_SK_MARK = "QZXSEAMMARK"  # planted in words, thought, a call's arguments and unknown keys: never in seam.log
+
+
+def _sk_set(**kw):
+    for k_, v_ in kw.items():
+        if v_ is _SK_MISSING:
+            config.__dict__.pop(k_, None)
+        else:
+            setattr(config, k_, v_)
+
+
+def _sk_ntok(s):
+    return (len(s) + 3) // 4
+
+
+class _SkDoor(_SkBase):
+    scripts: list = []; reqs: list = []; tok = "ok"
+    def log_message(self, *a): pass
+    def _j(self, o, code=200):
+        b_ = _sk_json.dumps(o).encode(); self.send_response(code); self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(b_))); self.end_headers(); self.wfile.write(b_)
+    def do_GET(self):
+        self._j({"is_sleeping": False})
+    def do_POST(self):
+        n_ = int(self.headers.get("Content-Length") or 0); raw_ = self.rfile.read(n_) or b"{}"
+        _SkDoor.reqs.append((self.path, raw_.decode("utf-8")))
+        if self.path == "/tokenize":
+            if _SkDoor.tok == "down":
+                return self._j({"error": {"code": 500, "message": "no"}}, 500)
+            return self._j({"tokens": [7] * _sk_ntok(_sk_json.loads(raw_).get("content") or "")})
+        if self.path != "/v1/chat/completions":
+            return self._j({"error": {"code": 404, "message": "File Not Found"}}, 404)
+        sc_ = _SkDoor.scripts.pop(0) if _SkDoor.scripts else _sk_stream(think="A short thought.", words="Fine, and you?")
+        if not _sk_json.loads(raw_).get("stream"):
+            return self._j(sc_.get("whole") or {"choices": [{"finish_reason": "stop", "message": {"content": "ok"}}]})
+        self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.end_headers()
+        try:
+            for ln_ in sc_["lines"]:
+                self.wfile.write(ln_)
+        except OSError:
+            pass  # the reader hung up
+
+
+def _sk_ev(obj) -> bytes:
+    return b"data: " + _sk_json.dumps(obj, ensure_ascii=False).encode("utf-8") + b"\n\n"
+
+
+def _sk_pieces(s, k):
+    return [s[i_:i_ + k] for i_ in range(0, len(s), k)] if s else []
+
+
+def _sk_stream(think="", words="", late="", calls=(), finish="stop", predicted=None, timings=True, usage=True, done=True,
+               middle=(), k=12, frag=30):
+    """One scripted streamed reply; predicted: the server's count (default: what arrives, by the fake tokenizer, + 3)."""
+    lines_ = [_sk_ev({"choices": [{"index": 0, "delta": {"role": "assistant", "content": None}}]})]
+    lines_ += [_sk_ev({"choices": [{"index": 0, "delta": {"reasoning_content": p_}}]}) for p_ in _sk_pieces(think, k)]
+    wp_ = _sk_pieces(words, k)
+    for i_, p_ in enumerate(wp_):
+        lines_.append(_sk_ev({"choices": [{"index": 0, "delta": {"content": p_}}]}))
+        if i_ == len(wp_) // 2:
+            lines_ += list(middle)
+    lines_ += [_sk_ev({"choices": [{"index": 0, "delta": {"reasoning_content": p_}}]}) for p_ in _sk_pieces(late, k)]
+    for idx_, (name_, a_) in enumerate(calls):
+        for i_, p_ in enumerate(_sk_pieces(a_, frag) or [""]):
+            fn_ = {"arguments": p_}
+            if i_ == 0:
+                fn_["name"] = name_
+            lines_.append(_sk_ev({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": idx_, "function": fn_}]}}]}))
+    arrived_ = _sk_ntok(think) + _sk_ntok(words) + _sk_ntok(late) + _sk_ntok("".join(n_ + a_ for n_, a_ in calls))
+    pn_ = arrived_ + 3 if predicted is None else predicted
+    fin_ = {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}
+    if timings:
+        fin_["timings"] = {"prompt_n": 100, "cache_n": 900, "predicted_n": pn_, "prompt_ms": 50.0, "predicted_ms": 20.0 * pn_}
+    if finish is None:
+        fin_["choices"][0].pop("finish_reason")
+    if finish is not None or timings:
+        lines_.append(_sk_ev(fin_))
+    if usage:
+        lines_.append(_sk_ev({"choices": [], "usage": {"prompt_tokens": 1000, "completion_tokens": pn_}}))
+    if done:
+        lines_.append(b"data: [DONE]\n\n")
+    return {"lines": lines_, "arrived": arrived_, "server": pn_}
+
+
+def _sk_prose(n, seed=0, head=""):
+    """Plain invented prose that never repeats a phrase, ending on a full stop."""
+    nouns_ = ("orchard", "harbor", "lantern", "meadow", "window", "river", "cedar", "thistle", "ferry", "linen",
+              "sparrow", "pebble", "willow", "copper", "clover", "granite")
+    verbs_ = ("waits by", "leans on", "listens to", "remembers", "shelters", "follows", "warms", "circles")
+    out_, i_ = [head] if head else [], seed
+    while len(" ".join(out_)) < n:
+        out_.append(f"The {nouns_[i_ % 16]} {verbs_[(i_ * 3) % 8]} the {nouns_[(i_ * 5 + 3) % 16]} in hour {i_}.")
+        i_ += 1
+    return " ".join(out_)
+
+
+_SK_THINK = _sk_prose(300, 40)
+_SK_WORDS = _sk_prose(420, 1)
+_SK_LONGCALL = _sk_json.dumps({"text": _sk_prose(400, 3)})
+_sk_lost_words = _sk_prose(200, 7, head="Here is what came up for the evening:\n\n1. The first thing is the lantern.")
+_SK_S = {
+    "plain": _sk_stream(think=_SK_THINK, words=_SK_WORDS),
+    "words only": _sk_stream(words=_SK_WORDS),
+    "late thought": _sk_stream(think=_SK_THINK, words=_SK_WORDS, late=_sk_prose(120, 80)),
+    "call in fragments": _sk_stream(think=_SK_THINK, words="I will write it down now.",
+                                    calls=[("write_journal", _SK_LONGCALL)], finish="tool_calls"),
+    "lost": _sk_stream(think=_SK_THINK, words=_sk_lost_words, predicted=860),
+    "error chunk": _sk_stream(think=_SK_THINK, words=_SK_WORDS, middle=[_sk_ev({"error": {
+        "code": 500, "type": "server_error",
+        "message": "Failed to parse input at pos 12: <|tool_call>call:write_journal{text:<|\"|>" + _SK_MARK + " 42<|\"|>}"}})]),
+    "unknown keys": _sk_stream(think=_SK_THINK, words=_SK_WORDS, middle=[
+        _sk_ev({"choices": [{"index": 0, "delta": {"tool_call_text": _SK_MARK + " " + "x" * 50, "audio": {"x": _SK_MARK}}}]})]),
+    "no finish": _sk_stream(think=_SK_THINK, words=_SK_WORDS, finish=None, timings=False, usage=False, done=False),
+}
+_sk_a = _SK_S["plain"]["arrived"]
+_SK_S["just under"] = _sk_stream(think=_SK_THINK, words=_SK_WORDS, predicted=_sk_a + 39)
+_sk_t2k, _sk_w10 = _sk_prose(8000, 160)[:8000], "The rain stopped. See you at the gate."
+_SK_S["drift"] = _sk_stream(think=_sk_t2k, words=_sk_w10, predicted=_sk_ntok(_sk_t2k) + _sk_ntok(_sk_w10) + 46)
+_sk_t15, _sk_w300 = _sk_prose(6000, 120), _sk_prose(1200, 140)
+_SK_S["tail after a long thought"] = _sk_stream(think=_sk_t15, words=_sk_w300,
+                                                predicted=_sk_ntok(_sk_t15) + _sk_ntok(_sk_w300) + 150)
+_SK_FLAGGED = {"lost", "tail after a long thought"}
+# a whole turn's call goes to an invented tool whose answer is fixed: nothing of one turn is in the next one's prompt
+tools._BUILTIN_IMPL["sk_note"] = lambda **kw: "noted"
+_SK_TURN_CALL = _sk_stream(think=_SK_THINK, words="I will note it now.", calls=[("sk_note", _SK_LONGCALL)], finish="tool_calls")
+
+_sk_srv = _SkServer(("127.0.0.1", 0), _SkDoor)
+_sk_srv.daemon_threads = True
+_sk_thr.Thread(target=_sk_srv.serve_forever, daemon=True).start()
+_sk_set(BRAIN_API="llama", BRAIN_URL=f"http://127.0.0.1:{_sk_srv.server_port}", CHAT_STREAM_ABORT=True, CHAT_THINK=True,
+        CHAT_THINK_RETRIES=0, ENGINE_WEEK_LOG=True, TURN_STOP=False, CALL_ON=False, PRESENCE_ON=False,
+        STREAM_THINK_MAX_CHARS=12000, BRAIN_BANNED_STRINGS=(), PENPAL_LETTER_THINK=False)
+_sk_brain.ensure_up = lambda: True
+_sk_brain._restore = lambda key: None
+_sk_brain.door_status = lambda: {"pid": 0}  # the door is up: count_tokens asks the stand-in
+ollama_client.chat = _chat_orig  # the real step loop: _post, the door, the reader, the parse
+memory.search = lambda *a, **k: []
+_SK_LOG = config.MEMORY_DIR / "seam.log"
+_SK_STEPS = config.MEMORY_DIR / "steps.log"
+_SK_PAYLOAD = {"model": config.CHAT_MODEL, "messages": [{"role": "system", "content": "s"}, {"role": "user", "content": "hi"}],
+               "stream": True, "options": {"num_ctx": 8192}}
+_SK_TIMED = ("eval_duration", "total_duration", "reply_s", "total_s", "prompt_s", "load_s", "seconds", "turn_s", "wall_s",
+             "tok_per_s")
+
+
+def _sk_untime(o):
+    """The real clock's traces taken out (a reply counted by hand is timed by the monotonic clock)."""
+    if isinstance(o, dict):
+        return {k_: ("<t>" if k_ in _SK_TIMED else _sk_untime(v_)) for k_, v_ in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_sk_untime(v_) for v_ in o]
+    if isinstance(o, str):
+        return _sk_re.sub(r"\b\d{1,2}:\d{2}\b", "<hh:mm>", _sk_re.sub(r"\b\d+(?:\.\d+)?\s?(?:s|tok/s)\b", "<n>", o))
+    return o
+
+
+def _sk_log_clear():
+    for p_ in (_SK_LOG, _SK_LOG.with_name("seam.old.log")):
+        if p_.is_dir():
+            p_.rmdir()
+        p_.unlink(missing_ok=True)
+
+
+def _sk_lines():
+    try:
+        return [_sk_json.loads(x_) for x_ in _SK_LOG.read_text(encoding="utf-8").splitlines() if x_.strip()]
+    except (OSError, ValueError):
+        return []
+
+
+def _sk_steps():
+    try:
+        return [_sk_json.loads(x_) for x_ in _SK_STEPS.read_text(encoding="utf-8").splitlines() if x_.strip()]
+    except (OSError, ValueError):
+        return []
+
+
+def _sk_tok_reqs():
+    return sum(1 for p_, _ in _SkDoor.reqs if p_ == "/tokenize")
+
+
+def _sk_post(sc, **kw):
+    """The door's road alone: post_chat and the parse, as ollama_client._post takes it. (message, fault, new lines,
+    /tokenize requests)."""
+    _SkDoor.scripts[:] = [sc]
+    n0_, r0_ = len(_sk_lines()), len(_SkDoor.reqs)
+    try:
+        with _sk_ctx.redirect_stdout(_sk_io.StringIO()):
+            got_, err_ = ollama_client._parse(_sk_brain.post_chat(dict(_SK_PAYLOAD, **kw))), None
+    except Exception as e_:  # noqa: BLE001
+        got_, err_ = None, e_
+    return got_, err_, _sk_lines()[n0_:], sum(1 for p_, _ in _SkDoor.reqs[r0_:] if p_ == "/tokenize")
+
+
+def _sk_turn(sc, text="How did the evening go?"):
+    """A whole phone turn through the real step loop and the door, then the next message in the same visit."""
+    _SkDoor.scripts[:] = [sc]
+    s0_, r0_ = len(_sk_steps()), len(_SkDoor.reqs)
+    hist_, ev_, ev2_ = [], [], []
+    with _sk_ctx.redirect_stdout(_sk_io.StringIO()):
+        try:
+            r_ = _sk_chat.one_turn(hist_, text, on_event=lambda k, p: ev_.append([k, p]), mode="telegram")
+        except Exception as e_:  # noqa: BLE001
+            r_ = f"<{type(e_).__name__}: {e_}>"
+        _SkDoor.scripts[:] = []  # the next message: the stand-in's plain reply
+        try:
+            r2_ = _sk_chat.one_turn(hist_, "And the garden?", on_event=lambda k, p: ev2_.append([k, p]), mode="telegram")
+        except Exception as e_:  # noqa: BLE001
+            r2_ = f"<{type(e_).__name__}: {e_}>"
+    bodies_ = [b_ for p_, b_ in _SkDoor.reqs[r0_:] if p_ == "/v1/chat/completions"]
+    return _sk_untime(_sk_json.loads(_sk_json.dumps({
+        "reply": r_, "events": ev_, "reply2": r2_, "events2": ev2_, "history": hist_, "requests": bodies_,
+        "steps": [{k_: v_ for k_, v_ in s_.items() if k_ != "t"} for s_ in _sk_steps()[s0_:]]},
+        sort_keys=True, default=str)))
+
+
+# 1. the knobs absent, off, the log alone, both: the reader, the read and the parse, whole turns
+_SK_MODES = {"absent": {"REPLY_SEAM_LOG": _SK_MISSING, "REPLY_LOST_NOTE": _SK_MISSING},
+             "off": {"REPLY_SEAM_LOG": False, "REPLY_LOST_NOTE": False},
+             "note without log": {"REPLY_SEAM_LOG": False, "REPLY_LOST_NOTE": True},
+             "log": {"REPLY_SEAM_LOG": True, "REPLY_LOST_NOTE": False},
+             "both": {"REPLY_SEAM_LOG": True, "REPLY_LOST_NOTE": True}}
+_SK_TURNS = ("plain", "call in fragments", "lost", "error chunk", "no finish")
+_sk_obs = {}
+for _sk_m, _sk_kn in _SK_MODES.items():
+    _sk_log_clear()
+    _sk_set(**_sk_kn)
+    _sk_t0 = _sk_tok_reqs()
+    _sk_o = {}
+    for _sk_n, _sk_sc in _SK_S.items():
+        _sk_o["post " + _sk_n] = _sk_untime(_sk_json.loads(_sk_json.dumps(_sk_post(_sk_sc)[0], sort_keys=True, default=str)))
+    _sk_o["post unstreamed"] = _sk_untime(_sk_post({"whole": {"choices": [{"finish_reason": "stop", "message": {
+        "content": "one", "reasoning_content": "two"}}], "timings": {"predicted_n": 2, "prompt_n": 5}}}, stream=False)[0])
+    for _sk_n in _SK_TURNS:
+        _sk_o["turn " + _sk_n] = _sk_turn(_SK_TURN_CALL if _sk_n == "call in fragments" else _SK_S[_sk_n])
+    _sk_obs[_sk_m] = (_sk_o, _sk_tok_reqs() - _sk_t0, _SK_LOG.exists(), _sk_lines())
+_sk_diff = lambda a, b: sorted(k_ for k_ in set(a) | set(b) if a.get(k_) != b.get(k_))  # noqa: E731
+# the reader alone: the tally beside it changes nothing it gives back
+_sk_rd = []
+for _sk_n, _sk_sc in list(_SK_S.items()) + [("thoughtless", _sk_stream(words=_SK_WORDS))]:
+    _sk_r = []
+    for _sk_seam in (None, _sk_brain._Seam()):
+        ollama_client._TL.cut_thoughtless = _sk_n == "thoughtless"
+        try:
+            with _sk_ctx.redirect_stdout(_sk_io.StringIO()):
+                _sk_r.append(_sk_untime(_sk_brain._drink_openai(iter(b"".join(_sk_sc["lines"]).splitlines(keepends=True)),
+                                                                _sk_seam)))
+        finally:
+            ollama_client._TL.cut_thoughtless = False
+    _sk_rd.append((_sk_n, _sk_r[0] == _sk_r[1]))
+check("seam log (0.16): the reader alone gives back the same reply, field for field, with the tally beside it and "
+      "without — every stream, a thoughtless cut too",
+      all(ok_ for _, ok_ in _sk_rd), [n_ for n_, ok_ in _sk_rd if not ok_])
+check("seam log (0.16): absent, off, and the note without the log — the read and the parse, every whole turn (the reply, "
+      "every event, the history, every request sent, steps.log) the same; no seam.log, not one /tokenize request",
+      _sk_obs["absent"][0] == _sk_obs["off"][0] == _sk_obs["note without log"][0]
+      and [_sk_obs[m_][1:3] for m_ in ("absent", "off", "note without log")] == [(0, False)] * 3,
+      (_sk_diff(_sk_obs["absent"][0], _sk_obs["off"][0]), _sk_diff(_sk_obs["absent"][0], _sk_obs["note without log"][0]),
+       [_sk_obs[m_][1:3] for m_ in ("absent", "off", "note without log")]))
+check("seam log (0.16): the log alone (REPLY_LOST_NOTE off) — everything the friend reads, every note, the history, every "
+      "request and steps.log as with it off; only seam.log is new, and the /tokenize counts after each reply",
+      _sk_obs["log"][0] == _sk_obs["off"][0] and _sk_obs["log"][2] and _sk_obs["log"][1] > 0
+      and any(l_.get("flag") for l_ in _sk_obs["log"][3]), _sk_diff(_sk_obs["log"][0], _sk_obs["off"][0]))
+_sk_b, _sk_o = _sk_obs["both"][0], _sk_obs["off"][0]
+_sk_bd = _sk_diff(_sk_b, _sk_o)
+_sk_lt = _sk_b["turn lost"]
+_sk_notes = [p_ for k_, p_ in _sk_lt["events"] if k_ == "note" and "never arrived" in str(p_)]
+_sk_strip = lambda t: dict(t, events=[e_ for e_ in t["events"] if "never arrived" not in str(e_[1])],  # noqa: E731
+                           steps=[{k_: v_ for k_, v_ in s_.items() if k_ != "lost"} for s_ in t["steps"]])
+check("seam log (0.16): both on — only where a reply is flagged: lost_tokens on the read's message, the keeper's one "
+      "line with the turn's notes, \"lost\" in that step's steps.log line; the rest as with them off",
+      sorted(_sk_bd) == sorted(["post lost", "post tail after a long thought", "turn lost"])
+      and all({k_: v_ for k_, v_ in _sk_b[n_].items() if k_ != "lost_tokens"} == _sk_o[n_] and _sk_b[n_].get("lost_tokens")
+              for n_ in ("post lost", "post tail after a long thought"))
+      and _sk_strip(_sk_lt) == _sk_o["turn lost"] and len(_sk_notes) == 1
+      and [s_.get("lost") for s_ in _sk_lt["steps"]] == [860 - _SK_S["lost"]["arrived"], None], (_sk_bd, _sk_notes, _sk_lt["steps"]))
+check("seam log (0.16): the keeper's line in the template's words — how many, the server's count, what came through, "
+      "how it ended; never in the friend's history, the next request or the reply",
+      _sk_notes == [_sk_chat.LOST_NOTE.format(lost=860 - _SK_S["lost"]["arrived"], server=860, arrived=_SK_S["lost"]["arrived"],
+                                              ended='it ended with "stop"')]
+      and _sk_notes[0].startswith("engine: about ") and "The reply may be cut short, and a tool called there did not run." in _sk_notes[0]
+      and "never arrived" not in _sk_json.dumps(_sk_lt["history"]) and "lost_tokens" not in _sk_json.dumps(_sk_lt["history"])
+      and not any("never arrived" in r_ or "lost_tokens" in r_ for r_ in _sk_lt["requests"])
+      and "never arrived" not in _sk_lt["reply"] + _sk_lt["reply2"], _sk_notes)
+
+# 2. the lines, the knobs on
+_sk_set(REPLY_SEAM_LOG=True, REPLY_LOST_NOTE=True)
+_sk_log_clear()
+_sk_L, _sk_bad = {}, []
+for _sk_n, _sk_sc in _SK_S.items():
+    _sk_g, _sk_e, _sk_new, _sk_tk = _sk_post(_sk_sc)
+    if _sk_e is not None or len(_sk_new) != 1 or _sk_tk > 4 or _sk_new[0].get("flag") is not (_sk_n in _SK_FLAGGED) \
+            or bool((_sk_g or {}).get("lost_tokens")) is not (_sk_n in _SK_FLAGGED):
+        _sk_bad.append((_sk_n, _sk_e, _sk_tk, _sk_new))
+    _sk_L[_sk_n] = _sk_new[0] if _sk_new else {}
+check("seam log (0.16): one line a reply, at most four counts each, flagged exactly where the rule says (a lost tail, a "
+      "lost tail after a long thought), the message carrying lost_tokens only then",
+      not _sk_bad, _sk_bad)
+_sk_p = _sk_L["plain"]
+check("seam log (0.16): a plain reply — its fields: the door, thought then words by chunks and characters, the server's "
+      "both counts by name, done, a finish, the tokens counted, lost = the server's count less what arrived, no flag",
+      _sk_p.get("door") == "a visit"
+      and _sk_p.get("arrived") == [["thought", len(_sk_pieces(_SK_THINK, 12)), len(_SK_THINK)],
+                                   ["words", len(_sk_pieces(_SK_WORDS, 12)), len(_SK_WORDS)]]
+      and _sk_p.get("chars") == {"words": len(_SK_WORDS), "thought": len(_SK_THINK), "late_thought": 0}
+      and _sk_p.get("calls") == [] and _sk_p.get("finish") == "stop" and _sk_p.get("done") is True and _sk_p.get("no_finish") is False
+      and _sk_p.get("predicted_n") == _sk_p.get("completion_tokens") == _SK_S["plain"]["server"]
+      and _sk_p.get("tokens") == {"words": _sk_ntok(_SK_WORDS), "thought": _sk_ntok(_SK_THINK), "late_thought": 0, "calls": 0}
+      and _sk_p.get("lost") == 3 and _sk_p.get("flag") is False and "not_read" not in _sk_p, _sk_p)
+_sk_c = _sk_L["call in fragments"]
+check("seam log (0.16): a call in fragments — thought, words, call; the call by index and tool name, its arguments' "
+      "length; a late thought after the words is its own kind",
+      [r_[0] for r_ in _sk_c.get("arrived", [])] == ["thought", "words", "call"] and _sk_c["arrived"][-1][1] > 1
+      and _sk_c.get("calls") == [{"index": 0, "name": "write_journal", "chars": len(_SK_LONGCALL)}]
+      and _sk_c.get("finish") == "tool_calls" and _sk_c.get("flag") is False
+      and [r_[0] for r_ in _sk_L["late thought"].get("arrived", [])] == ["thought", "words", "late_thought"], (_sk_c, _sk_L["late thought"]))
+check("seam log (0.16): the rule — far above what arrived: flagged; 39 lost: not; a 2,000-token thought, a short reply "
+      "and 46 of drift: not; 150 lost after a long thought: flagged",
+      _sk_L["lost"].get("lost") == 860 - _SK_S["lost"]["arrived"] and _sk_L["lost"].get("flag") is True
+      and _sk_L["just under"].get("lost") == 39 and _sk_L["just under"].get("flag") is False
+      and _sk_L["drift"].get("lost") == 46 and _sk_L["drift"].get("flag") is False
+      and _sk_L["tail after a long thought"].get("lost") == 150 and _sk_L["tail after a long thought"].get("flag") is True,
+      {n_: (_sk_L[n_].get("lost"), _sk_L[n_].get("flag")) for n_ in ("lost", "just under", "drift", "tail after a long thought")})
+_sk_err = (_sk_L["error chunk"].get("not_read") or {})
+_sk_msg = "<|tool_call>call:write_journal{text:<|\"|>" + _SK_MARK + " 42<|\"|>}"
+check("seam log (0.16): an error chunk mid-stream — counted, named by its keys, its type and code kept and the server's "
+      "words up to its colon; what it quotes after the colon only as its shape",
+      _sk_err.get("errors") == 1 and _sk_err.get("no_choices") == {"error": 1}
+      and _sk_err.get("error_text") == ["server_error 500: Failed to parse input at pos 12: " + _sk_brain._seam_shape(_sk_msg)]
+      and "write_journal" not in _sk_err["error_text"][0] and "42" not in _sk_err["error_text"][0].split(":", 1)[1], _sk_err)
+_sk_u = (_sk_L["unknown keys"].get("not_read") or {}).get("delta_keys")
+check("seam log (0.16): unknown delta keys named with their sizes, their values never written; no finish and no "
+      "counters: said, nothing judged",
+      _sk_u == {"tool_call_text": len(_SK_MARK) + 51, "audio": len(_sk_json.dumps({"x": _SK_MARK}))}
+      and _sk_L["no finish"].get("no_finish") is True and _sk_L["no finish"].get("done") is False
+      and _sk_L["no finish"].get("server_tokens") is None and _sk_L["no finish"].get("lost") is None
+      and _sk_L["no finish"].get("flag") is False, (_sk_u, _sk_L["no finish"]))
+_sk_g, _sk_e, _sk_new, _ = _sk_post({"whole": {"choices": [{"finish_reason": "stop", "message": {
+    "content": "one", "reasoning_content": "two"}}], "timings": {"predicted_n": 2, "prompt_n": 5}}}, stream=False)
+check("seam log (0.16): a reply that came whole (a /rewarm's road) — one line, marked not streamed",
+      _sk_e is None and len(_sk_new) == 1 and _sk_new[0].get("streamed") is False
+      and _sk_new[0].get("arrived") == [["thought", 1, 3], ["words", 1, 3]], _sk_new)
+
+# 3. what never reaches the file: hostile names, a marker in every place
+_sk_fin = lambda n, fin="stop": _sk_ev({"choices": [{"index": 0, "delta": {}, "finish_reason": fin}],  # noqa: E731
+                                        "timings": {"predicted_n": n, "prompt_n": 5}})
+_SK_HOSTILE = {
+    "a name that is prose": [_sk_ev({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {
+        "name": "write_journal(text=\"Dear friend " + _SK_MARK + " " + "y" * 300, "arguments": "{}"}}]}}]}), _sk_fin(9, "tool_calls")],
+    "a name that is a dict": [_sk_ev({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {
+        "name": {"said": _SK_MARK}, "arguments": "{}"}}]}}]}), _sk_fin(9, "tool_calls")],
+    "a name with a newline": [_sk_ev({"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {
+        "name": "a\nb c\x00d" + _SK_MARK, "arguments": "{}"}}]}}]}), _sk_fin(9, "tool_calls")],
+    "a line of prose with a colon": [("Dear friend " + _SK_MARK + " a line: more\n").encode(),
+                                     _sk_ev({"choices": [{"index": 0, "delta": {"content": "hi"}}]}), _sk_fin(5)],
+    "a finish that is text": [_sk_ev({"choices": [{"index": 0, "delta": {"content": "hi"}}]}), _sk_fin(5, "stop " + _SK_MARK)],
+    "a marker everywhere": _sk_stream(think="I think of " + _SK_MARK, words="I say " + _SK_MARK + " to you.", late=" and " + _SK_MARK,
+                                      calls=[("write_journal", _sk_json.dumps({"text": _SK_MARK + " in a call"}))], finish="tool_calls",
+                                      middle=[_sk_ev({"choices": [{"index": 0, "delta": {"secret_field": _SK_MARK},
+                                                                   "extra": _SK_MARK}]})])["lines"],
+}
+_sk_H, _sk_raws = {}, []
+for _sk_n, _sk_ls in _SK_HOSTILE.items():
+    _sk_log_clear()
+    _sk_post({"lines": _sk_ls})
+    _sk_raws.append(_SK_LOG.read_bytes() if _SK_LOG.is_file() else b"")
+    _sk_H[_sk_n] = (_sk_lines() or [{}])[0]
+check("seam log (0.16): a hostile tool name (prose, a dict, a newline), a line of prose, a finish that is text — each "
+      "masked to its type and length; the marker in words, thought, late thought, a call's arguments and unknown keys "
+      "is in no line; each line one line of plain ASCII ending in \\n alone",
+      _sk_H["a name that is prose"]["calls"][0]["name"] == {"masked": "str", "len": len("write_journal(text=\"Dear friend " + _SK_MARK) + 301}
+      and _sk_H["a name that is a dict"]["calls"][0]["name"] == {"masked": "dict", "len": 1}
+      and _sk_H["a name with a newline"]["calls"][0]["name"].get("masked") == "str"
+      and all(k_.startswith("(masked str") for k_ in _sk_H["a line of prose with a colon"]["not_read"]["other_lines"])
+      and _sk_H["a finish that is text"]["finish"] == {"masked": "str", "len": len("stop " + _SK_MARK)}
+      and _sk_H["a marker everywhere"].get("calls", [{}])[0].get("name") == "write_journal"
+      and all(r_ and _SK_MARK.encode() not in r_ and r_.count(b"\n") == 1 and r_.endswith(b"\n") and b"\r" not in r_
+              and all(b_ < 128 for b_ in r_) for r_ in _sk_raws), (_sk_H, [r_[:200] for r_ in _sk_raws]))
+
+# 4. the tokenizer down or slow, the log unwritable: the turn goes on
+_sk_log_clear()
+_SkDoor.tok = "down"
+_sk_t0 = _sk_tok_reqs()
+_sk_down = _sk_turn(_SK_S["lost"])
+_sk_down_lines = _sk_lines()
+_sk_down_tk = _sk_tok_reqs() - _sk_t0
+_SkDoor.tok = "ok"
+check("seam log (0.16): the tokenizer down — the turn's reply out, its counts null, lost null, no flag, no note; one try "
+      "a reply, no more",
+      _sk_down["reply"].startswith("Here is what came up") and _sk_down_lines and _sk_down_lines[0].get("lost") is None
+      and _sk_down_lines[0].get("tokens") == {"words": None, "thought": None, "late_thought": 0, "calls": 0}
+      and not any(l_.get("flag") for l_ in _sk_down_lines) and not any("never arrived" in str(e_) for e_ in _sk_down["events"])
+      and _sk_down_tk == len(_sk_down_lines), (_sk_down_lines[:1], _sk_down_tk))
+_sk_gate = _sk_thr.Event()
+_sk_asked = []
+
+
+def _sk_slow_count(text):
+    _sk_asked.append(len(text))
+    _sk_gate.wait(30)  # the slow tokenizer: answers when the check lets it, long after the budget
+    return None
+
+
+_sk_brain.count_tokens, _sk_brain.SEAM_COUNT_BUDGET_S = _sk_slow_count, 0.0
+_sk_log_clear()
+try:
+    _sk_slow = _sk_turn(_SK_S["lost"])
+finally:
+    _sk_brain.count_tokens, _sk_brain.SEAM_COUNT_BUDGET_S = _sk_stubs[3], _sk_stubs[4]
+    _sk_gate.set()
+    for _sk_th in [t_ for t_ in _sk_thr.enumerate() if t_.name == "seam-count"]:
+        _sk_th.join(10)  # nothing of the slow count outlives this check
+_sk_slow_lines = _sk_lines()
+check("seam log (0.16): a tokenizer past the budget — the turn goes on without waiting for it: its reply out, the counts "
+      "not done null and said (count_late), no flag, no note",
+      _sk_slow["reply"].startswith("Here is what came up") and _sk_slow_lines and _sk_slow_lines[0].get("count_late") is True
+      and _sk_slow_lines[0].get("lost") is None and not any(l_.get("flag") for l_ in _sk_slow_lines)
+      and not any("never arrived" in str(e_) for e_ in _sk_slow["events"]) and _sk_asked
+      and not any(t_.name == "seam-count" for t_ in _sk_thr.enumerate()), (_sk_slow_lines[:1], _sk_asked))
+_sk_log_clear()
+_SK_LOG.mkdir(parents=True)  # a folder where the file would be: the line cannot be written
+try:
+    _sk_unw = _sk_turn(_SK_S["lost"])
+finally:
+    _SK_LOG.rmdir()
+check("seam log (0.16): the log unwritable — the turn goes on, the reply out, the keeper's line still said",
+      _sk_unw["reply"].startswith("Here is what came up")
+      and sum("never arrived" in str(e_) for e_ in _sk_unw["events"]) == 1, _sk_unw["events"])
+
+# 5. the docs and the panel
+_sk_panel = (Path(config.ROOT) / "engine" / "panel.py").read_text(encoding="utf-8")
+_sk_readme = (Path(config.ROOT) / "README.md").read_text(encoding="utf-8")
+_sk_changes = (Path(config.ROOT) / "CHANGELOG.md").read_text(encoding="utf-8")
+check("seam log (0.16): both knobs ship off, on the panel's Talking tab beside the call log with help, in README and "
+      "CHANGELOG",
+      _sk_saved["REPLY_SEAM_LOG"] is False and _sk_saved["REPLY_LOST_NOTE"] is False
+      and '"CALL_LOG_MAX_BYTES", "REPLY_SEAM_LOG", "REPLY_LOST_NOTE"' in _sk_panel
+      and '"REPLY_SEAM_LOG": "' in _sk_panel and '"REPLY_LOST_NOTE": "' in _sk_panel
+      and "REPLY_SEAM_LOG" in _sk_readme and "memory/seam.log" in _sk_readme
+      and "REPLY_SEAM_LOG" in _sk_changes and "REPLY_LOST_NOTE" in _sk_changes)
+
+_sk_log_clear()
+_SkDoor.scripts[:] = []
+tools._BUILTIN_IMPL.pop("sk_note", None)
+_sk_srv.shutdown()
+_sk_srv.server_close()
+(_sk_brain.ensure_up, _sk_brain._restore, _sk_brain.door_status, _sk_brain.count_tokens, _sk_brain.SEAM_COUNT_BUDGET_S,
+ ollama_client.chat, memory.search) = _sk_stubs
+_sk_set(**_sk_saved)
+
+
 failed = [n for n, ok, _ in results if not ok]
 _took = time.time() - _check_clock[0]
 _slow = sorted(_check_gaps, reverse=True)[:12]

@@ -1003,6 +1003,21 @@ CALL_ROW_NOTE_QUIET = False
 # kept). Nothing the friend reads changes. False: no file.
 CALL_LOG = False
 CALL_LOG_MAX_BYTES = 2_000_000
+# REPLY_SEAM_LOG: under the brain's door (BRAIN_API = "llama"), one JSON line a reply in memory/seam.log — what the
+# server sent, in order, as kinds and sizes (thought, words, thought after the words, calls by tool name), its own fields
+# (why it stopped, its count of the tokens it wrote), everything the reader did not understand (counted and named, never
+# its value), and the tokens that came through, counted with the server's own tokenizer after the stream is closed (at
+# most four quick requests a reply, two seconds for all of them). Never a word of the friend's or yours. Turn it on when
+# a reply reaches you cut short and nothing else says why: the line shows whether the server wrote tokens it never passed
+# on. Past 4 MB the file moves to seam.old.log. Ollama's road writes nothing. False: no file, no count, no request.
+REPLY_SEAM_LOG = False
+# REPLY_LOST_NOTE: with the seam log on, a reply where the server wrote tokens that never arrived gets one engine line
+# with the turn's notes (on the phone, in the parlor, in the console), and "lost" in its steps.log line. The rule
+# (brain.LOST_MIN…): a reply with no call, 40 tokens or more lost that are at least 15% of what could have been words
+# (the server's count less the thought) and at least 3% of the server's whole count — or 150 lost, whatever the share;
+# a reply with a call, 120 or more and at least 30% of the server's count. Never when a count is missing or the engine
+# stopped the reply itself. Nothing new is shown to the friend. Needs REPLY_SEAM_LOG. False: no line.
+REPLY_LOST_NOTE = False
 CONDENSE_CUT_NIGHTS = 3
 # TURN_STOP: /stop from the phone (Telegram) stops a running turn or wake (memory/.stop-turn; while a turn
 # runs the bridge looks at Telegram for it without taking anything from the queue). False: no /stop, no watcher.

@@ -78,6 +78,8 @@ def log_step(tries: list, msg: dict, now: datetime | None = None) -> dict | None
             rec["broken"] = 1
         if t.get("done") == "length":
             rec["ceiling"] = 1
+        if (msg.get("lost_tokens") or {}).get("lost"):
+            rec["lost"] = int(msg["lost_tokens"]["lost"])  # REPLY_LOST_NOTE: tokens written that never arrived
         mends = {}
         for key, field in (("caps", "mended_caps"), ("signature", "mended_signature"), ("emoji", "mended_emoji"),
                            ("flags", "mended_flags")):

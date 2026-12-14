@@ -535,7 +535,9 @@ def prefill(messages: list[dict], tools: list[dict] | None = None, timeout: floa
         payload["tools"] = tools
     if getattr(config, "CHAT_THINK", True):
         payload["think"] = True  # the switch sits at the top of the system turn: the same prefix a turn sends
-    return _parse(_post("/api/chat", payload, timeout=timeout))
+    got = _parse(_post("/api/chat", payload, timeout=timeout))
+    got.pop("lost_tokens", None)  # REPLY_LOST_NOTE: the seam log has its line; nothing of it rides on a prefill's reply
+    return got
 
 
 def _chat(messages: list[dict], tools: list[dict] | None = None,
@@ -995,6 +997,14 @@ def _chat(messages: list[dict], tools: list[dict] | None = None,
         msg["sent_extra"] = sent_extra
     if restored:
         msg["restored"] = restored
+    # REPLY_LOST_NOTE: steps.log has had its "lost" (above); the record goes no further than the one caller that asks for
+    # it (chat.one_turn, through _TL.want_lost — it takes it off before the step is kept): every other door keeps its
+    # replies (the fold, the afterglow, the heartbeat, dreams, condensing, the penpal) without it
+    for _c, _m in tries:
+        if _m is not msg:
+            _m.pop("lost_tokens", None)
+    if not getattr(_TL, "want_lost", False):
+        msg.pop("lost_tokens", None)
     return msg
 
 
@@ -4273,6 +4283,10 @@ def _parse(data: dict) -> dict:
         msg["split_tail"] = defang(scrub_litter(data["split_tail"]).strip())[0]  # the rest of the reply, misfiled as thought
     if data.get("restored"):
         msg["restored"] = dict(data["restored"])  # the door restored a saved reading before this reply (brain._restore)
+    if data.get("lost_tokens"):
+        # REPLY_LOST_NOTE: tokens the server counted that never arrived (brain._seam_close) — steps.log's "lost", and
+        # one note for the keeper (chat.one_turn takes it off before the step is kept: never the friend's to read)
+        msg["lost_tokens"] = dict(data["lost_tokens"])
     msg.setdefault("role", "assistant")
     return msg
 

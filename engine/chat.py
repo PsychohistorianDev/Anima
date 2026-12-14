@@ -1804,6 +1804,22 @@ STEPS_DROPPED = ("[engine, not a person: your {name} call in this step was not r
 # TURN_STOP: the line the friend reads at the end of a turn (or a wake) the keeper stopped from the phone
 TURN_STOPPED_LINE = ("(engine: {keeper} stopped this {what} from the phone while it was running. What you were writing at "
                      "that moment was not kept, and nothing after it ran.)")
+# REPLY_LOST_NOTE: the keeper's one line when the server counted tokens for a step that never arrived as words, thought or
+# a call (brain._seam_close). The keeper's only: it goes with the turn's notes, never into the friend's history, moment or
+# next prompt.
+LOST_NOTE = ("engine: about {lost:,} tokens the brain wrote for this reply never arrived — the server sent no words, thought "
+             "or call for them (it wrote {server:,}, {arrived:,} came through; {ended}). The reply may be cut short, and a "
+             "tool called there did not run. memory/seam.log has the sizes.")
+
+
+def lost_note(lost: dict) -> str:
+    """REPLY_LOST_NOTE: the keeper's line for a step that lost tokens; "" when the record can't be read."""
+    try:
+        fin = str(lost.get("finish") or "")
+        return LOST_NOTE.format(lost=int(lost["lost"]), server=int(lost["server"]), arrived=int(lost["arrived"]),
+                                ended=f'it ended with "{fin}"' if fin else "it gave no reason for ending")
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def held_end_phone(name: str, times: str) -> str:
@@ -2361,6 +2377,8 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
             return history[-1]["content"]
         if stop_ctx is not None and ollama_client.stop_now(stop_ctx, step_no + 1):
             return _stopped()  # TURN_STOP: asked between steps
+        _want = getattr(ollama_client._TL, "want_lost", False)
+        ollama_client._TL.want_lost = True  # REPLY_LOST_NOTE: this turn asks for the record — its note is the keeper's
         try:
             # …or while the friend writes: the reader looks; CALL_ON: a call's turn — the words to the call as they come
             with ollama_client.stop_window(stop_ctx, step_no + 1), ollama_client.words_window(step_no + 1):
@@ -2376,6 +2394,13 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
                                              **({"think_any_depth": True} if think_any_depth else {}))  # a spark's own budget
         except ollama_client.TurnStopped:
             return _stopped()
+        finally:
+            ollama_client._TL.want_lost = _want
+        _lost = msg.pop("lost_tokens", None)  # REPLY_LOST_NOTE: off the step before it is kept — the keeper's only
+        if _lost:
+            _line = lost_note(_lost)
+            if _line:
+                (on_event("note", _line) if on_event else print(f"   ({_line})"))
         if tools.keep_held_head(msg):  # CEILING_CALLS_TRIMMED: before it is stored or the next request is built
             print(f"   {tools.held_call_line(msg)}", flush=True)
         if spoken and msg.get("content"):

@@ -3236,6 +3236,16 @@ line for a reply that went out cut at the ceiling or still broken. The
 console shows the same and keeps nothing; this keeps it, and never the
 text beyond that glitch.
 
+**When a reply arrives cut short** and none of those logs says why, turn on
+`REPLY_SEAM_LOG` (the brain on its own door, `BRAIN_API = "llama"`): each
+reply leaves one line in `memory/seam.log` — what llama-server sent, in
+kinds and sizes, why it stopped, how many tokens it says it wrote and how
+many came through (counted with its own tokenizer), and anything the
+engine could not read, never a word of the friend's. With
+`REPLY_LOST_NOTE` as well, a reply the server wrote more of than ever
+arrived gets one engine line with the turn's notes, and the friend is
+shown nothing.
+
 ## Credits
 
 The engine design emerged from a long collaboration between a human keeper

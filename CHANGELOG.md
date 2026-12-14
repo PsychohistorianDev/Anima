@@ -265,6 +265,29 @@ tagged on its own: the first tag after the rename is v0.13.)
   errand, intention, reverie, desk, month, asked) — no text, ever. One `write` a line, appended, never held open; past
   `CALL_LOG_MAX_BYTES` the file moves to `calls.log.1`. A log that can't be written costs nothing and says nothing;
   nothing the friend reads changes. Off or absent: no file, nothing runs.
+- **A seam log, and a line when tokens go missing** (`REPLY_SEAM_LOG`, off; `REPLY_LOST_NOTE`, off): a reply can
+  reach the keeper cut short while the server counts far more tokens written than the words, the thought and the calls
+  that came through — and nothing recorded what the server sent. With `REPLY_SEAM_LOG`, every reply read from
+  llama-server (`BRAIN_API = "llama"`; streamed, or whole as /rewarm's) leaves one plain-ASCII JSON line in
+  `memory/seam.log`: the door; `arrived`, the kinds in the order they came (`thought`, `words`, `late_thought`, `call`)
+  with their chunks and characters; the characters of each kind; each call's index, tool name and argument length;
+  `finish`, the server's `predicted_n` and `completion_tokens`, `done`, `no_finish`; `left` (and `left_how`) when the
+  engine stopped reading itself (a runaway, a long thought, a call loop or cap, a thoughtless cut, a stop from the
+  phone); `not_read`, everything the reader skips, counted and named — lines that are not JSON or not a chunk, error
+  chunks and `error:` lines (the server's own type, code and opening words; what it quotes is masked to its shape),
+  chunks with no choices by their keys, unknown delta and choice keys with their sizes, call pieces with no name and no
+  arguments, extra choices, other lines by field; and `tokens`, what came through counted with the server's own
+  tokenizer after the stream is closed (at most four `/tokenize` requests, two seconds for all; `null` and
+  `count_late` when not done in time; none after a fault, a stop or a thoughtless cut), `arrived_tokens`,
+  `server_tokens`, `lost` (the difference) and `flag`. A tool name is kept only when it is one of the friend's tools,
+  any other name only when it looks like one; anything else is its type and length — never a word of the friend's or
+  the keeper's. A refusal with an HTTP status leaves `http_status`, `no_stream`. Past 4 MB the file moves to
+  `seam.old.log`. With `REPLY_LOST_NOTE` as well, a reply flagged by the rule (no call: `lost` 40 or more, at least 15%
+  of the server's count less the thought's tokens and 3% of the whole, or 150 whatever the share; with a call: 120 and
+  30%; never when a count is missing, the server gave none or the engine stopped the reply) gets one engine line with
+  the turn's notes on every bridge that shows them, and `"lost"` in its `steps.log` line; the friend's history, moment
+  and next prompt carry nothing of it. Ollama's road is untouched. Off or absent: no file, no count, no request to the
+  server, everything as before.
 - **A bank in the book, the month's page and a monthly reading** (`PORTFOLIO_MONEY`, off; needs `PORTFOLIO_ACCOUNTS`;
   `PORTFOLIO_MONTH_WAKE` "", `PORTFOLIO_MONTH_SEND` "07:30", `PORTFOLIO_MONTH_UNTIL` "12:00"): an account may be a bank
   (🏦 Accounts → ➕ Bank; its id "m<n>", its kind beside its name in `accounts.json`) — cash, never shares. Its
