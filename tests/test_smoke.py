@@ -31049,7 +31049,7 @@ _AL_MISSING = object()
 _AL_KEYS = ("ALERTS_ON", "ALERTS_CHANNEL_ID", "ALERTS_READ_FOR", "ALERTS_HOURS_NY", "ALERTS_DAYS", "ALERTS_HOURS_LOCAL",
             "ALERTS_READ_MAX_DAY", "ALERTS_NAME_QUIET_MIN", "ALERTS_LATE_MIN", "ALERTS_EYE_CHARS", "ALERTS_PAGE_CHARS",
             "ALERTS_TURN_STEPS", "ALERTS_RESEARCH_DAYS", "ALERTS_POOL_DAYS", "ALERTS_KIND_WORDS", "ALERTS_EXCHANGES",
-            "ALERTS_GUEST_SCRUB", "ALERTS_COPY_READINGS")
+            "ALERTS_GUEST_SCRUB", "ALERTS_COPY_READINGS", "ALERTS_HOLD_KINDS", "ALERTS_HOLD_UNTIL")
 _al_saved = {k_: getattr(config, k_, _AL_MISSING) for k_ in _AL_KEYS + (
     "PORTFOLIO_ON", "PORTFOLIO_PAPER", "PORTFOLIO_HOME_CURRENCY", "PORTFOLIO_WATCH", "PORTFOLIO_EXPORT",
     "PORTFOLIO_EXPORT_DIR", "PORTFOLIO_GUEST_SCRUB", "PORTFOLIO_ANALYST", "PORTFOLIO_DESK_WAKE", "TELEGRAM_QUIET_HOURS",
@@ -31720,6 +31720,8 @@ _al_cfg = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8
 _al_new = (Path(config.ROOT) / "engine" / "bookalert.py").read_text(encoding="utf-8") + "\n".join(
     _al_inspect.getsource(f_) for f_ in (
         _al_tg.Bridge.alerts_tick, _al_tg.Bridge._alert_take, _al_tg.Bridge._alert_turn, _al_tg.Bridge._alert_trip,
+        _al_tg.Bridge._alert_hold, _al_tg.Bridge._alert_noted, _al_tg.Bridge._alert_started_ids,
+        _al_tg.Bridge._alert_retry_wait, _al_tg.Bridge._alert_due, _al_tg.Bridge._alert_say,
         _al_tg.Bridge._alerts_split, _al_tg.Bridge.alerts_take, _al_tg.Bridge._alert_engine_line, _al_tg.Bridge._allowed,
         _al_chat._alert_veil, _al_chat._veil_inline, _al_chat._alert_marks_back, _al_bx.alerts_day, _al_bx._readme_text)) \
     + _al_cfg.split('PORTFOLIO_EXPORT_DIR = ""', 1)[1].split("ALERTS_COPY_READINGS = False", 1)[0] \
@@ -31736,6 +31738,719 @@ check("alert desk (0.16): every knob ships off or empty (the desk, the channel, 
       and not _al_re.search(r"\b(she|her|hers|he|his|him)\b", _al_new, _al_re.I)
       and not _al_re.search(r"\(1[012]-\d\d|\breview\b", _al_new),
       _al_re.findall(r".{30}\b(?:she|her|hers|he|his|him)\b.{30}", _al_new, _al_re.I)[:4])
+
+# 13. ALERTS_HOLD_KINDS / ALERTS_HOLD_UNTIL: an alert of a chosen kind that comes outside the reading hours (or in the
+# house's quiet hours) is held and read later, found again from the journal. The clock is the suite's own: the bridge's
+# and the desk's time.time and the desk's now() read _AH_CLOCK, on a fixed past day, so no check depends on the hour it
+# runs at or on how fast it runs; nothing sleeps. The hooks of the poll that are not the alert desk's are stubbed.
+_AH_CLOCK = [0.0]
+
+
+class _AhTime:
+    """time as the bridge and the desk see it: the suite's clock for time(), the real module for the rest."""
+    def __getattr__(self, n_):
+        return getattr(_al_time, n_)
+
+    def time(self):
+        return _AH_CLOCK[0]
+
+
+_ah_real = (_al_tg.time, _al_ba.time, _al_ba.now, _al_pf._log, getattr(config, "TELEGRAM_IDLE_NEW_MIN", _AL_MISSING))
+_al_tg.time = _al_ba.time = _AhTime()
+_al_ba.now = lambda: _al_dt.fromtimestamp(_AH_CLOCK[0])
+config.TELEGRAM_IDLE_NEW_MIN = 0  # the visit never rolls by the suite's clock here
+_AH_LOG = []
+_al_pf._log = lambda line: _AH_LOG.append(str(line))
+_AH_DAY0 = _al_date(2026, 1, 13)  # a Tuesday, long past: nothing elsewhere in the house comes due by it
+_AH_WAKE = [False]
+
+
+def _ah_T(h, m=0, s=0, d=0):
+    return _al_dt.combine(_AH_DAY0 + _al_td(days=d), _al_dt.min.time()).replace(hour=h, minute=m, second=s).timestamp()
+
+
+def _ah_at(h, m=0, s=0, d=0):
+    _AH_CLOCK[0] = _ah_T(h, m, s, d)
+
+
+def _ah_waits():
+    v_ = _AH_WAKE[0]
+    if isinstance(v_, list):
+        return bool(v_.pop(0) if len(v_) > 1 else v_[0])
+    return bool(v_)
+
+
+def _ah_bridge(ph=None):
+    b_, ph = _al_bridge(ph)
+    for n_ in ("presence_if_due", "journal_feed_if_due", "pages_watch_if_due", "books_watch_if_due", "condense_notes_if_due",
+               "trip_part_due", "deliver_creations", "deliver_gathered", "trade_tick", "deliver_pictures", "deliver_voice_out",
+               "deliver_songs", "deliver_touches", "deliver_garden", "deliver_skill_notices", "deliver_self", "deliver_mail",
+               "pause_if_due", "game_guard_tick", "idle_set_down_if_due", "night_if_due", "week_if_due"):
+        setattr(b_, n_, lambda *a, **k: None)
+    b_.visit_crossed_the_night = lambda *a, **k: False
+    b_._alert_waits = _ah_waits
+    b_.quiet_now = lambda t=None: _al_tg.Bridge.quiet_now(t or _al_ba.now())  # the house's quiet hours, by the suite's clock
+    b_.offset = ph.upd + 1
+    return b_, ph
+
+
+def _ah_setup(**kw):
+    _al_on(**dict(dict(ALERTS_HOLD_KINDS=("BRK",), ALERTS_HOLD_UNTIL="06:00", ALERTS_HOURS_LOCAL="09:00-22:00",
+                       ALERTS_NAME_QUIET_MIN=0), **kw))
+    config.TELEGRAM_QUIET_HOURS = (6, 6)
+    _al_fresh()
+    _al_ba._HELD.update(sig=None, next=None)
+    _al_ba._SAID_ONCE.discard("hold-knob")
+    _AH_WAKE[0] = False
+    _AH_LOG.clear()
+    _ah_at(2, 0)
+    return _ah_bridge()
+
+
+def _ah_post(ph, kind="BRK", sym="NASDAQ:ABCD", test=None, words=_AL_EYE, date=None):
+    """A post that reached Telegram at `date` (now when None), its bar closed a minute before; (its message id, bar)."""
+    d_ = _AH_CLOCK[0] if date is None else date
+    tb_ = int(d_) - 60
+    return ph.post(words + "\n" + _al_line(kind=kind, sym=sym, t=tb_, test=test), date=d_)[1], tb_
+
+
+def _ah_aid(mid):
+    return _al_ba.alert_id(_AL_CHAN, mid)
+
+
+def _ah_lines(aid):
+    return [(e_["type"], e_.get("held"), e_.get("alert_day")) for e_ in _al_ba.entries() if e_.get("id") == aid]
+
+
+def _ah_bells(b_):
+    return [t_.get("content", "") for t_ in b_.history if t_.get("_alert")]
+
+
+def _ah_file(day):
+    p_ = _al_exp / "alerts" / f"{day}.txt"
+    return p_.read_bytes().decode("utf-8") if p_.exists() else None
+
+
+_AH_D0, _AH_D1 = _AH_DAY0.isoformat(), (_AH_DAY0 + _al_td(days=1)).isoformat()
+_AH_L0, _AH_L1 = _al_bd.day_label(_AH_DAY0), _al_bd.day_label(_AH_DAY0 + _al_td(days=1))
+_AH_READ = "For: the base held overnight. Against: the open may undo it. My view: wait for the first hour."
+
+
+def _AH_HELD(hm):
+    return f"(held — it came outside the reading hours; the reading comes at {hm})"
+
+
+def _AH_COMING(since):
+    return f"(a reading is on its way — in your chat with {_al_FN}; held since {since})"
+
+
+def _AH_HEAD(day, hm, came, test=False):
+    if test:
+        return (f"[engine: the alert desk — {day}, {hm}. A TEST alert came in at {came}, outside the reading hours, and was "
+                f"held until now: nothing happened on any chart, {_al_K} is trying out the road. This turn is the house's, "
+                f"not {_al_K}'s. Outside text, as it came:]")
+    return (f"[engine: the alert desk — {day}, {hm}. An alert from {_al_K}'s chart alerts came in at {came}, outside the "
+            f"reading hours, and was held for you until now. This turn is the house's, not {_al_K}'s: {_al_K} has not "
+            "written. Outside text, as it came:]")
+
+
+def _AH_ASK(dur, test=False):
+    first = ("Write a short reading as you would, so that the road is tried whole, and say in your first words that it is "
+             "a test —") if test else f"Write a short reading for {_al_K}, now,"
+    return (f"{first} in three parts — the case for, the case against, and your own view — and say what you don't know. "
+            f"A few sentences each. The alert is {dur} old: say in your first words that it was held and when it came, and "
+            f"remember the chart has moved on since. Your reply is the reading; it goes to {_al_K}'s phone as you write it. "
+            "Nothing needs looking up: what the book has is above. A number you did not get from here or from the tool, you "
+            f"do not know. The decision is {_al_K}'s.")
+
+
+_AH_STALE = "(no reading — it was held, and the house was away when its time came)"
+
+# the held road, end to end: held at 03:00, said in the channel, nothing in the visit; read at 06:00 with the held bell
+_ah_b, _ah_ph = _ah_setup()
+_ah_at(3, 0)
+_ah_mid, _ah_tb = _ah_post(_ah_ph)
+_ah_aid0 = _ah_aid(_ah_mid)
+_AH_CLOCK[0] += 3
+ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ)])
+_al_poll(_ah_b)
+_ah_d = [e_ for e_ in _al_ba.entries() if e_.get("type") == "decision"]
+check("alert hold (0.16): a held kind at 03:00, outside the reading hours — one line in the channel as a reply to its "
+      "post (when the reading comes), the decision journalled with its release; no turn, nothing in the visit, nothing "
+      "waiting in the process, nothing to the keeper's chat",
+      _ah_ph.chan() == [(_AH_HELD("06:00"), _ah_mid)] and len(_al_br.sent) == 0 and not _ah_b.history
+      and not _ah_b._alert_wait and _ah_ph.to_keeper() == [] and len(_ah_d) == 1 and _ah_d[0].get("why") == "held"
+      and _ah_d[0].get("read") is False and _ah_d[0].get("release") == int(_ah_T(6, 0)) and _ah_d[0].get("day") == _AH_D0
+      and _ah_d[0].get("said") == "it came outside the reading hours; the reading comes at 06:00"
+      and _ah_d[0].get("book") == "ABCD", (_ah_ph.sends, _ah_d))
+_ah_s0 = len(_ah_ph.sends)
+_ah_ph.put("/alerts")
+_al_poll(_ah_b)
+_ah_st = _ah_ph.to_keeper(_ah_s0)
+_ah_cp = _al_ba.day_text(_AH_D0) or ""
+check("alert hold (0.16): /alerts says it is held and when the reading comes; the day's copy says it is held",
+      len(_ah_st) == 1 and _ah_st[0].endswith(f"03:00 ABCD · a breakout · 30-minute chart — held — the reading comes at 06:00")
+      and "  decided: held — it came outside the reading hours; the reading comes at 06:00" in _ah_cp
+      and _ah_file(_AH_D0) == _ah_cp + "\n", (_ah_st, _ah_cp))
+_ah_at(5, 59, 30)
+_ah_s0 = len(_ah_ph.sends)
+_al_poll(_ah_b)
+_ah_w = (_ah_ph.sends[_ah_s0:], len(_al_br.sent), list(_ah_b._alert_wait))
+_ah_at(6, 0, 20)
+_al_poll(_ah_b)
+_ah_bl = (_ah_bells(_ah_b) or [""])[-1]
+check("alert hold (0.16): not before its time (05:59:30); at 06:00 — the channel's line with when it came, one turn, the "
+      "held bell's head and its ask word for word, the line under the alert with when the house had it and how long it "
+      "was held; what the book has read now; the reading to the keeper's chat once",
+      _ah_w == ([], 0, []) and _ah_ph.chan(_ah_s0) == [(_AH_COMING("03:00"), _ah_mid)] and len(_al_br.sent) == 1
+      and _ah_bl.split("\n")[0] == _AH_HEAD(_AH_L0, "06:00", "03:00") and _ah_bl.endswith("\n\n" + _AH_ASK("3 hours"))
+      and f"(ABCD · a breakout · 30-minute chart · bar closed {_al_dt.fromtimestamp(_ah_tb):%H:%M} · reached the house at "
+          "03:00 · held 3 hours)" in _ah_bl
+      and "is deciding in these minutes" not in _ah_bl and "\n\nWhat the book has on ABCD:\n" in _ah_bl
+      and _ah_ph.to_keeper(_ah_s0).count(_AH_READ) == 1, (_ah_w, _ah_ph.sends[_ah_s0:], _ah_bl))
+_ah_r = [e_ for e_ in _al_ba.entries() if e_.get("id") == _ah_aid0][3:]
+check("alert hold (0.16): the journal — alert, the held decision, said; then the release's decision (a reading), said, "
+      "the reading, said — each marked held, on the day it was written; counted among that day's readings",
+      _ah_lines(_ah_aid0) == [("alert", None, None), ("decision", None, None), ("said", None, None), ("decision", True, None),
+                              ("said", True, None), ("reading", True, None), ("said", True, None)]
+      and _ah_r[0].get("read") is True and _ah_r[0].get("why") == "read" and all(e_["day"] == _AH_D0 for e_ in _ah_r)
+      and _al_ba.readings_today(_AH_D0) == 1, _al_ba.entries())
+_ah_s0, _ah_n0 = len(_ah_ph.sends), len(_al_br.sent)
+for _ah_k in range(3):
+    _AH_CLOCK[0] += 60
+    _al_poll(_ah_b)
+config.ALERTS_READ_MAX_DAY = 1
+_ah_at(12, 0)
+_ah_s1 = len(_ah_ph.sends)
+_ah_m2, _ = _ah_post(_ah_ph, kind="PB", sym="NYSE:EFGH")
+_al_poll(_ah_b)
+config.ALERTS_READ_MAX_DAY = 6
+_ah_cp = _al_ba.day_text(_AH_D0) or ""
+check("alert hold (0.16): never released twice; /alerts after it — the reading went to the keeper's chat; the release's "
+      "reading counts in the day's ceiling; the copy — held, decided at 06:00, the reading written and not copied",
+      _ah_ph.sends[_ah_s0:_ah_s1] == [] and len(_al_br.sent) == _ah_n0 and not _ah_b._alert_wait
+      and _ah_ph.chan(_ah_s1) == [("(no reading — today's 1 reading is used)", _ah_m2)]
+      and _al_ba.status().split("\n")[-2].endswith("— the reading went to your chat")
+      and ("  decided: held — it came outside the reading hours; the reading comes at 06:00\n  decided at 06:00: a reading\n"
+           f"  the reading (06:00): written — it went to the keeper's chat with {_al_FN}, and is not copied here") in _ah_cp
+      and "its story is in that day's copy" not in _ah_cp and _ah_file(_AH_D0) == _ah_cp + "\n",
+      (_ah_ph.sends[_ah_s0:], _al_ba.status(), _ah_cp))
+check("alert hold (0.16): nothing of the book in any channel line, and no Python words",
+      not any(w_ in t_ for t_, _ in _ah_ph.chan() for w_ in ("ABCD: 100", "ledger", "10.00", "Error", "Traceback")),
+      _ah_ph.chan())
+
+# 23:00: held till the next morning; the release's lines on the day it was written, the alert's day beside; both copies
+_ah_b, _ah_ph = _ah_setup()
+_ah_at(23, 0)
+_ah_mid, _ = _ah_post(_ah_ph)
+_ah_aid1 = _ah_aid(_ah_mid)
+_AH_CLOCK[0] += 3
+_al_poll(_ah_b)
+_ah_rel = [e_ for e_ in _al_ba.entries() if e_.get("why") == "held"][0].get("release")
+_ah_at(6, 0, 10, d=1)
+_ah_s0 = len(_ah_ph.sends)
+ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ), _al_words("EFGH: for, against, my view.")])
+_al_poll(_ah_b)
+_ah_bl = (_ah_bells(_ah_b) or [""])[-1]
+_ah_at(12, 0, d=1)
+_ah_post(_ah_ph, kind="PB", sym="NYSE:EFGH")
+_al_poll(_ah_b)
+_ah_r = [e_ for e_ in _al_ba.entries() if e_.get("id") == _ah_aid1][3:]
+_ah_c0, _ah_c1 = _al_ba.day_text(_AH_D0) or "", _al_ba.day_text(_AH_D1) or ""
+_ah_ptr = (f"06:00 — ABCD (NASDAQ:ABCD) · a breakout · held since {_AH_L0} 23:00; its story is in that day's copy")
+check("alert hold (0.16): 23:00 — held till the next 06:00; released then with the day it came before the time, held 7 "
+      "hours",
+      _ah_ph.chan()[0] == (_AH_HELD("06:00"), _ah_mid) and _ah_rel == int(_ah_T(6, 0, d=1))
+      and _ah_ph.chan(_ah_s0)[0] == (_AH_COMING(f"{_AH_L0} 23:00"), _ah_mid)
+      and _ah_bl.split("\n")[0] == _AH_HEAD(_AH_L1, "06:00", f"{_AH_L0} 23:00") and _ah_bl.endswith(_AH_ASK("7 hours"))
+      and "· reached the house at 23:00 · held 7 hours)" in _ah_bl, (_ah_ph.chan(), _ah_bl))
+check("alert hold (0.16): the release's lines carry the day they were written and the alert's own day, held; the "
+      "reading counts on the release's day",
+      [(e_["type"], e_.get("day"), e_.get("alert_day"), e_.get("held")) for e_ in _ah_r]
+      == [(t_, _AH_D1, _AH_D0, True) for t_ in ("decision", "said", "reading", "said")]
+      and _al_ba.readings_today(_AH_D1) == 2 and _al_ba.readings_today(_AH_D0) == 0, _ah_r)
+check("alert hold (0.16): both days' copies — the alert's whole story under the day it came (decided at, the reading, "
+      "each with the release's day); the release's day carries one line pointing there, in its place by time; the files "
+      "on disk the same",
+      f"23:00 — ABCD (NASDAQ:ABCD) · a breakout · 30-minute chart · price 12.34" in _ah_c0
+      and ("  decided: held — it came outside the reading hours; the reading comes at 06:00\n"
+           f"  decided at {_AH_L1} 06:00: a reading\n  the reading ({_AH_L1} 06:00): written — it went to the keeper's chat "
+           f"with {_al_FN}, and is not copied here") in _ah_c0
+      and _ah_c1.split("\n")[:4] == [f"The alert desk — {_AH_L1}", "", _ah_ptr, ""] and _ah_c1.count(_ah_ptr) == 1
+      and "\n12:00 — EFGH (NYSE:EFGH) · a pullback" in _ah_c1 and "decided at" not in _ah_c1
+      and _ah_file(_AH_D0) == _ah_c0 + "\n" and _ah_file(_AH_D1) == _ah_c1 + "\n", (_ah_c0, _ah_c1))
+
+# the reading hours open before the hold time: read when they open
+_ah_b, _ah_ph = _ah_setup()
+_ah_at(7, 0)
+_ah_mid, _ = _ah_post(_ah_ph)
+_AH_CLOCK[0] += 3
+_al_poll(_ah_b)
+_ah_at(8, 59, 30)
+_ah_s0 = len(_ah_ph.sends)
+_al_poll(_ah_b)
+_ah_s1 = len(_ah_ph.sends)
+_ah_at(9, 0, 5)
+ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ)])
+_al_poll(_ah_b)
+_ah_bl = (_ah_bells(_ah_b) or [""])[-1]
+check("alert hold (0.16): 07:00, the hold time already past — held till the reading hours open (09:00), nothing before, "
+      "read then: held 2 hours",
+      _ah_ph.chan() [:1] == [(_AH_HELD("09:00"), _ah_mid)] and _ah_s0 == _ah_s1
+      and _ah_ph.chan(_ah_s1) == [(_AH_COMING("07:00"), _ah_mid)] and len(_al_br.sent) == 1
+      and _ah_bl.split("\n")[0] == _AH_HEAD(_AH_L0, "09:00", "07:00") and _ah_bl.endswith(_AH_ASK("2 hours")),
+      (_ah_ph.chan(), _ah_bl[:300]))
+
+# a restart between the hold and the release: the new bridge finds it in the journal, reads it once; the old never again
+_ah_b, _ah_ph = _ah_setup()
+_ah_at(3, 0)
+_ah_mid, _ = _ah_post(_ah_ph)
+_al_poll(_ah_b)
+_ah_b2, _ = _ah_bridge(_ah_ph)
+_ah_at(6, 0, 10)
+_ah_s0 = len(_ah_ph.sends)
+ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ)])
+_al_poll(_ah_b2)
+_al_poll(_ah_b2)
+_al_poll(_ah_b)
+check("alert hold (0.16): a restart between the hold and the release — the new bridge finds it in the journal and reads "
+      "it once; neither bridge again",
+      _ah_ph.chan(_ah_s0) == [(_AH_COMING("03:00"), _ah_mid)] and len(_al_br.sent) == 1
+      and _ah_ph.to_keeper(_ah_s0).count(_AH_READ) == 1 and _al_ba.readings_today(_AH_D0) == 1, _ah_ph.sends[_ah_s0:])
+# carried over /restart in the stash as well as found in the journal: one in the queue, read once
+_ah_b, _ah_ph = _ah_setup()
+_ah_at(3, 0)
+_ah_mid, _ = _ah_post(_ah_ph)
+_al_poll(_ah_b)
+_ah_at(6, 0, 10)
+_AH_WAKE[0] = [False, True]  # queued, then a wake begins before its turn
+_ah_s0 = len(_ah_ph.sends)
+_al_poll(_ah_b)
+_ah_q1 = [j_.get("aid") for j_ in _ah_b._alert_wait if j_.get("held")]
+_ah_b.stash()
+_ah_b2, _ = _ah_bridge(_ah_ph)
+_ah_b2.resume()
+_ah_q2 = [j_.get("aid") for j_ in _ah_b2._alert_wait if j_.get("held")]
+_AH_WAKE[0] = False
+_AH_CLOCK[0] += 30
+ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ)])
+_al_poll(_ah_b2)
+_al_poll(_ah_b2)
+check("alert hold (0.16): queued at its time, a wake before its turn — it waits in the queue, nothing said; carried by "
+      "the stash and found in the journal too: one in the queue, read once after the restart",
+      _ah_q1 == [_ah_aid(_ah_mid)] and _ah_q2 == [_ah_aid(_ah_mid)] and _ah_ph.chan(_ah_s0) == [(_AH_COMING("03:00"), _ah_mid)]
+      and len(_al_br.sent) == 1 and not _ah_b2._alert_wait, (_ah_q1, _ah_q2, _ah_ph.sends[_ah_s0:]))
+
+# the wake wait: no lateness bound for a held one; an ordinary alert behind it keeps its own rule
+_ah_b, _ah_ph = _ah_setup()
+_ah_at(3, 0)
+_ah_mid, _ = _ah_post(_ah_ph)
+_al_poll(_ah_b)
+_ah_at(6, 0, 10)
+_AH_WAKE[0] = True
+_ah_s0 = len(_ah_ph.sends)
+ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ)])
+for _ah_k in range(21):  # forty minutes of a wake
+    _al_poll(_ah_b)
+    _AH_CLOCK[0] += 120
+_ah_w1 = (_ah_ph.sends[_ah_s0:], len(_al_br.sent), len(_ah_b._alert_wait))
+_ah_at(9, 30)
+_AH_WAKE[0] = [False, True]  # queued in a gap between two wakes
+_al_poll(_ah_b)
+_ah_w2 = [j_.get("aid") for j_ in _ah_b._alert_wait]
+_ah_m2, _ = _ah_post(_ah_ph, kind="PB", sym="NYSE:EFGH")
+for _ah_k in range(7):
+    _al_poll(_ah_b)
+    _AH_CLOCK[0] += 120
+_ah_w3 = (_ah_ph.chan(_ah_s0), len(_al_br.sent), [j_.get("aid") for j_ in _ah_b._alert_wait])
+_AH_WAKE[0] = False
+_ah_s1 = len(_ah_ph.sends)
+_ah_hm = f"{_al_ba.now():%H:%M}"
+_ah_dur = _al_ba.dur_said(_AH_CLOCK[0] - _ah_T(3, 0))
+_al_poll(_ah_b)
+_al_poll(_ah_b)
+_ah_bl = (_ah_bells(_ah_b) or [""])[-1]
+check("alert hold (0.16): a wake at its time — forty minutes and more, it waits (not even queued), nothing said, no "
+      "turn: no lateness bound for a held alert",
+      _ah_w1 == ([], 0, 0), _ah_w1)
+check("alert hold (0.16): a held alert waiting in the queue never blocks the one behind it — the ordinary alert keeps "
+      "its own rule (answered late once the wake passed its bound) while the held one waits; the wake over, the held "
+      "one read once with the held bell",
+      _ah_w2 == [_ah_aid(_ah_mid)] and len(_ah_w3[0]) == 1 and _ah_w3[0][0][1] == _ah_m2
+      and _ah_w3[0][0][0].startswith("(no reading — it reached the house 1") and _ah_w3[0][0][0].endswith(" minutes late)")
+      and _ah_w3[1] == 0 and _ah_w3[2] == [_ah_aid(_ah_mid)]
+      and _ah_ph.chan(_ah_s1) == [(_AH_COMING("03:00"), _ah_mid)] and len(_al_br.sent) == 1
+      and _ah_bl.split("\n")[0] == _AH_HEAD(_AH_L0, _ah_hm, "03:00") and _ah_bl.endswith(_AH_ASK(_ah_dur))
+      and not _ah_b._alert_wait, (_ah_w2, _ah_w3, _ah_ph.sends[_ah_s1:]))
+
+# the journal unwritable at the hold: no promise it can't keep — the tripped road
+_ah_b, _ah_ph = _ah_setup()
+_ah_app = _al_ba._append
+_al_ba._append = lambda e_: False if e_.get("why") == "held" else _ah_app(e_)
+_ah_at(3, 0)
+_ah_mid, _ = _ah_post(_ah_ph)
+_al_poll(_ah_b)
+_al_ba._append = _ah_app
+for _ah_k in range(3):
+    _ah_at(6, _ah_k, 10)
+    _al_poll(_ah_b)
+check("alert hold (0.16): the held decision can't be journalled — the tripped line as a reply, journalled as tripped, "
+      "nothing at 06:00; /alerts says the house tripped on it",
+      _ah_ph.chan() == [("(no reading — the house tripped on it)", _ah_mid)]
+      and [e_.get("tripped") for e_ in _al_ba.entries() if e_["type"] == "failed"] == [True]
+      and _al_ba.status().split("\n")[-1].endswith("— the house tripped on it"), (_ah_ph.chan(), _al_ba.status()))
+
+# the journal unwritable at the release: nothing said, tried about once a minute, read once when it lands
+_ah_b, _ah_ph = _ah_setup()
+_ah_at(3, 0)
+_ah_mid, _ = _ah_post(_ah_ph)
+_al_poll(_ah_b)
+_ah_tries = []
+
+
+def _ah_dead(e_):
+    if e_.get("type") == "decision":
+        _ah_tries.append(_AH_CLOCK[0])
+    return False
+
+
+_al_ba._append = _ah_dead
+_ah_s0, _ah_said0 = len(_ah_ph.sends), len(_AL_SAID)
+ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ)])
+_ah_at(6, 0, 10)
+for _ah_k in range(10):  # a poll every 20 seconds
+    _al_poll(_ah_b)
+    _AH_CLOCK[0] += 20
+_ah_f1 = (list(_ah_tries), _ah_ph.sends[_ah_s0:], len(_al_br.sent), len(_ah_b.history),
+          [j_.get("aid") for j_ in _ah_b._alert_wait], [x_ for x_ in _AL_SAID[_ah_said0:] if "could not be written" in x_])
+_al_ba._append = _ah_app
+_ah_at(6, 10, 10)
+_al_poll(_ah_b)
+_al_poll(_ah_b)
+for _ah_k in range(3):
+    _AH_CLOCK[0] += 60
+    _al_poll(_ah_b)
+_ah_b2, _ = _ah_bridge(_ah_ph)
+_al_poll(_ah_b2)
+check("alert hold (0.16): the journal unwritable at the release — the decision tried about once a minute, never each "
+      "poll; nothing to the friend, the keeper's chat or the channel; one console line; it waits in the queue",
+      _ah_f1[0] == [_ah_T(6, 0, 10), _ah_T(6, 1, 10), _ah_T(6, 2, 10), _ah_T(6, 3, 10)] and _ah_f1[1:4] == ([], 0, 0)
+      and _ah_f1[4] == [_ah_aid(_ah_mid)]
+      and _ah_f1[5] == ["(the alert desk: a held alert's line could not be written — tried again each minute)"], _ah_f1)
+check("alert hold (0.16): the journal writable again — read once; never again, this bridge or a new one",
+      _ah_ph.chan(_ah_s0) == [(_AH_COMING("03:00"), _ah_mid)] and _ah_ph.to_keeper(_ah_s0).count(_AH_READ) == 1
+      and len(_al_br.sent) == 1 and _al_ba.readings_today(_AH_D0) == 1 and not _ah_b._alert_wait,
+      _ah_ph.sends[_ah_s0:])
+# unwritable all day: its twelve-hour end said once in the channel and once in the console
+_ah_b, _ah_ph = _ah_setup()
+_ah_at(3, 0)
+_ah_mid, _ = _ah_post(_ah_ph)
+_al_poll(_ah_b)
+_al_ba._append = lambda e_: False
+_ah_s0, _ah_said0 = len(_ah_ph.sends), len(_AL_SAID)
+ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ)])
+for _ah_k in range(6, 18):
+    _ah_at(_ah_k, 0, 10)
+    _al_poll(_ah_b)
+_ah_f2 = (_ah_ph.sends[_ah_s0:], len(_al_br.sent))
+for _ah_k in range(5):
+    _ah_at(18, 1 + _ah_k)
+    _al_poll(_ah_b)
+_al_ba._append = _ah_app
+_AH_CLOCK[0] += 60
+_al_poll(_ah_b)
+check("alert hold (0.16): unwritable all day — nothing said before its twelve-hour end; then the let-go line once, as a "
+      "reply, and one console line for it; not again when the journal takes lines again",
+      _ah_f2 == ([], 0) and _ah_ph.chan(_ah_s0) == [(_AH_STALE, _ah_mid)] and not _ah_ph.to_keeper(_ah_s0)
+      and len(_al_br.sent) == 0 and sum("by its twelve-hour end" in x_ for x_ in _AL_SAID[_ah_said0:]) == 1
+      and not _ah_b._alert_wait, (_ah_ph.sends[_ah_s0:], _AL_SAID[-4:]))
+# the release trips (the bell raises): "on its way", then the tripped line, journalled held; never again
+_ah_b, _ah_ph = _ah_setup()
+_ah_at(3, 0)
+_ah_mid, _ = _ah_post(_ah_ph)
+_al_poll(_ah_b)
+_ah_bell0 = _al_ba.bell
+_al_ba.bell = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("the bell failed"))
+_ah_at(6, 0, 10)
+_ah_s0 = len(_ah_ph.sends)
+_al_poll(_ah_b)
+_al_ba.bell = _ah_bell0
+for _ah_k in range(3):
+    _AH_CLOCK[0] += 60
+    _al_poll(_ah_b)
+_ah_f = [e_ for e_ in _al_ba.entries() if e_["type"] == "failed"]
+check("alert hold (0.16): the release trips — the channel's lines are 'on its way' then the tripped line; journalled "
+      "failed and held; never started again",
+      [t_ for t_, _ in _ah_ph.chan(_ah_s0)] == [_AH_COMING("03:00"), "(no reading — the house tripped on it)"]
+      and len(_ah_f) == 1 and _ah_f[0].get("tripped") and _ah_f[0].get("held") is True, (_ah_ph.chan(_ah_s0), _ah_f))
+
+# a damaged release value: /alerts never trips; let go at once, said once
+_ah_dm = {}
+for _ah_lab, _ah_v in (("text", "06:00"), ("negative", -1), ("far", 1e18)):
+    _ah_b, _ah_ph = _ah_setup()
+    _ah_at(3, 0)
+    _ah_mid, _ = _ah_post(_ah_ph)
+    _al_poll(_ah_b)
+    _ah_jp = _al_dir / "alerts.jsonl"
+    _ah_ls = []
+    for _ah_x in _ah_jp.read_bytes().decode("utf-8").splitlines():
+        _ah_e = _al_json.loads(_ah_x)
+        if _ah_e.get("why") == "held":
+            _ah_e["release"] = _ah_v
+        _ah_ls.append(_al_json.dumps(_ah_e, ensure_ascii=False))
+    _ah_jp.write_bytes(("\n".join(_ah_ls) + "\n").encode("utf-8"))
+    _al_ba._CACHE.update(sig=None)
+    _ah_st1 = _al_ba.status().split("\n")[-1]
+    _ah_at(6, 0, 10)
+    _ah_s0 = len(_ah_ph.sends)
+    ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ)])
+    _al_poll(_ah_b)
+    _al_poll(_ah_b)
+    _ah_dm[_ah_lab] = (_ah_st1.endswith("— held"), _ah_ph.chan(_ah_s0) == [(_AH_STALE, _ah_mid)], len(_al_br.sent),
+                       _al_ba.status().split("\n")[-1].endswith("— no reading — it was held, and the house was away when its "
+                                                                 "time came"), "decided at 06:00: no reading" in
+                       (_al_ba.day_text(_AH_D0) or ""))
+check("alert hold (0.16): a damaged release in the journal (words, a negative, a time far off) — /alerts never trips "
+      "('held'); let go at once, the let-go line once as a reply, no turn; the copy says it",
+      all(v_ == (True, True, 0, True, True) for v_ in _ah_dm.values()), _ah_dm)
+
+# the twelve-hour let-go: the house away all morning — let go, said once; journalled on the day it was written
+_ah_b, _ah_ph = _ah_setup()
+_ah_at(3, 0)
+_ah_mid, _ = _ah_post(_ah_ph)
+_al_poll(_ah_b)
+_ah_at(9, 0, d=1)
+_ah_s0 = len(_ah_ph.sends)
+ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ)])
+_al_poll(_ah_b)
+_al_poll(_ah_b)
+_ah_d = [e_ for e_ in _al_ba.entries() if e_["type"] == "decision"][-1]
+check("alert hold (0.16): the house away more than twelve hours past its time — let go, the let-go line once as a "
+      "reply, no turn; journalled stale, held, on the day it was written; /alerts and both copies say it",
+      _ah_ph.chan(_ah_s0) == [(_AH_STALE, _ah_mid)] and len(_al_br.sent) == 0 and _ah_d.get("why") == "stale"
+      and _ah_d.get("held") is True and _ah_d.get("day") == _AH_D1 and _ah_d.get("alert_day") == _AH_D0
+      and _al_ba.status().split("\n")[-1].endswith("— no reading — it was held, and the house was away when its time came")
+      and f"  decided at {_AH_L1} 09:00: no reading — it was held, and the house was away when its time came" in
+      (_al_ba.day_text(_AH_D0) or "")
+      and f"09:00 — ABCD (NASDAQ:ABCD) · a breakout · held since {_AH_L0} 03:00" in (_al_ba.day_text(_AH_D1) or ""),
+      (_ah_ph.chan(_ah_s0), _ah_d))
+# posted at night, taken in the hours (the bridge was off): read at once with the held bell; twelve hours on: let go
+_ah_b, _ah_ph = _ah_setup()
+_ah_at(11, 30)
+ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ)])
+_ah_mid, _ = _ah_post(_ah_ph, date=_ah_T(3, 0))
+_al_poll(_ah_b)
+_ah_bl = (_ah_bells(_ah_b) or [""])[-1]
+_ah_at(15, 30)
+_ah_s0 = len(_ah_ph.sends)
+_ah_m2, _ = _ah_post(_ah_ph, sym="NYSE:EFGH", date=_ah_T(3, 0))
+_al_poll(_ah_b)
+check("alert hold (0.16): posted at 03:00, taken at 11:30 (the bridge was off) — not late: read at once with the held "
+      "bell; posted at 03:00, taken at 15:30 — past the twelve hours: let go, no turn",
+      _ah_ph.chan()[0] == (_AH_COMING("03:00"), _ah_mid) and _ah_bl.split("\n")[0] == _AH_HEAD(_AH_L0, "11:30", "03:00")
+      and _ah_bl.endswith(_AH_ASK("8 hours 30 minutes")) and _ah_ph.chan(_ah_s0) == [(_AH_STALE, _ah_m2)]
+      and len(_al_br.sent) == 1, (_ah_ph.chan(), _ah_bl[:300]))
+
+# kinds: a mixed kind with a held one in it is held; a kind not held, TEST, and a name the friend has nothing on — as
+# before; a test=1 alert of a held kind is held like a real one, with its own head
+_ah_b, _ah_ph = _ah_setup()
+_ah_k = {}
+for _ah_i, (_ah_kd, _ah_sy, _ah_te) in enumerate((("PB,BRK", "NASDAQ:ABCD", None), ("PB", "NYSE:EFGH", None),
+                                                  ("BRK", "NYSE:EFGH", "1"), ("TEST", "NYSE:EFGH", "1"),
+                                                  ("BRK", "NYSE:NOPE", None))):
+    _ah_at(3, _ah_i)
+    _ah_s0 = len(_ah_ph.sends)
+    _ah_k[_ah_kd + (_ah_te or "") + _ah_sy] = (_ah_post(_ah_ph, kind=_ah_kd, sym=_ah_sy, test=_ah_te)[0], _ah_s0)
+    _al_poll(_ah_b)
+_ah_ch = {k_: [t_ for t_, _ in _ah_ph.chan(v_[1])][:1] for k_, v_ in _ah_k.items()}
+check("alert hold (0.16): at 03:00 — PB,BRK held (any of its kinds); PB as before; a test=1 BRK held, '(test)' at the "
+      "end; kind=TEST as before; a name the friend has nothing on is never held",
+      _ah_ch == {"PB,BRKNASDAQ:ABCD": [_AH_HELD("06:00")], "PBNYSE:EFGH": ["(no reading — outside the reading hours)"],
+                 "BRK1NYSE:EFGH": [_AH_HELD("06:00") + " (test)"],
+                 "TEST1NYSE:EFGH": ["(no reading — outside the reading hours) (test)"],
+                 "BRKNYSE:NOPE": [f"(no reading — {_al_FN} has nothing on NOPE)"]}, _ah_ch)
+ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ), _al_words("This is a test. For, against, my view.")])
+_ah_s0 = len(_ah_ph.sends)
+for _ah_i in range(3):
+    _ah_at(6, _ah_i, 10)
+    _al_poll(_ah_b)
+_ah_bs = _ah_bells(_ah_b)
+check("alert hold (0.16): released one a poll, in the order of their times — the mixed kind's words on the line; the "
+      "test's own held head and ask, '(test)' on its channel line",
+      [t_ for t_, _ in _ah_ph.chan(_ah_s0)] == [_AH_COMING("03:00"), _AH_COMING("03:02") + " (test)"] and len(_ah_bs) == 2
+      and "(ABCD · a pullback + a breakout · 30-minute chart · bar closed " in _ah_bs[0]
+      and _ah_bs[1].split("\n")[0] == _AH_HEAD(_AH_L0, "06:01", "03:02", test=True)
+      and _ah_bs[1].endswith(_AH_ASK("2 hours 59 minutes", test=True)), (_ah_ph.chan(_ah_s0), _ah_bs))
+
+# a guest at the release: the usual no-reading line; a guest seated after a held turn: none of it in the guest's view
+_ah_b, _ah_ph = _ah_setup()
+_ah_at(3, 0)
+_ah_mid, _ = _ah_post(_ah_ph)
+_al_poll(_ah_b)
+_ah_b.guest = "Robin"
+_ah_b._pf_seat()
+_ah_at(6, 0, 10)
+_ah_s0 = len(_ah_ph.sends)
+ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ)])
+_al_poll(_ah_b)
+_ah_b.guest = ""
+_ah_b._pf_seat()
+_ah_d = [e_ for e_ in _al_ba.entries() if e_["type"] == "decision"][-1]
+check("alert hold (0.16): a guest seated at the release — the usual line, no turn; the decision journalled held",
+      _ah_ph.chan(_ah_s0) == [("(no reading — a guest is at the desk)", _ah_mid)] and len(_al_br.sent) == 0
+      and _ah_d.get("held") is True and _ah_d.get("read") is False and _ah_d.get("said") == "a guest is at the desk",
+      _ah_ph.chan(_ah_s0))
+_ah_b, _ah_ph = _ah_setup()
+_ah_at(3, 0)
+_ah_post(_ah_ph)
+_al_poll(_ah_b)
+_ah_at(6, 0, 10)
+ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ)])
+_al_poll(_ah_b)
+_ah_b.guest = "Robin"
+_ah_b._pf_seat()
+_ah_at(6, 5)
+ollama_client.chat = _al_br = _AlBrain([_al_words("Hello, Robin.")])
+_ah_ph.put("Hi, I'm Robin.")
+_al_poll(_ah_b)
+_ah_b.guest = ""
+_ah_b._pf_seat()
+check("alert hold (0.16): a guest seated after a held alert's turn — nothing of its bell (when it came, that it was "
+      "held), the alert's words or the reading in the guest's request; the placeholders stand in",
+      len(_al_br.sent) == 1 and not any(w_ in _al_br.sent[0] for w_ in ("came in at", "held for you", _AL_EYE, "the base held",
+                                                                         "ABCD: 100"))
+      and "set aside while a guest is seated" in _al_br.sent[0], _al_br.sent[:1])
+
+# every window empty: nothing is outside the hours — only the house's quiet hours hold an alert, till their end (or the
+# hold time, when that is earlier and outside them); with no quiet hours nothing is ever held
+_ah_b, _ah_ph = _ah_setup(ALERTS_HOURS_LOCAL="")
+config.TELEGRAM_QUIET_HOURS = (0, 5)
+_ah_at(3, 0)
+_ah_mid, _ = _ah_post(_ah_ph)
+_al_poll(_ah_b)
+_ah_rels = {}
+for _ah_q, _ah_u, _ah_lh in (((0, 5), "06:00", ""), ((0, 7), "06:00", ""), ((22, 6), "06:00", ""), ((0, 5), "04:30", ""),
+                             ((0, 7), "06:00", "nonsense")):
+    config.TELEGRAM_QUIET_HOURS, config.ALERTS_HOLD_UNTIL, config.ALERTS_HOURS_LOCAL = _ah_q, _ah_u, _ah_lh
+    _ah_rels[(_ah_q, _ah_u, _ah_lh)] = f"{_al_dt.fromtimestamp(_al_ba.release_at(_ah_T(3, 0, 3))):%H:%M}"
+config.TELEGRAM_QUIET_HOURS, config.ALERTS_HOLD_UNTIL, config.ALERTS_HOURS_LOCAL = (0, 5), "06:00", ""
+_ah_at(4, 59, 30)
+_ah_s0 = len(_ah_ph.sends)
+_al_poll(_ah_b)
+_ah_s1 = len(_ah_ph.sends)
+_ah_at(5, 0, 10)
+ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ), _al_words("At once: for, against, my view.")])
+_al_poll(_ah_b)
+_ah_bl = (_ah_bells(_ah_b) or [""])[-1]
+config.TELEGRAM_QUIET_HOURS = (6, 6)
+_ah_at(3, 30)
+_ah_s2 = len(_ah_ph.sends)
+_ah_m2, _ = _ah_post(_ah_ph, sym="NYSE:EFGH")
+_al_poll(_ah_b)
+check("alert hold (0.16): every window empty — only the quiet hours hold an alert: one at 03:00 in quiet hours 0–5 is "
+      "held till their end (05:00, before the hold time) and read then with the held bell; the release is never inside "
+      "the quiet hours (0–7 with the hold time 06:00: 07:00; a hold time inside them, 04:30: their end; 22–6: 06:00); "
+      "with the windows unreadable, the hold time itself, never a day away; with no quiet hours an alert at 03:00 is "
+      "read at once, as before",
+      _ah_ph.chan()[0] == (_AH_HELD("05:00"), _ah_mid) and _ah_s0 == _ah_s1
+      and _ah_ph.chan(_ah_s1)[:-1] == [(_AH_COMING("03:00"), _ah_mid)]
+      and _ah_bl.split("\n")[0] == _AH_HEAD(_AH_L0, "05:00", "03:00") and _ah_bl.endswith(_AH_ASK("2 hours"))
+      and _ah_rels == {((0, 5), "06:00", ""): "05:00", ((0, 7), "06:00", ""): "07:00", ((22, 6), "06:00", ""): "06:00",
+                       ((0, 5), "04:30", ""): "05:00", ((0, 7), "06:00", "nonsense"): "06:00"}
+      and _ah_ph.chan(_ah_s2) == [(f"(a reading is on its way — in your chat with {_al_FN})", _ah_m2)],
+      (_ah_ph.chan(), _ah_rels, _ah_bl[:300]))
+check("alert hold (0.16): the plain forms of a span — 3 hours, 2 hours 40 minutes, 50 minutes, 1 hour, 1 minute (never "
+      "less)",
+      [_al_ba.dur_said(x_) for x_ in (3 * 3600, 2 * 3600 + 2400 + 59, 3000, 3600, 61, 0, -5)]
+      == ["3 hours", "2 hours 40 minutes", "50 minutes", "1 hour", "1 minute", "1 minute", "1 minute"])
+check("alert hold (0.16): ALERTS_HOLD_KINDS read as kind tokens — a tuple, a list, a comma or space string; empty, "
+      "None, a number, or any entry the machine line could not carry: nothing held",
+      all((setattr(config, "ALERTS_HOLD_KINDS", v_) or True) and sorted(_al_ba.hold_kinds()) == w_ for v_, w_ in (
+          (("BRK",), ["BRK"]), (["BRK", "PB"], ["BRK", "PB"]), ("BRK, PB", ["BRK", "PB"]), ("BRK PB", ["BRK", "PB"]),
+          ((), []), ("", []), (None, []), (5, []), (("BR K",), []), (("BRK", 5), []), (("BRÉ",), []),
+          (("ABCDEFGHIJKLM",), []), (b"BRK", []))))
+config.ALERTS_HOLD_KINDS = ("BRK",)
+_al_ba._SAID_ONCE.discard("local-knob")
+
+# off, absent, or not readable: the desk as it was — the same scripted alerts give the same channel, phone, requests,
+# bells, journal, copies, /alerts and console, byte for byte (the unreadable time said once in the book's log, no more)
+
+
+def _ah_script(variant):
+    _ah_b_, _ah_ph_ = _ah_setup()
+    _ah_ph_.mid = 90000  # the same message ids on every run
+    for k_ in ("ALERTS_HOLD_KINDS", "ALERTS_HOLD_UNTIL"):
+        config.__dict__.pop(k_, None)
+    variant(config)
+    _ah_said0 = len(_AL_SAID)
+    ollama_client.chat = br_ = _AlBrain([_al_words("One: for, against, my view."), _al_words("Two: for, against, my view."),
+                                         _al_words("This is a test: for, against, my view."), _al_words("Evening.")])
+    out_ = []
+    for (h_, m_, d_), what_ in (
+            ((12, 0, 0), ("BRK", "NASDAQ:ABCD", None, None)), ((12, 5, 0), ("PB", "NYSE:EFGH", None, None)),
+            ((3, 0, 1), ("BRK", "NASDAQ:ABCD", None, None)), ((3, 1, 1), ("PB,BRK", "NYSE:EFGH", None, None)),
+            ((3, 2, 1), ("BRK", "NYSE:EFGH", "1", None)), ((3, 3, 1), ("BRK", "NYSE:NOPE", None, None)),
+            ((6, 0, 1), None), ((11, 30, 1), ("BRK", "NYSE:EFGH", None, _ah_T(3, 0, d=1))),
+            ((12, 0, 1), ("TEST", "NYSE:EFGH", "1", None)), ((12, 10, 1), ("BRK", "NASDAQ:ABCD", None, None))):
+        _ah_at(h_, m_, 0, d=d_)
+        if what_ is not None:
+            _ah_post(_ah_ph_, kind=what_[0], sym=what_[1], test=what_[2], date=what_[3])
+        else:
+            _ah_ph_.put("Good morning.")
+        _al_poll(_ah_b_)
+        _al_poll(_ah_b_)
+        out_.append(_al_ba.status())
+    jr_ = (_al_dir / "alerts.jsonl").read_bytes().decode("utf-8")
+    return {"sends": _ah_ph_.sends, "requests": [_al_re.sub(r"\d", "#", x_) for x_ in br_.sent], "bells": _ah_bells(_ah_b_),
+            "history": [(t_.get("role"), t_.get("content")) for t_ in _ah_b_.history], "journal": jr_, "status": out_,
+            "copies": [_al_ba.day_text(_AH_D0), _al_ba.day_text(_AH_D1), _ah_file(_AH_D0), _ah_file(_AH_D1)],
+            "console": [_al_re.sub(r"\b\d{5,}\b", "#", x_) for x_ in _AL_SAID[_ah_said0:]],
+            "log": [x_ for x_ in _AH_LOG if "ALERTS_HOLD_UNTIL" not in x_],
+            "log_hold": sum("ALERTS_HOLD_UNTIL isn't a time" in x_ for x_ in _AH_LOG)}
+
+
+_ah_id = {}
+for _ah_lab, _ah_var in (("absent", lambda c_: None), ("off", lambda c_: setattr(c_, "ALERTS_HOLD_KINDS", ())),
+                         ("off, a time set", lambda c_: (setattr(c_, "ALERTS_HOLD_KINDS", ()),
+                                                         setattr(c_, "ALERTS_HOLD_UNTIL", "06:00"))),
+                         ("kinds unreadable", lambda c_: (setattr(c_, "ALERTS_HOLD_KINDS", ("BR K",)),
+                                                          setattr(c_, "ALERTS_HOLD_UNTIL", "06:00"))),
+                         ("time unreadable", lambda c_: (setattr(c_, "ALERTS_HOLD_KINDS", ("BRK",)),
+                                                         setattr(c_, "ALERTS_HOLD_UNTIL", "6am"))),
+                         ("a kind no alert carries", lambda c_: (setattr(c_, "ALERTS_HOLD_KINDS", ("ZZZ",)),
+                                                                 setattr(c_, "ALERTS_HOLD_UNTIL", "06:00"))),
+                         ("on", lambda c_: (setattr(c_, "ALERTS_HOLD_KINDS", ("BRK",)),
+                                            setattr(c_, "ALERTS_HOLD_UNTIL", "06:00")))):
+    _ah_id[_ah_lab] = _ah_script(_ah_var)
+_ah_diff = {k_: [f_ for f_ in _ah_id["absent"] if f_ != "log_hold" and _ah_id[k_][f_] != _ah_id["absent"][f_]]
+            for k_ in _ah_id}
+check("alert hold (0.16): off, absent, a time with no kinds, kinds not readable, a time not readable, a kind no alert "
+      "carries — the same scripted alerts (in the hours, at night, a mixed kind, a test, a name not known, posted at "
+      "night and taken late, TEST, the keeper's message, /alerts) give the same channel lines, phone, requests, bells, "
+      "visit, journal, copies, /alerts and console, byte for byte; the unreadable time said once in the book's log; on, "
+      "they differ",
+      all(not v_ for k_, v_ in _ah_diff.items() if k_ != "on") and _ah_diff["on"]
+      and [_ah_id[k_]["log_hold"] for k_ in _ah_id] == [0, 0, 0, 0, 1, 0, 0]
+      and ("(no reading — outside the reading hours)", ) == tuple(
+          t_["text"] for t_ in _ah_id["off"]["sends"] if t_["reply_to"] == 90003)
+      and any(t_["text"] == "(no reading — it reached the house 510 minutes late)" for t_ in _ah_id["off"]["sends"]),
+      ({k_: v_ for k_, v_ in _ah_diff.items()}, [t_["text"] for t_ in _ah_id["off"]["sends"]]))
+check("alert hold (0.16): the knobs ship off (ALERTS_HOLD_KINDS = (), ALERTS_HOLD_UNTIL \"06:00\"), on the panel with "
+      "help; README and CHANGELOG say it",
+      _al_ALERTS_DEFAULTS.get("ALERTS_HOLD_KINDS") == () and _al_ALERTS_DEFAULTS.get("ALERTS_HOLD_UNTIL") == "06:00"
+      and all(k_ in _al_panel.TABS["Their days"] for k_ in ("ALERTS_HOLD_KINDS", "ALERTS_HOLD_UNTIL"))
+      and "quiet hours" in _al_panel._HELP.get("ALERTS_HOLD_KINDS", "") and "HH:MM" in _al_panel._HELP.get("ALERTS_HOLD_UNTIL", "")
+      and "ALERTS_HOLD_KINDS" in (Path(config.ROOT) / "README.md").read_text(encoding="utf-8")
+      and "ALERTS_HOLD_KINDS" in (Path(config.ROOT) / "CHANGELOG.md").read_text(encoding="utf-8"))
+
+# the suite's clock put back
+_al_tg.time, _al_ba.time, _al_ba.now, _al_pf._log = _ah_real[:4]
+if _ah_real[4] is _AL_MISSING:
+    config.__dict__.pop("TELEGRAM_IDLE_NEW_MIN", None)
+else:
+    config.TELEGRAM_IDLE_NEW_MIN = _ah_real[4]
+config.TELEGRAM_QUIET_HOURS = (6, 6)
+_al_ba._HELD.update(sig=None, next=None)
 
 # put back
 ollama_client.chat, memory.search, _al_pf._http_get, _al_tg._say, _al_pp.turn_guest = _al_stubs

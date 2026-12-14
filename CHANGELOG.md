@@ -172,6 +172,29 @@ tagged on its own: the first tag after the rename is v0.13.)
   what was decided, and that a reading was written — its words only with `ALERTS_COPY_READINGS` (off). The Discord
   bridge is untouched (the road is Telegram's). Off or absent: `getUpdates` asks for exactly what it asked before, and
   `/help`, the tool definitions, every request and the export's README are as before.
+- **The alert desk can hold an alert till morning** (`ALERTS_HOLD_KINDS` (), off; `ALERTS_HOLD_UNTIL` "06:00"): an alert
+  of one of the chosen kinds (kind tokens as the machine line carries them: `("BRK",)`, a list, or "BRK, PB"; a mixed
+  kind with one of them in it counts; `kind=TEST` never, a `test=1` alert like a real one) that comes outside the reading
+  hours or in the house's quiet hours is held instead of let go: the channel gets "(held — it came outside the reading
+  hours; the reading comes at HH:MM)", the friend gets nothing yet, and the decision is journalled with its release —
+  the first minute that is `ALERTS_HOLD_UNTIL` by this computer's clock or inside the reading hours, whichever comes
+  first, never inside the quiet hours (with no reading window set, only the quiet hours hold an alert, and it comes at
+  their end). Held alerts are found from the journal at each poll, so a restart loses none and the stash never doubles
+  one. At its time the alert is decided again (a guest, `/alerts off`, a name not known, the keeper's `/quiet`, a game,
+  the name's quiet, the day's count — not the lateness, not the hours) and read with its own bell: "…came in at HH:MM, outside the
+  reading hours, and was held for you until now…", the line under the alert "· reached the house at HH:MM · held 3
+  hours)", and one sentence of the ask changed ("The alert is 3 hours old: say in your first words that it was held and
+  when it came, and remember the chart has moved on since."); the channel's line adds "; held since HH:MM". A wake or a
+  keeper's turn in flight holds it with no lateness bound, and an ordinary alert behind it keeps its own rule; an alert
+  posted at night and taken later in the hours is read at once the same way. Twelve hours past its time unreleased (the
+  house was away), or with a release the journal can't read, it is let go: "(no reading — it was held, and the house
+  was away when its time came)". The release's decision is journalled first and nothing is said or read for it until
+  it lands (tried about once a minute; one console line); started once in a process, never twice; a held decision that
+  can't be journalled at the taking takes the tripped road. The release's lines are journalled on the day they are
+  written (the day's count) with the alert's own day beside them; `/alerts` shows "held — the reading comes at HH:MM";
+  the day's copy keeps a held alert's whole story under the day it came, the release's day one line pointing there. The
+  Discord bridge is untouched. Off, absent or not readable (a kind the machine line couldn't carry, a time that isn't
+  HH:MM — said once in the book's log): every alert, line, request, journal line, copy and console line as before.
 - **A cut call's sign-off row mended, not refused** (`CALL_ROW_MEND`, off): a journal entry, a piece's new part or a
   thread note often ends in a sign-off — a run of emoji at the end of the text — and the model can run on past it,
   dealing emoji until the stream watcher cuts the call (a cascade past `EMOJI_CASCADE_RUN`, the row dealt again

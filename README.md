@@ -2619,7 +2619,15 @@ hours (`ALERTS_HOURS_NY`, `ALERTS_DAYS`, `ALERTS_HOURS_LOCAL`; empty: any
 time), the friend writes a short reading (the case for, the case against,
 their own view) that reaches your chat; the house answers each alert in the
 channel in one line, never with anything of the book. `ALERTS_KIND_WORDS`
-gives your kinds their words on the friend's bell. A guest never sees an
+gives your kinds their words on the friend's bell. With `ALERTS_HOLD_KINDS`
+(off by default, e.g. `("BRK",)`), an alert of those kinds that comes outside
+the reading hours or in the quiet hours is held instead of let go: one line
+in the channel says when the reading comes, and the friend reads it at
+`ALERTS_HOLD_UNTIL` ("06:00", this computer's clock) or when the hours open,
+whichever comes first — never in the quiet hours — told that it was held and
+when it came. Held alerts live in the journal, so a restart loses none; one
+the house was away for more than 12 hours past its time is let go, said in
+the channel. A guest never sees an
 alert or a reading. `/alerts` shows the day; `/alerts off` and `/alerts on`. A holding is valued at
 its last trade when that is newer than its last close (said, the close beside
 it), everywhere alike. Records are never deleted — ✏️ Fix strikes one

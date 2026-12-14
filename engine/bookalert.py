@@ -62,7 +62,13 @@ WHY = {
     "hold": "your quiet is on",  # the keeper's /quiet
     "playing": "a game or a trip is running",  # the game guard, an open game, a trip
     "ceiling_test": "today's {n} test readings are used",  # TEST alerts' own ceiling
+    "held": "it came outside the reading hours; the reading comes at {hm}",  # ALERTS_HOLD_KINDS
+    "stale": "it was held, and the house was away when its time came",  # a held alert let go
 }
+# a held alert's lines in the channel (the keeper's only; the friend never sees them)
+HELD_LINE = "(held — {why})"
+COMING_HELD = "(a reading is on its way — in your chat with {friend}; held since {since})"
+STALE_S = 12 * 3600  # a held alert whose release passed this long ago unreleased is let go
 # the view a guest's requests get of an alert turn (ALERTS_GUEST_SCRUB): the stored history is never changed
 VEIL_BELL = "(an alert's bell was here — set aside while a guest is seated, as the book's answers are)"
 VEIL_TOOL = "(set aside while a guest is seated)"
@@ -397,6 +403,145 @@ def _in_ny_hours(ts: float) -> bool:
     return mins < b and (t.weekday() - 1) % 7 in days
 
 
+# ---- holding an alert till morning -----------------------------------------------------------------------------------
+# ALERTS_HOLD_KINDS — the kinds held when they come outside the reading hours (or in the house's quiet hours);
+# ALERTS_HOLD_UNTIL — this computer's clock, HH:MM. A held alert is read at the first minute at or after its taking that
+# is ALERTS_HOLD_UNTIL, or inside the reading hours — whichever comes first — and never inside the house's quiet hours
+# (worked out once, at the taking, and journalled). Empty, absent or not readable: nothing is ever held, and the desk is
+# as it was.
+_HHMM = re.compile(r"\s*([01]\d|2[0-3]):([0-5]\d)\s*")
+_KIND_ONE = re.compile(r"[A-Za-z0-9_]{1,12}", re.ASCII)
+
+
+def hold_kinds() -> frozenset:
+    """ALERTS_HOLD_KINDS as kind tokens (a tuple, a list, or a comma/space string); empty when absent, empty, or any of it
+    is not a kind token the machine line could carry."""
+    raw = getattr(config, "ALERTS_HOLD_KINDS", ())
+    if raw is None or isinstance(raw, (bool, int, float, bytes)):
+        return frozenset()
+    if isinstance(raw, str):
+        raw = [x for x in re.split(r"[,\s]+", raw) if x]
+    try:
+        got = [x.strip() if isinstance(x, str) else None for x in raw]
+    except TypeError:
+        return frozenset()
+    if not got or any(x is None or not _KIND_ONE.fullmatch(x) for x in got):
+        return frozenset()
+    return frozenset(got)
+
+
+def hold_until(quiet: bool = False) -> int | None:
+    """ALERTS_HOLD_UNTIL as a minute of the day; None (and said once in the book's log) when it isn't HH:MM. quiet: not
+    said — the poll's own look; it is said when an alert of a held kind is decided, as the hours knobs are."""
+    raw = getattr(config, "ALERTS_HOLD_UNTIL", None)
+    m = _HHMM.fullmatch(raw) if isinstance(raw, str) else None
+    if not m:
+        if not quiet:
+            _log_once("hold-knob", "ALERTS_HOLD_UNTIL isn't a time (HH:MM) — no alert is held until it is")
+        return None
+    return int(m.group(1)) * 60 + int(m.group(2))
+
+
+def holding(quiet: bool = False) -> tuple[frozenset, int] | None:
+    """(the kinds, the minute) when holding is on; else None."""
+    kinds = hold_kinds()
+    if not kinds:
+        return None
+    until = hold_until(quiet)
+    if until is None:
+        return None
+    return kinds, until
+
+
+def is_hold_kind(a: dict) -> bool:
+    """Holding on, and any of the alert's kinds held (a TEST alert by kind=TEST never; a test=1 one like a real one)."""
+    if not isinstance(a, dict) or a.get("kind") == "TEST":
+        return False
+    kinds = hold_kinds()  # the time knob read (and an unreadable one said) only for an alert of a held kind
+    if not kinds or not any(k in kinds for k in a.get("kinds") or []):
+        return False
+    return hold_until() is not None
+
+
+def _quiet_at(ts: float) -> bool:
+    """The house's quiet hours (TELEGRAM_QUIET_HOURS, the Telegram bridge's own test) at that moment. Never raises."""
+    try:
+        import telegram
+        return bool(telegram.Bridge.quiet_now(datetime.fromtimestamp(float(ts))))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def release_at(taken: float) -> float:
+    """The first minute at or after the taking that is ALERTS_HOLD_UNTIL on this computer's clock, or inside the reading
+    hours — whichever comes first — and outside the house's quiet hours. With no reading window at all every minute is
+    inside the hours, so an alert held for the quiet hours comes at their end. Never more than 24 hours ahead: when no
+    minute of the day qualifies (the hold time inside the quiet hours and the windows unreadable), the next
+    ALERTS_HOLD_UNTIL itself. (Holding off: the taking itself.)"""
+    h = holding()
+    if not h:
+        return float(taken)
+    t = datetime.fromtimestamp(float(taken))
+    start = t.replace(second=0, microsecond=0)
+    if start < t:
+        start += timedelta(minutes=1)
+    ts = start.timestamp()
+    end = float(taken) + 86400
+    first_hold = None
+    while ts <= end:
+        lt = datetime.fromtimestamp(ts)
+        at_hold = lt.hour * 60 + lt.minute == h[1]
+        if at_hold and first_hold is None:
+            first_hold = ts
+        if (at_hold or in_hours(ts)) and not _quiet_at(ts):
+            return ts
+        ts += 60
+    return first_hold if first_hold is not None else end
+
+
+def _ok_ts(v) -> bool:
+    """A time read from the journal that this computer's clock can show: a finite number of seconds after 1970 and
+    before the year 3000 (Windows refuses a negative or a huge one)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) and 0 < v < 3.2e10
+
+
+def _dt(v) -> datetime | None:
+    """A journal's time as a datetime; None when it can't be one. Never raises."""
+    try:
+        return datetime.fromtimestamp(float(v)) if _ok_ts(v) else None
+    except (OverflowError, OSError, ValueError, TypeError):
+        return None
+
+
+def hm_said(ts: float, today=None) -> str:
+    """HH:MM, with the day's label before it when that day is earlier than today (a date)."""
+    import bookdesk
+    t = _dt(ts) or now()
+    if today is not None and t.date() < today:
+        return f"{bookdesk.day_label(t)} {t:%H:%M}"
+    return f"{t:%H:%M}"
+
+
+def dur_said(secs: float) -> str:
+    """A span in plain words: "3 hours", "2 hours 40 minutes", "50 minutes" (at least "1 minute")."""
+    m = max(1, int(max(0.0, float(secs)) // 60))
+    h, m = divmod(m, 60)
+    hs = f"{h} hour" + ("s" if h != 1 else "") if h else ""
+    ms = f"{m} minute" + ("s" if m != 1 else "") if m else ""
+    return " ".join(x for x in (hs, ms) if x)
+
+
+def held_line(release: float, test: bool) -> str:
+    """The channel's line at the taking of a held alert."""
+    return HELD_LINE.format(why=WHY["held"].format(hm=f"{datetime.fromtimestamp(float(release)):%H:%M}")) + (
+        TEST_TAIL if test else "")
+
+
+def coming_held(came: float, test: bool, today=None) -> str:
+    """The channel's line at the release when the friend reads it."""
+    return COMING_HELD.format(friend=_friend(), since=hm_said(came, today)) + (TEST_TAIL if test else "")
+
+
 # ---- the journal -----------------------------------------------------------------------------------------------------
 _CACHE: dict = {"sig": None, "list": [], "last_t": 0.0}  # the journal as last read or written by this process
 _TORN = [False]  # a line that did not parse was said once in the console
@@ -485,6 +630,8 @@ def _append(e: dict) -> bool:
             else:
                 _CACHE["sig"] = None  # another hand wrote too, or it isn't what was meant: read from disk next
         _copy(str(e.get("day") or ""))
+        if e.get("alert_day"):  # a held alert's later line: the day it came is refreshed too
+            _copy(str(e.get("alert_day") or ""))
         return True
     except (pf.BookBusy, OSError):
         return False
@@ -555,6 +702,89 @@ def last_read_of(ticker: str, test: bool = False, es: list | None = None) -> flo
     names = {x.upper() for x in _forms(ticker)}
     ts = [_wall(e) for e in _readings(es) if bool(e.get("test")) == test and str(e.get("book") or "").upper() in names]
     return max(ts) if ts else None
+
+
+_WHY_HELD = re.compile(rb'"why"\s*:\s*"held"')  # a held decision's mark, looked for before any parse
+_HELD: dict = {"sig": None, "next": None}  # the journal as last looked at for held alerts: none due before "next"
+
+
+def held_due(now_ts: float, es: list | None = None) -> list[dict]:
+    """The held alerts to release now, found from the journal (a restart loses none): an alert whose newest "decision" /
+    "reading" / "failed" line is a decision with why "held", its release time come, from this channel. Each rebuilt from
+    its own "alert" line as the job the bridge runs ({"held": True, "release": …}). A release the journal can't give as a
+    time ("damaged": True) is due at once, to be let go. Holding off: nothing, and the journal is not read (an alert
+    already held when the knob is turned off stays unread). Holding on: a file's stat a poll while the journal hasn't
+    changed and nothing is due. Never raises."""
+    try:
+        if holding(quiet=True) is None or not wants_posts():
+            return []
+        sig = None
+        if es is None:
+            sig = _sig()
+            if sig is None:
+                return []
+            if sig == _HELD["sig"] and (_HELD["next"] is None or float(now_ts) < _HELD["next"]):
+                return []
+            try:  # a journal with no held alert in it is never parsed at a poll (nor its torn lines said), nor read again
+                # when this process already holds it as it is
+                if sig == _CACHE["sig"]:
+                    none = not any(e.get("type") == "decision" and e.get("why") == "held" for e in _CACHE["list"])
+                else:
+                    none = not _WHY_HELD.search((pf.folder() / JOURNAL).read_bytes())
+                if none:
+                    _HELD.update(sig=sig, next=None)
+                    return []
+            except OSError:
+                return []
+            es = entries()
+        cid_now = channel_id()
+        first: dict = {}
+        last: dict = {}
+        for e in es:
+            k = str(e.get("id") or "")
+            if e.get("type") == "alert":
+                first.setdefault(k, e)
+            elif e.get("type") in ("decision", "reading", "failed"):
+                last[k] = e
+        out, nxt = [], None
+        for k, d in last.items():
+            if d.get("type") != "decision" or d.get("why") != "held":
+                continue
+            rel = d.get("release")
+            damaged = not _ok_ts(rel) or abs(float(rel) - _wall(d)) > 2 * 86400
+            when = 0.0 if damaged else float(rel)
+            nxt = when if nxt is None else min(nxt, when)
+            if float(now_ts) < when:
+                continue
+            al = first.get(k)
+            if al is None or al.get("unreadable"):
+                continue
+            try:
+                c, _, m = k.rpartition(":")
+                cid, mid = int(c), al.get("msg") if al.get("msg") is not None else int(m)
+                if cid != cid_now or not cid:
+                    continue
+                kinds = [str(x) for x in (al.get("kinds") or [])]
+                a = {"kind": str(al.get("kind") or ""), "kinds": kinds, "sym": str(al.get("sym") or ""),
+                     "px": al.get("px"), "px_said": al.get("px_said"), "tf": al.get("tf"),
+                     "t": al.get("t_bar") if _ok_ts(al.get("t_bar")) else None,
+                     "v": al.get("v") or "", "test": bool(al.get("test")), "eye": al.get("eye") or "",
+                     "line": al.get("line") or ""}
+                taken = _wall(al) if _ok_ts(_wall(al)) else (when or float(now_ts))
+                posted = float(al.get("posted")) if _ok_ts(al.get("posted")) else taken
+                job = {"u": {"channel_post": {"chat": {"id": cid}, "message_id": mid}}, "a": a, "aid": k,
+                       "day": str(al.get("day") or ""), "posted": posted, "taken": taken, "how": "", "cid": cid,
+                       "mid": mid, "held": True, "release": None if damaged else float(rel)}
+                if damaged:
+                    job["damaged"] = True
+                out.append((when, len(out), job))
+            except (TypeError, ValueError):
+                continue
+        if sig is not None:
+            _HELD.update(sig=sig, next=nxt)
+        return [j for _r, _i, j in sorted(out, key=lambda x: (x[0], x[1]))]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 # ---- what the friend knows of a name ------------------------------------------------------------------------------------
@@ -679,12 +909,14 @@ def known(ticker: str) -> str:
 
 # ---- a reading or not ------------------------------------------------------------------------------------------------
 def decide(a: dict, posted: float, taken: float, guest: bool, night: bool = False, hold: bool = False,
-           playing: bool = False, es: list | None = None) -> tuple[str, str]:
+           playing: bool = False, es: list | None = None, held: bool = False) -> tuple[str, str]:
     """("", how the friend knows it) — a reading; else (why, the line's words). The first that applies: a guest, paused,
     late, a name not known, outside the hours (night — the house's quiet hours — is "hours" too), the keeper's /quiet, a
     game or a trip, the same name read lately, the day's ceiling. The ceiling and the name's quiet count the readings
     that happened; a TEST alert's count among TEST alerts only (their own quiet, their own ceiling). es: the journal,
-    read once by the caller."""
+    read once by the caller. A hold-kind alert (ALERTS_HOLD_KINDS): not "late" when it was posted outside the reading
+    hours, and "held" (with the time the reading comes) where it would be "hours"; held=True — its release — skips the
+    lateness and the hours altogether."""
     es = es if es is not None else entries()
     book = book_symbol(a["sym"])
     name = resolve(book) if book else ""
@@ -694,13 +926,15 @@ def decide(a: dict, posted: float, taken: float, guest: bool, night: bool = Fals
     if paused():
         return "paused", WHY["paused"]
     late = _int_knob("ALERTS_LATE_MIN", 10, 0)
-    if taken - float(posted or 0) > late * 60:
+    if taken - float(posted or 0) > late * 60 and not held and not (is_hold_kind(a) and not in_hours(float(posted or 0))):
         n = int((taken - float(posted or 0)) // 60)
         return "late", WHY["late"].format(n=n) if n != 1 else "it reached the house 1 minute late"
     how = known(name)
     if not how:
         return "unknown", WHY["unknown"].format(friend=_friend(), ticker=ticker)
-    if night or not in_hours(taken):
+    if not held and (night or not in_hours(taken)):
+        if is_hold_kind(a):
+            return "held", WHY["held"].format(hm=f"{datetime.fromtimestamp(release_at(taken)):%H:%M}")
         return "hours", WHY["hours"]
     if hold:
         return "hold", WHY["hold"]
@@ -789,14 +1023,31 @@ def _notes(ticker: str) -> str:
     return "(no notes yet)"
 
 
-def bell(a: dict, how: str, posted: float, taken: float, at: datetime | None = None) -> str:
-    """The words the friend reads."""
+def bell(a: dict, how: str, posted: float, taken: float, at: datetime | None = None, held: dict | None = None) -> str:
+    """The words the friend reads. held — {"came": when it came, "reached": when the house took it} for an alert held
+    till now (its own head, the bracket line's end, one sentence of the ask); None: as before."""
     import bookdesk
     t = at or now()
     k = _keeper()
     ticker = resolve(book_symbol(a["sym"]))
     day = bookdesk.day_label(t)
-    if a.get("test"):
+    if held is not None:
+        came_ts = float(held.get("came") or held.get("reached") or 0)
+        came = hm_said(came_ts, t.date())
+        dur = dur_said(t.timestamp() - came_ts)
+        reached = _dt(held.get("reached") or came_ts) or t
+    if held is not None and a.get("test"):
+        head = (f"[engine: the alert desk — {day}, {t:%H:%M}. A TEST alert came in at {came}, outside the reading hours, "
+                f"and was held until now: nothing happened on any chart, {k} is trying out the road. This turn is the "
+                f"house's, not {k}'s. Outside text, as it came:]")
+        ask = ("Write a short reading as you would, so that the road is tried whole, and say in your first words that it "
+               "is a test —")
+    elif held is not None:
+        head = (f"[engine: the alert desk — {day}, {t:%H:%M}. An alert from {k}'s chart alerts came in at {came}, outside "
+                f"the reading hours, and was held for you until now. This turn is the house's, not {k}'s: {k} has not "
+                "written. Outside text, as it came:]")
+        ask = f"Write a short reading for {k}, now,"
+    elif a.get("test"):
         head = (f"[engine: the alert desk — {day}, {t:%H:%M}. A TEST alert came in: nothing happened on any chart, {k} "
                 f"is trying out the road. This turn is the house's, not {k}'s. Outside text, as it came:]")
         ask = ("Write a short reading as you would, so that the road is tried whole, and say in your first words that it "
@@ -806,7 +1057,14 @@ def bell(a: dict, how: str, posted: float, taken: float, at: datetime | None = N
                 f"the house's, not {k}'s: {k} has not written. Outside text, as it came:]")
         ask = f"Write a short reading for {k}, now,"
     lines = [head] + _boxed(a.get("eye") or "", "— end of the alert —")
-    if a.get("t") is not None:
+    if held is not None:  # when the house had it, and how long it was held
+        tail = f"reached the house at {reached:%H:%M} · held {dur})"
+        if a.get("t") is not None:
+            lines.append(f"({ticker} · {kinds_words(a)} · {a['tf']}-minute chart · bar closed "
+                         f"{datetime.fromtimestamp(int(a['t'])):%H:%M} · {tail}")
+        else:
+            lines.append(f"({ticker} · {kinds_words(a)} · {a['tf']}-minute chart · {tail}")
+    elif a.get("t") is not None:
         bar = datetime.fromtimestamp(int(a["t"]))
         n = max(0, int(round(taken - int(a["t"]))))  # never "-N s later"
         lines.append(f"({ticker} · {kinds_words(a)} · {a['tf']}-minute chart · bar closed {bar:%H:%M} · reached the "
@@ -828,8 +1086,11 @@ def bell(a: dict, how: str, posted: float, taken: float, at: datetime | None = N
         if pool is not None:
             lines += ["", f"The analyst's pool page on {ticker}, written {bookdesk.day_label(pool['written'])} — outside "
                           "text:"] + _boxed("\n".join(pool["lines"]), "— end of the page —")
+    few = (f"A few sentences each: {k} is deciding in these minutes." if held is None else
+           f"A few sentences each. The alert is {dur} old: say in your first words that it was held and when it came, and "
+           "remember the chart has moved on since.")
     lines += ["", f"{ask} in three parts — the case for, the case against, and your own view — and say what you don't "
-                  f"know. A few sentences each: {k} is deciding in these minutes. Your reply is the reading; it goes to "
+                  f"know. {few} Your reply is the reading; it goes to "
                   f"{k}'s phone as you write it. Nothing needs looking up: what the book has is above. A number you did "
                   f"not get from here or from the tool, you do not know. The decision is {k}'s."]
     return "\n".join(lines)
@@ -895,6 +1156,9 @@ def _decided_words(aid: str, es: list[dict]) -> str:
         return "waiting for its turn"
     if d.get("read"):
         return "a reading"
+    if d.get("why") == "held":  # waiting for its morning
+        t = _dt(d.get("release"))  # a damaged release never trips /alerts
+        return f"held — the reading comes at {t:%H:%M}" if t is not None else "held"
     return f"no reading — {d.get('said') or 'not read'}"
 
 
@@ -946,14 +1210,20 @@ def _status() -> str:
 # ---- the copies ------------------------------------------------------------------------------------------------------
 def day_text(day: str, es: list[dict] | None = None) -> str | None:
     """The day's alerts as copied out: each alert (when it reached Telegram and the house, its words, its line), what was
-    decided and why, and — with ALERTS_COPY_READINGS — the friend's reading whole (else only that one was written)."""
+    decided and why, and — with ALERTS_COPY_READINGS — the friend's reading whole (else only that one was written). A
+    held alert's whole story stands under the day it came (its later lines carry that day as alert_day); the day it was
+    released carries one line pointing there."""
     import bookdesk
-    es = [e for e in (es if es is not None else entries()) if e.get("day") == day]
-    alerts = [e for e in es if e.get("type") == "alert"]
-    if not alerts:
+    full = es if es is not None else entries()
+    es = [e for e in full if e.get("day") == day or (e.get("alert_day") and e.get("alert_day") == day)]
+    alerts = [e for e in es if e.get("type") == "alert" and e.get("day") == day]
+    pointers = _pointers(day, full)
+    if not alerts and not pointers:
         return None
     out = [f"The alert desk — {bookdesk.day_label(day)}", ""]
     for a in alerts:
+        while pointers and pointers[0][0] < _wall(a):  # a held alert released this day, in its place by time
+            out += [pointers.pop(0)[1], ""]
         aid = a.get("id")
         took = datetime.fromtimestamp(_wall(a))
         came = datetime.fromtimestamp(float(a.get("posted") or 0)) if a.get("posted") else None
@@ -971,22 +1241,68 @@ def day_text(day: str, es: list[dict] | None = None) -> str | None:
         for e in es:
             if e.get("id") != aid:
                 continue
-            if e.get("type") == "decision":
+            if e.get("type") == "decision" and e.get("held"):  # decided at its release
+                at = _when(e, day)
+                out.append(f"  decided at {at}: a reading" if e.get("read") else
+                           f"  decided at {at}: no reading — {e.get('said')}")
+            elif e.get("type") == "decision" and e.get("why") == "held":
+                out.append(f"  decided: held — {e.get('said')}")
+            elif e.get("type") == "decision":
                 out.append("  decided: a reading" if e.get("read") else f"  decided: no reading — {e.get('said')}")
             elif e.get("type") == "failed":
                 out.append("  the house tripped on it" if e.get("tripped") else f"  {ENDED} — {e.get('why')}")
             elif e.get("type") == "reading":
-                at = datetime.fromtimestamp(_wall(e))
+                at = f"{datetime.fromtimestamp(_wall(e)):%H:%M}"
+                if e.get("alert_day"):  # a held alert read on a later day: that day's label before the time
+                    at = _when(e, day)
                 if not getattr(config, "ALERTS_COPY_READINGS", False):  # that it was written, never what
-                    out.append(f"  the reading ({at:%H:%M}): written — it went to the keeper's chat with {_friend()}, "
+                    out.append(f"  the reading ({at}): written — it went to the keeper's chat with {_friend()}, "
                                "and is not copied here")
                     continue
-                out.append(f"  the reading ({at:%H:%M}):")
+                out.append(f"  the reading ({at}):")
                 out += [f"    {x}" for x in str(e.get("text") or "").split("\n")]
                 if e.get("figures"):
                     out.append(f"    ({bookdesk.figures_line(e['figures'])})")
         out.append("")
+    for _w, line in pointers:
+        out += [line, ""]
     return "\n".join(out).rstrip("\n")
+
+
+def _when(e: dict, day: str) -> str:
+    """A line's time: HH:MM on the copy's own day, else that day's label before it."""
+    import bookdesk
+    t = _dt(_wall(e)) or now()
+    if str(e.get("day") or "") == day:
+        return f"{t:%H:%M}"
+    return f"{bookdesk.day_label(t)} {t:%H:%M}"
+
+
+def _pointers(day: str, full: list[dict]) -> list[tuple[float, str]]:
+    """The held alerts released on this day that came on an earlier one: [(when, the line)], by time."""
+    import bookdesk
+    if not any(e.get("alert_day") for e in full):
+        return []
+    first: dict = {}
+    for e in full:
+        if e.get("type") == "alert":
+            first.setdefault(str(e.get("id") or ""), e)
+    seen, out = set(), []
+    for e in full:
+        k = str(e.get("id") or "")
+        if e.get("day") != day or not e.get("alert_day") or e.get("alert_day") == day or k in seen:
+            continue
+        if e.get("type") != "decision":
+            continue
+        a = first.get(k)
+        if a is None:
+            continue
+        seen.add(k)
+        came = _dt(a.get("posted")) or _dt(_wall(a)) or now()
+        rel = _dt(_wall(e)) or now()
+        out.append((_wall(e), f"{rel:%H:%M} — {a.get('book') or '(not a book name)'} ({a.get('sym')}) · {kinds_words(a)} · "
+                              f"held since {bookdesk.day_label(came)} {came:%H:%M}; its story is in that day's copy"))
+    return sorted(out, key=lambda x: x[0])
 
 
 def _copy(day: str) -> None:

@@ -2338,6 +2338,16 @@ PORTFOLIO_EXPORT_DIR = ""
 # ALERTS_GUEST_SCRUB: while a guest is seated, every request shows the alert turns set aside (the stored visit is not
 # changed). ALERTS_COPY_READINGS: with PORTFOLIO_EXPORT, the day's copy (alerts/YYYY-MM-DD.txt) carries the friend's
 # reading whole; False — only that a reading was written, and when.
+# ALERTS_HOLD_KINDS / ALERTS_HOLD_UNTIL: an alert of one of these kinds (kind tokens as the machine line carries them:
+# ("BRK",), ["BRK", "PB"] or "BRK, PB") that comes outside the reading hours — or in the house's quiet hours
+# (TELEGRAM_QUIET_HOURS) — is held, not let go: one line in the channel says when the reading comes, and the friend
+# reads it at the first minute that is ALERTS_HOLD_UNTIL by this computer's clock (HH:MM) or inside the reading hours,
+# whichever comes first, never inside the quiet hours; their bell says it was held and when it came. With no reading
+# window set every minute is inside the hours, so only the quiet hours hold an alert, and it comes at their end. Held
+# alerts are kept in the journal, so a restart loses none; one the house was away for more than 12 hours past its time
+# is let go, said in the channel. () — empty, absent or not readable (a kind the machine line could not carry, a time
+# that isn't HH:MM): nothing is ever held, as before — and nothing is released either: an alert already held when the
+# knob is emptied stays unread.
 ALERTS_ON = False
 ALERTS_CHANNEL_ID = 0
 ALERTS_READ_FOR = ("held", "watched", "research", "pool")
@@ -2356,6 +2366,8 @@ ALERTS_KIND_WORDS = {}
 ALERTS_EXCHANGES = {}
 ALERTS_GUEST_SCRUB = True
 ALERTS_COPY_READINGS = False
+ALERTS_HOLD_KINDS = ()
+ALERTS_HOLD_UNTIL = "06:00"
 PORTFOLIO_BRIEF_MOVE = 0.03
 PORTFOLIO_BRIEF_NEWS = False
 PORTFOLIO_BRIEF_NEWS_MAX = 2
