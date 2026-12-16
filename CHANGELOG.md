@@ -195,6 +195,25 @@ tagged on its own: the first tag after the rename is v0.13.)
   the day's copy keeps a held alert's whole story under the day it came, the release's day one line pointing there. The
   Discord bridge is untouched. Off, absent or not readable (a kind the machine line couldn't carry, a time that isn't
   HH:MM — said once in the book's log): every alert, line, request, journal line, copy and console line as before.
+- **The alert desk keeps quiet at night and gives one morning line** (`ALERTS_NIGHT` "", off; `ALERTS_MORNING_LINE`
+  False): inside `ALERTS_NIGHT` ("HH:MM-HH:MM" by this computer's clock, crossing midnight or not; its end minute is the
+  first one outside it) every line the engine posts into the alerts channel — the replies to an alert, the held line,
+  the let-go line, the tripped line — carries Telegram's `disable_notification`; outside it the call is exactly as
+  before. The alert service's own posts are not the engine's: to silence those, the service sets the flag in its own
+  request. With `ALERTS_MORNING_LINE`, at the night's end one post with sound, not a reply: "Overnight (22:00–06:00): 3
+  alerts." ("In the quiet hours (01:00–05:00): …" for a window that does not cross midnight), then a line an alert in
+  the order they came — the post's time, "(test)", the name and price as the alert gave them, the kinds in words
+  (`ALERTS_KIND_WORDS`) and what the desk did in its own words ("Held: the reading comes at 06:00.", "No reading: outside
+  the reading hours.", "an alert that could not be read — no reading.") — nothing of the book; under 3,500 characters,
+  the newest lines kept whole ("… and N earlier ones (they stand above in this channel)."). Nothing came: no post. It
+  goes before the night's held alerts are released; it is journalled first (a `morning` line in alerts.jsonl), so a
+  restart never sends it twice; the bridge away at the night's end: sent up to six hours late, then skipped
+  (journalled); a journal that can't be written: tried again each minute, given up at six hours with one console line;
+  a post that fails is journalled `not_sent` and never tried again (said in `/alerts` and the day's copy). Nothing of
+  it reaches the friend: no turn, no bell, nothing in the visit or a request. `/alerts` shows the night and whether the
+  morning line is on; the day's copy notes that the morning line went and how many alerts it named. The Discord bridge
+  is untouched (the alert desk is Telegram's). Off, absent or not two times (said once in the book's log): every call
+  to Telegram and every journal line as before.
 - **A cut call's sign-off row mended, not refused** (`CALL_ROW_MEND`, off): a journal entry, a piece's new part or a
   thread note often ends in a sign-off — a run of emoji at the end of the text — and the model can run on past it,
   dealing emoji until the stream watcher cuts the call (a cascade past `EMOJI_CASCADE_RUN`, the row dealt again

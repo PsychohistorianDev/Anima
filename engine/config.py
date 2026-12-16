@@ -2363,6 +2363,16 @@ PORTFOLIO_EXPORT_DIR = ""
 # is let go, said in the channel. () — empty, absent or not readable (a kind the machine line could not carry, a time
 # that isn't HH:MM): nothing is ever held, as before — and nothing is released either: an alert already held when the
 # knob is emptied stays unread.
+# ALERTS_NIGHT / ALERTS_MORNING_LINE: inside ALERTS_NIGHT (this computer's clock, "HH:MM-HH:MM"; it may cross midnight
+# or not, e.g. "22:00-06:00") every line the engine itself posts into the alerts channel goes without sound — Telegram's
+# silent flag; outside it the line is sent as before. The chart-alert service's own posts are not the engine's: to make
+# those silent, the service must set Telegram's disable_notification on its own sendMessage. With ALERTS_MORNING_LINE,
+# at the night's end one post with sound (not a reply) says what came in the night — each alert's time, name, price,
+# its kinds in words (ALERTS_KIND_WORDS) and what the desk did, nothing of the book; nothing came: no post. The bridge
+# away at that minute: sent when it is back, up to six hours late, then skipped. Once a night, across restarts (the
+# journal); a post that fails is not tried again. Turn them on when the alerts may come while you sleep and you want the
+# phone quiet till morning. "", absent or not two times (said once in the book's log): never silent and no morning line,
+# as before; ALERTS_MORNING_LINE False or absent: no morning line (the silence still applies).
 ALERTS_ON = False
 ALERTS_CHANNEL_ID = 0
 ALERTS_READ_FOR = ("held", "watched", "research", "pool")
@@ -2383,6 +2393,8 @@ ALERTS_GUEST_SCRUB = True
 ALERTS_COPY_READINGS = False
 ALERTS_HOLD_KINDS = ()
 ALERTS_HOLD_UNTIL = "06:00"
+ALERTS_NIGHT = ""
+ALERTS_MORNING_LINE = False
 PORTFOLIO_BRIEF_MOVE = 0.03
 PORTFOLIO_BRIEF_NEWS = False
 PORTFOLIO_BRIEF_NEWS_MAX = 2

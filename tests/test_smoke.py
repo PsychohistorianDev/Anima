@@ -31049,7 +31049,8 @@ _AL_MISSING = object()
 _AL_KEYS = ("ALERTS_ON", "ALERTS_CHANNEL_ID", "ALERTS_READ_FOR", "ALERTS_HOURS_NY", "ALERTS_DAYS", "ALERTS_HOURS_LOCAL",
             "ALERTS_READ_MAX_DAY", "ALERTS_NAME_QUIET_MIN", "ALERTS_LATE_MIN", "ALERTS_EYE_CHARS", "ALERTS_PAGE_CHARS",
             "ALERTS_TURN_STEPS", "ALERTS_RESEARCH_DAYS", "ALERTS_POOL_DAYS", "ALERTS_KIND_WORDS", "ALERTS_EXCHANGES",
-            "ALERTS_GUEST_SCRUB", "ALERTS_COPY_READINGS", "ALERTS_HOLD_KINDS", "ALERTS_HOLD_UNTIL")
+            "ALERTS_GUEST_SCRUB", "ALERTS_COPY_READINGS", "ALERTS_HOLD_KINDS", "ALERTS_HOLD_UNTIL", "ALERTS_NIGHT",
+            "ALERTS_MORNING_LINE")
 _al_saved = {k_: getattr(config, k_, _AL_MISSING) for k_ in _AL_KEYS + (
     "PORTFOLIO_ON", "PORTFOLIO_PAPER", "PORTFOLIO_HOME_CURRENCY", "PORTFOLIO_WATCH", "PORTFOLIO_EXPORT",
     "PORTFOLIO_EXPORT_DIR", "PORTFOLIO_GUEST_SCRUB", "PORTFOLIO_ANALYST", "PORTFOLIO_DESK_WAKE", "TELEGRAM_QUIET_HOURS",
@@ -32410,6 +32411,8 @@ def _ah_script(variant):
 
 
 _ah_id = {}
+_ah_since = getattr(config, "SINCE_LINE", _AL_MISSING)  # the request's "since you two last talked" line counts the
+config.SINCE_LINE = False  # house's transcripts by their age on the real clock: not the desk's, and it moved between runs
 for _ah_lab, _ah_var in (("absent", lambda c_: None), ("off", lambda c_: setattr(c_, "ALERTS_HOLD_KINDS", ())),
                          ("off, a time set", lambda c_: (setattr(c_, "ALERTS_HOLD_KINDS", ()),
                                                          setattr(c_, "ALERTS_HOLD_UNTIL", "06:00"))),
@@ -32422,6 +32425,10 @@ for _ah_lab, _ah_var in (("absent", lambda c_: None), ("off", lambda c_: setattr
                          ("on", lambda c_: (setattr(c_, "ALERTS_HOLD_KINDS", ("BRK",)),
                                             setattr(c_, "ALERTS_HOLD_UNTIL", "06:00")))):
     _ah_id[_ah_lab] = _ah_script(_ah_var)
+if _ah_since is _AL_MISSING:
+    config.__dict__.pop("SINCE_LINE", None)
+else:
+    config.SINCE_LINE = _ah_since
 _ah_diff = {k_: [f_ for f_ in _ah_id["absent"] if f_ != "log_hold" and _ah_id[k_][f_] != _ah_id["absent"][f_]]
             for k_ in _ah_id}
 check("alert hold (0.16): off, absent, a time with no kinds, kinds not readable, a time not readable, a kind no alert "
@@ -32442,6 +32449,586 @@ check("alert hold (0.16): the knobs ship off (ALERTS_HOLD_KINDS = (), ALERTS_HOL
       and "quiet hours" in _al_panel._HELP.get("ALERTS_HOLD_KINDS", "") and "HH:MM" in _al_panel._HELP.get("ALERTS_HOLD_UNTIL", "")
       and "ALERTS_HOLD_KINDS" in (Path(config.ROOT) / "README.md").read_text(encoding="utf-8")
       and "ALERTS_HOLD_KINDS" in (Path(config.ROOT) / "CHANGELOG.md").read_text(encoding="utf-8"))
+
+# 14. ALERTS_NIGHT / ALERTS_MORNING_LINE: inside the night every line the engine posts into the alerts channel goes
+# without sound; at its end one post with sound names what came in it. The suite's clock as above (_AH_CLOCK); the phone
+# keeps every call it gets with every argument, so a call with and without disable_notification can be told apart.
+class _AnPhone(_AlPhone):
+    """_AlPhone, every call kept whole (self.calls: (method, its arguments)); fail_post: the channel's post that is no
+    reply (the morning line) refused."""
+    def __init__(self):
+        super().__init__()
+        self.calls, self.fail_post = [], False
+
+    def api(self, method, patience=30, **p):
+        a_ = _al_json.loads(_al_json.dumps(p))
+        if method == "getUpdates" and "timeout" in a_:  # the long poll's wait follows the presence beat, by the real
+            a_["timeout"] = "<wait>"  # clock: not the desk's, and not the same from one run to the next
+        self.calls.append((method, a_))
+        if (method == "sendMessage" and self.fail_post and int(p.get("chat_id") or 0) == _AL_CHAN
+                and p.get("reply_to_message_id") is None):
+            raise OSError("the channel is not reachable")
+        return super().api(method, patience, **p)
+
+    def full(self, n=0, chat=None):
+        """Every sendMessage's arguments from the n-th call on (one chat's only, when given)."""
+        return [a_ for m_, a_ in self.calls[n:] if m_ == "sendMessage" and (chat is None or a_.get("chat_id") == chat)]
+
+
+_AN_Q = {"disable_notification": True}
+
+
+def _an_setup(night="22:00-06:00", morning=True, **kw):
+    _al_on(**dict(dict(ALERTS_HOLD_KINDS=("BRK",), ALERTS_HOLD_UNTIL="06:00", ALERTS_HOURS_LOCAL="09:00-22:00",
+                       ALERTS_NAME_QUIET_MIN=0), **kw))
+    config.ALERTS_NIGHT, config.ALERTS_MORNING_LINE = night, morning
+    config.TELEGRAM_QUIET_HOURS = (6, 6)
+    _al_fresh()
+    _al_ba._HELD.update(sig=None, next=None)
+    for k_ in ("hold-knob", "night-knob"):
+        _al_ba._SAID_ONCE.discard(k_)
+    _AH_WAKE[0] = False
+    _AH_LOG.clear()
+    _ah_at(12, 0)
+    return _ah_bridge(_AnPhone())
+
+
+def _an_reply(text, mid, quiet):
+    return dict({"chat_id": _AL_CHAN, "text": text, "reply_to_message_id": mid}, **(_AN_Q if quiet else {}))
+
+
+def _an_post(ph, h, m=0, s=0, d=0, **kw):
+    _ah_at(h, m, s, d)
+    return _ah_post(ph, **kw)[0]
+
+
+def _an_tick(b_, h, m=0, s=0, d=0):
+    _ah_at(h, m, s, d)
+    _al_poll(b_)
+
+
+def _an_mornings(ph, n=0):
+    return [a_ for a_ in ph.full(n, _AL_CHAN) if a_.get("reply_to_message_id") is None]
+
+
+def _an_jl(kind="morning"):
+    return [e_ for e_ in _al_ba.entries() if e_.get("type") == kind]
+
+
+_AN_NO = f"(no reading — {_al_FN} has nothing on NOPE)"
+_AN_UNREAD_POST = "words for the eye\n#ga1 kind=BRK sym=not-a-symbol px=1 tf=30"
+
+# the knob read: every form; the four boundaries by this computer's clock; a window that does not cross midnight
+_an_b, _an_ph = _an_setup()
+_an_forms = {}
+for _an_raw in ("22:00-06:00", " 22:00 - 06:00 ", "01:00-05:00", "23:59-00:00", "", "   ", None, False, "22-06", "22:00",
+                "25:00-06:00", "22:00-24:00", "22:00-22:00", "10pm-6am", 2200, True, ("22:00", "06:00"), "22:00–06:00"):
+    config.ALERTS_NIGHT = _an_raw
+    _an_forms[repr(_an_raw)] = (_al_ba.night(), _al_ba.silent(_ah_T(23, 0)), _al_ba.morning_on())
+config.__dict__.pop("ALERTS_NIGHT", None)
+_an_forms["absent"] = (_al_ba.night(), _al_ba.silent(_ah_T(23, 0)), _al_ba.morning_on())
+check("alert night (0.16): ALERTS_NIGHT read as two times HH:MM-HH:MM (spaces let be, crossing midnight or not); empty, "
+      "None, False, absent — off and nothing said; any other form — off, said once in the book's log in plain words",
+      _an_forms["'22:00-06:00'"] == _an_forms["' 22:00 - 06:00 '"] == ((1320, 360), _AN_Q, True)
+      and _an_forms["'01:00-05:00'"] == ((60, 300), {}, True) and _an_forms["'23:59-00:00'"][0] == (1439, 0)
+      and all(v_ == (None, {}, False) for k_, v_ in _an_forms.items() if k_ not in (
+          "'22:00-06:00'", "' 22:00 - 06:00 '", "'01:00-05:00'", "'23:59-00:00'"))
+      and _AH_LOG == ["ALERTS_NIGHT isn't two times (HH:MM-HH:MM) — the house's lines in the alerts channel keep their "
+                      "sound, and no morning line is sent, until it is"], (_an_forms, _AH_LOG))
+config.ALERTS_NIGHT = "22:00-06:00"
+_an_bd = {f"{h_:02d}:{m_:02d}:{s_:02d}": _al_ba.silent(_ah_T(h_, m_, s_)) for h_, m_, s_ in (
+    (21, 59, 0), (21, 59, 59), (22, 0, 0), (0, 0, 0), (5, 59, 0), (5, 59, 59), (6, 0, 0), (6, 0, 1))}
+config.ALERTS_NIGHT = "01:00-05:00"
+_an_bd2 = [bool(_al_ba.silent(_ah_T(h_, m_, s_))) for h_, m_, s_ in ((0, 59, 59), (1, 0, 0), (4, 59, 59), (5, 0, 0), (23, 0, 0))]
+_an_ln = (_al_ba.last_night(_ah_T(5, 0, d=1)), _al_ba.last_night(_ah_T(4, 59, d=1)))
+config.ALERTS_NIGHT = "22:00-06:00"
+_an_ln2 = (_al_ba.last_night(_ah_T(6, 0, d=1)), _al_ba.last_night(_ah_T(5, 59, 59, d=1)), _al_ba.last_night(_ah_T(23, 0, d=1)))
+config.ALERTS_MORNING_LINE = False
+_an_mo = [_al_ba.morning_on()]
+for _an_raw in ("yes", 1, None):
+    config.ALERTS_MORNING_LINE = _an_raw
+    _an_mo.append(_al_ba.morning_on())
+config.__dict__.pop("ALERTS_MORNING_LINE", None)
+_an_mo.append(_al_ba.morning_on())
+config.ALERTS_MORNING_LINE = True
+check("alert night (0.16): the four boundaries — 21:59 and 21:59:59 with sound, 22:00 and 05:59:59 without, 06:00 with "
+      "sound again (the end minute is the first one after the night); 01:00-05:00 — inside from 01:00 to 04:59:59 only; "
+      "the newest night at 06:00 is the one that just ended, at 05:59:59 the one before; ALERTS_MORNING_LINE on only when "
+      "it is True (False, \"yes\", 1, None, absent — off)",
+      _an_bd == {"21:59:00": {}, "21:59:59": {}, "22:00:00": _AN_Q, "00:00:00": _AN_Q, "05:59:00": _AN_Q,
+                 "05:59:59": _AN_Q, "06:00:00": {}, "06:00:01": {}}
+      and _an_bd2 == [False, True, True, False, False]
+      and _an_ln == ((_ah_T(1, 0, d=1), _ah_T(5, 0, d=1)), (_ah_T(1, 0), _ah_T(5, 0)))
+      and _an_ln2 == ((_ah_T(22, 0), _ah_T(6, 0, d=1)), (_ah_T(22, 0, d=-1), _ah_T(6, 0)),
+                      (_ah_T(22, 0), _ah_T(6, 0, d=1)))
+      and _an_mo == [False, False, False, False, False], (_an_bd, _an_bd2, _an_ln, _an_ln2, _an_mo))
+
+# the night end to end: every channel line inside it silent, argument by argument; the keeper's chat never flagged; at
+# 06:00 the morning line, then the held alert's release
+_an_b, _an_ph = _an_setup()
+ollama_client.chat = _al_br = _AlBrain([_al_words("Good night, " + _al_K + "."), _al_words(_AH_READ)])
+_an_m = {}
+_an_m["2159"] = _an_post(_an_ph, 21, 59, sym="NYSE:NOPE")
+_al_poll(_an_b)
+_an_m["2200"] = _an_post(_an_ph, 22, 0, sym="NYSE:NOPE")
+_al_poll(_an_b)
+_an_m["2300"] = _an_post(_an_ph, 23, 0)  # a held kind on a held name: held for 06:00
+_al_poll(_an_b)
+_ah_at(23, 30)
+_an_ph.put("Good night.")
+_al_poll(_an_b)
+_ah_at(1, 0, d=1)
+_an_m["0100"] = _an_ph.post(_AN_UNREAD_POST, date=_AH_CLOCK[0])[1]
+_al_poll(_an_b)
+_an_m["0200"] = _an_post(_an_ph, 2, 0, d=1, kind="PB", sym="NYSE:EFGH", test="1")
+_al_poll(_an_b)
+_an_m["0400"] = _an_post(_an_ph, 4, 0, d=1, kind="PB", sym="NYSE:EFGH")
+_an_dec = _al_ba.decide
+
+
+def _an_boom(*a, **k):
+    raise RuntimeError("a fault for the checks")
+
+
+_al_ba.decide = _an_boom
+try:
+    _al_poll(_an_b)
+finally:
+    _al_ba.decide = _an_dec
+_an_m["0559"] = _an_post(_an_ph, 5, 59, d=1, sym="NYSE:NOPE")
+_al_poll(_an_b)
+_an_s0, _an_c0 = len(_an_ph.calls), len(_AL_SAID)
+_an_chan_night = _an_ph.full(0, _AL_CHAN)
+_ah_at(6, 0, 0, d=1)
+_an_m["0600"] = _ah_post(_an_ph, sym="NYSE:NOPE")[0]
+_ah_at(6, 0, 20, d=1)
+_al_poll(_an_b)
+_an_after = _an_ph.full(_an_s0)
+_an_text = "\n".join([
+    "Overnight (22:00–06:00): 6 alerts.",
+    f"22:00 · NOPE at 12.34 — a breakout. No reading: {_al_FN} has nothing on NOPE.",
+    "23:00 · ABCD at 12.34 — a breakout. Held: the reading comes at 06:00.",
+    "01:00 · an alert that could not be read — no reading.",
+    "02:00 (test) · EFGH at 12.34 — a pullback. No reading: outside the reading hours.",
+    "04:00 · EFGH at 12.34 — a pullback. No reading: the house tripped on it.",
+    f"05:59 · NOPE at 12.34 — a breakout. No reading: {_al_FN} has nothing on NOPE."])
+check("alert night (0.16): every line the engine posts into the channel inside the night carries "
+      "disable_notification=True and nothing else new — the reply to a name not known (22:00, 05:59), the held line, the "
+      "unreadable line, a test alert's line, the tripped line; at 21:59 and at 06:00 the call is exactly as before",
+      _an_chan_night == [
+          _an_reply(_AN_NO, _an_m["2159"], False), _an_reply(_AN_NO, _an_m["2200"], True),
+          _an_reply(_AH_HELD("06:00"), _an_m["2300"], True),
+          _an_reply("(the house could not read this alert's last line — no reading)", _an_m["0100"], True),
+          _an_reply("(no reading — outside the reading hours) (test)", _an_m["0200"], True),
+          _an_reply("(no reading — the house tripped on it)", _an_m["0400"], True),
+          _an_reply(_AN_NO, _an_m["0559"], True)]
+      and _an_after[:1] == [_an_reply(_AN_NO, _an_m["0600"], False)], (_an_chan_night, _an_after[:1]))
+check("alert night (0.16): the keeper's own chat is never flagged — the night's answer to the keeper and the held "
+      "alert's reading go as before",
+      [a_["text"] for a_ in _an_ph.full(0, 777)] == ["Good night, " + _al_K + ".", _AH_READ]
+      and not any("disable_notification" in a_ for a_ in _an_ph.full(0, 777)), _an_ph.full(0, 777))
+check("alert night (0.16): at 06:00 the morning line — one post with sound, not a reply, nothing but the chat and its "
+      "words: the night's alerts in the order they came, each its time, name, price, kinds in words and what the desk "
+      "did (held, not read and why, unreadable, the test marked, tripped); the alert of 06:00 itself not in it; then the "
+      "held alert released (its line with sound), then its reading",
+      [a_ for a_ in _an_after if a_.get("chat_id") == _AL_CHAN] == [
+          _an_reply(_AN_NO, _an_m["0600"], False), {"chat_id": _AL_CHAN, "text": _an_text},
+          _an_reply(_AH_COMING(f"{_AH_L0} 23:00"), _an_m["2300"], False)]
+      and [a_["text"] for a_ in _an_after if a_.get("chat_id") == 777] == [_AH_READ]
+      and _an_after.index({"chat_id": _AL_CHAN, "text": _an_text}) < _an_after.index(
+          _an_reply(_AH_COMING(f"{_AH_L0} 23:00"), _an_m["2300"], False)), (_an_after, _an_text))
+check("alert night (0.16): the morning line carries nothing of the book (no holding, no amount, no ledger, no note)",
+      not any(w_ in _an_text for w_ in ("100", "10.00", "ledger", "note", "Abcd Holdings", "held since", "watched")))
+_an_j = _an_jl()
+_an_said = [e_ for e_ in _an_jl("said") if str(e_.get("id")).startswith("morning:")]
+check("alert night (0.16): journalled — one morning line (the night's start and end, the count, the tests, sent) on the "
+      "day the night ended, and what was said in the channel; one console line",
+      len(_an_j) == 1 and _an_j[0].get("night_start") == int(_ah_T(22, 0)) and _an_j[0].get("night_end") == int(_ah_T(6, 0, d=1))
+      and _an_j[0].get("count") == 6 and _an_j[0].get("tests") == 1 and _an_j[0].get("what") == "sent"
+      and _an_j[0].get("day") == _AH_D1 and _an_j[0].get("id") == f"morning:{int(_ah_T(6, 0, d=1))}"
+      and [(e_.get("where"), e_.get("text")) for e_ in _an_said] == [("channel", _an_text)]
+      and _AL_SAID[_an_c0:].count("(the alert desk: the morning line — 6 alert(s) of the night)") == 1, (_an_j, _an_said))
+_an_s1 = len(_an_ph.calls)
+for _an_k in (1, 2, 30):
+    _an_tick(_an_b, 6, _an_k, 0, d=1)
+_an_b2, _ = _ah_bridge(_an_ph)  # a restart: a new bridge, the same journal
+_an_tick(_an_b2, 7, 0, 0, d=1)
+_an_tick(_an_b2, 11, 0, 0, d=1)
+check("alert night (0.16): once a night — the polls after it send nothing; after a restart the journal says it went "
+      "and nothing is sent again",
+      _an_mornings(_an_ph, _an_s1) == [] and len(_an_jl()) == 1 and _an_ph.full(_an_s1, _AL_CHAN) == [],
+      _an_ph.full(_an_s1))
+_an_s2 = len(_an_ph.sends)
+_an_ph.put("/alerts")
+_an_tick(_an_b2, 11, 5, 0, d=1)
+_an_st = (_an_ph.to_keeper(_an_s2) or [""])[0]
+_an_cp = _al_ba.day_text(_AH_D1) or ""
+check("alert night (0.16): /alerts shows the night and that the morning line is on, in its own lines after the reading "
+      "hours; the day's copy notes that the morning line went and how many alerts it named, in its place by time, the "
+      "file on disk the same",
+      "\nand only 09:00-22:00 by this computer's clock\nthe night: 22:00-06:00 by this computer's clock — in those hours "
+      "the house's lines in the channel make no sound\nthe morning line at 06:00: on\ntoday: " in _an_st
+      and "\n06:00 — the morning line went to the channel: it named 6 alerts of the night (22:00–06:00)\n" in _an_cp
+      and _an_cp.index("\n05:59 — NOPE (NYSE:NOPE) ·") < _an_cp.index("the morning line went")
+      and _ah_file(_AH_D1) == _an_cp + "\n", (_an_st, _an_cp))
+config.ALERTS_MORNING_LINE = False
+_an_st2 = _al_ba.status()
+config.ALERTS_NIGHT = ""
+_an_st3 = _al_ba.status()
+config.ALERTS_NIGHT, config.ALERTS_MORNING_LINE = "22:00-06:00", True
+check("alert night (0.16): /alerts with the morning line off says so; with the night off neither line is there",
+      "\nthe morning line: off\n" in _an_st2 and "the night:" in _an_st2 and "the night" not in _an_st3
+      and "morning line" not in _an_st3, (_an_st2, _an_st3))
+
+# the bridge away at the night's end: sent up to six hours late (12:00:00), skipped after (12:00:01, journalled)
+_an_late = {}
+for _an_lab, _an_at in (("12:00:00", (12, 0, 0)), ("12:00:01", (12, 0, 1))):
+    _an_b, _an_ph = _an_setup()
+    _an_post(_an_ph, 23, 0, sym="NYSE:NOPE")
+    _al_poll(_an_b)
+    _an_c0 = len(_AL_SAID)
+    _an_tick(_an_b, *_an_at, d=1)
+    _an_tick(_an_b, 12, 30, 0, d=1)
+    _an_b, _ = _ah_bridge(_an_ph)
+    _an_tick(_an_b, 13, 0, 0, d=1)
+    _an_late[_an_lab] = ([a_["text"] for a_ in _an_mornings(_an_ph)], [e_.get("what") for e_ in _an_jl()],
+                         [x_ for x_ in _AL_SAID[_an_c0:] if "morning line" in x_])
+check("alert night (0.16): the house away at 06:00 — the morning line goes when it is back, up to six hours late "
+      "(12:00:00); a second later it is skipped: no post, journalled as skipped, one console line; neither again after a "
+      "restart",
+      _an_late["12:00:00"] == ([f"Overnight (22:00–06:00): 1 alert.\n23:00 · NOPE at 12.34 — a breakout. No reading: {_al_FN} has "
+                                "nothing on NOPE."], ["sent"],
+                               ["(the alert desk: the morning line — 1 alert(s) of the night)"])
+      and _an_late["12:00:01"] == ([], ["skipped"], ["(the alert desk: the morning line skipped — the house was away "
+                                                      "when the night ended; 1 alert(s))"]), _an_late)
+
+# nothing came: no post and no journal line
+_an_b, _an_ph = _an_setup()
+_an_tick(_an_b, 21, 0)
+_an_post(_an_ph, 21, 30, sym="NYSE:NOPE")
+_al_poll(_an_b)
+_an_post(_an_ph, 6, 0, 0, d=1, sym="NYSE:NOPE")
+_al_poll(_an_b)
+_an_j0 = (_al_dir / "alerts.jsonl").read_bytes()
+_an_s0 = len(_an_ph.calls)
+for _an_k in (5, 6, 7):
+    _an_tick(_an_b, 6, _an_k, 0, d=1)
+_an_b, _ = _ah_bridge(_an_ph)
+_an_tick(_an_b, 6, 30, 0, d=1)
+check("alert night (0.16): nothing came in the night (one alert just before it, one at its end minute) — no post, no "
+      "journal line, after a restart too",
+      _an_mornings(_an_ph) == [] and (_al_dir / "alerts.jsonl").read_bytes() == _an_j0 and _an_ph.full(_an_s0) == [],
+      _an_mornings(_an_ph))
+
+# many alerts: under 3,500 characters, the newest lines kept whole, the line before them counting the rest
+_an_b, _an_ph = _an_setup()
+_ah_at(23, 0)
+for _an_k in range(80):
+    _ah_post(_an_ph, sym="NYSE:NOPE", date=_ah_T(22, 0) + 60 * _an_k)
+_al_poll(_an_b)
+_an_tick(_an_b, 6, 0, 10, d=1)
+_an_mt = ([a_["text"] for a_ in _an_mornings(_an_ph)] or [""])[0]
+_an_ml = _an_mt.split("\n")
+_an_left = int(_al_re.match(r"… and (\d+) earlier ones \(they stand above in this channel\)\.$", _an_ml[1]).group(1)) \
+    if len(_an_ml) > 1 and _al_re.match(r"… and (\d+) earlier", _an_ml[1]) else -1
+check("alert night (0.16): 80 alerts — one post under 3,500 characters: the head counts all 80, the line after it the "
+      "earlier ones left out, then the newest lines whole, the last the newest; the journal counts 80",
+      len(_an_mornings(_an_ph)) == 1 and len(_an_mt) <= 3500 and _an_ml[0] == "Overnight (22:00–06:00): 80 alerts."
+      and _an_left > 0 and _an_left + len(_an_ml) - 2 == 80 and _an_ml[-1].startswith("23:19 · NOPE at 12.34")
+      and all(x_.endswith(f"No reading: {_al_FN} has nothing on NOPE.") for x_ in _an_ml[2:])
+      and _an_jl()[0].get("count") == 80, (len(_an_mt), _an_ml[:3], _an_ml[-1:]))
+_an_saved_cap = _al_ba.MORNING_CAP
+_an_three = [{"type": "alert", "id": f"{_AL_CHAN}:{k_}", "posted": _ah_T(23, k_), "sym": "NYSE:NOPE", "px_said": "1",
+               "kind": "TEST", "kinds": ["TEST"], "test": True} for k_ in range(3)]
+_al_ba.MORNING_CAP = len(_al_ba.morning_text(_an_three, [])) - 1
+_an_cap1 = _al_ba.morning_text(_an_three, [])
+_al_ba.MORNING_CAP = _an_saved_cap
+check("alert night (0.16): one line left out is \"… and 1 earlier one (it stands above in this channel).\"; a TEST "
+      "alert's kinds are \"a test\", marked (test); one not decided yet is waiting for its turn",
+      _an_cap1 == "Overnight (22:00–06:00): 3 alerts.\n… and 1 earlier one (it stands above in this channel).\n"
+                  "23:01 (test) · NOPE at 1 — a test. Waiting for its turn.\n23:02 (test) · NOPE at 1 — a test. Waiting "
+                  "for its turn.", _an_cap1)
+
+# a window that does not cross midnight: "In the quiet hours"
+_an_b, _an_ph = _an_setup(night="01:00-05:00")
+_an_m0 = _an_post(_an_ph, 0, 30, d=1, sym="NYSE:NOPE")
+_al_poll(_an_b)
+_an_m1 = _an_post(_an_ph, 2, 0, d=1, sym="NYSE:NOPE")
+_al_poll(_an_b)
+_an_tick(_an_b, 4, 59, 50, d=1)
+_an_s0 = len(_an_ph.calls)
+_an_tick(_an_b, 5, 0, 10, d=1)
+check("alert night (0.16): 01:00-05:00 — the alert at 00:30 answered with sound and not named, the one at 02:00 "
+      "answered without; at 05:00 one post headed \"In the quiet hours (01:00–05:00): 1 alert.\"",
+      _an_ph.full(0, _AL_CHAN)[:2] == [_an_reply(_AN_NO, _an_m0, False), _an_reply(_AN_NO, _an_m1, True)]
+      and _an_mornings(_an_ph, _an_s0) == [{"chat_id": _AL_CHAN, "text": "In the quiet hours (01:00–05:00): 1 alert.\n"
+                                            f"02:00 · NOPE at 12.34 — a breakout. No reading: {_al_FN} has nothing on NOPE."}]
+      and len(_an_mornings(_an_ph)) == 1, _an_ph.full(0, _AL_CHAN))
+
+# the post fails: journalled not_sent, never tried again; /alerts and the day's copy say so
+_an_b, _an_ph = _an_setup()
+_an_post(_an_ph, 23, 0, sym="NYSE:NOPE")
+_al_poll(_an_b)
+_an_ph.fail_post = True
+_an_c0 = len(_AL_SAID)
+_an_tick(_an_b, 6, 0, 20, d=1)
+_an_tries = sum(1 for m_, a_ in _an_ph.calls if m_ == "sendMessage" and a_.get("chat_id") == _AL_CHAN
+                and a_.get("reply_to_message_id") is None)
+_an_ph.fail_post = False
+for _an_k in (1, 2, 10):
+    _an_tick(_an_b, 6, _an_k, 0, d=1)
+_an_b, _ = _ah_bridge(_an_ph)
+_an_tick(_an_b, 7, 0, 0, d=1)
+_an_tries2 = sum(1 for m_, a_ in _an_ph.calls if m_ == "sendMessage" and a_.get("chat_id") == _AL_CHAN
+                 and a_.get("reply_to_message_id") is None)
+_an_cp = _al_ba.day_text(_AH_D1) or ""
+check("alert night (0.16): the morning post fails — one console line, journalled not_sent, never tried again (nor after "
+      "a restart); /alerts and the day's copy say it did not reach the channel",
+      _an_tries == 1 and _an_tries2 == 1 and [e_.get("what") for e_ in _an_jl()] == ["sent", "not_sent"]
+      and [x_ for x_ in _AL_SAID[_an_c0:] if "morning line" in x_] == [
+          "(the alert desk: the morning line didn't reach the channel — OSError: the channel is not reachable)"]
+      and "\nthe morning line of 06:00 did not reach the channel\n" in _al_ba.status()
+      and "06:00 — the morning line of 06:00 did not reach the channel" in _an_cp
+      and "the morning line went to the channel" not in _an_cp, (_an_tries, _an_tries2, _an_jl(), _an_cp))
+
+# the journal can't take the morning line: nothing posted, the held release waits behind it, tried each minute; then it
+# lands — the morning line, then the release, in the same poll
+_an_b, _an_ph = _an_setup()
+_an_mh = _an_post(_an_ph, 23, 0)
+_al_poll(_an_b)
+_an_post(_an_ph, 23, 30, sym="NYSE:NOPE")
+_al_poll(_an_b)
+_an_note = _al_ba.note
+_an_deny = [True]
+
+
+def _an_note_maybe(etype, *a, **k):
+    if etype == "morning" and _an_deny[0]:
+        return False
+    return _an_note(etype, *a, **k)
+
+
+_al_ba.note = _an_note_maybe
+ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ)])
+try:
+    _an_c0, _an_s0 = len(_AL_SAID), len(_an_ph.calls)
+    _an_tick(_an_b, 6, 0, 20, d=1)
+    _an_tick(_an_b, 6, 0, 50, d=1)
+    _an_w = (_an_ph.full(_an_s0), len(_al_br.sent), [x_ for x_ in _AL_SAID[_an_c0:] if "morning line" in x_])
+    _an_deny[0] = False
+    _an_tick(_an_b, 6, 1, 30, d=1)
+finally:
+    _al_ba.note = _an_note
+_an_got = [a_ for a_ in _an_ph.full(_an_s0) if a_.get("chat_id") == _AL_CHAN]
+check("alert night (0.16): the journal can't take the morning line — nothing posted, the held alert not released, one "
+      "console line (not one a poll); a minute on it lands: the morning line, then the release and its reading, once",
+      _an_w == ([], 0, ["(the alert desk: the morning line's journal line could not be written — tried again each "
+                        "minute)"])
+      and [a_.get("text", "")[:9] for a_ in _an_got] == ["Overnight", "(a readin"]
+      and _an_got[1] == _an_reply(_AH_COMING(f"{_AH_L0} 23:00"), _an_mh, False) and len(_al_br.sent) == 1
+      and [e_.get("what") for e_ in _an_jl()] == ["sent"], (_an_w, _an_got))
+_an_give = {}
+for _an_lab, _an_first in (("tried, then six hours", (6, 0, 20)), ("first try past six hours", (12, 0, 30))):
+    _an_b, _an_ph = _an_setup()
+    _an_post(_an_ph, 23, 0, sym="NYSE:NOPE")
+    _al_poll(_an_b)
+    _an_deny[0] = True
+    _al_ba.note = _an_note_maybe
+    try:
+        _an_c0 = len(_AL_SAID)
+        _an_tick(_an_b, *_an_first, d=1)
+        _an_tick(_an_b, 12, 0, 30, d=1)
+        _an_tick(_an_b, 12, 2, 0, d=1)
+        _an_deny[0] = False
+        _an_tick(_an_b, 12, 5, 0, d=1)
+    finally:
+        _al_ba.note = _an_note
+    _an_give[_an_lab] = (_an_mornings(_an_ph), _an_jl(), [x_ for x_ in _AL_SAID[_an_c0:] if "morning line" in x_])
+check("alert night (0.16): the journal unwritable past six hours — given up with one console line, nothing posted, "
+      "nothing journalled after it lands again; already past six hours at its first try — given up, said so",
+      _an_give["tried, then six hours"] == ([], [], [
+          "(the alert desk: the morning line's journal line could not be written — tried again each minute)",
+          "(the alert desk: the morning line is given up — its journal line could not be written for six hours; nothing "
+          "was posted)"])
+      and _an_give["first try past six hours"] == ([], [], [
+          "(the alert desk: the morning line is given up — its journal line could not be written; nothing was posted)"]),
+      _an_give)
+
+# a fault in the morning step: said once, tried again each minute; the held releases go on
+_an_b, _an_ph = _an_setup()
+_an_mh = _an_post(_an_ph, 23, 0)
+_al_poll(_an_b)
+_an_mt0 = _al_ba.morning_text
+_al_ba.morning_text = _an_boom
+ollama_client.chat = _al_br = _AlBrain([_al_words(_AH_READ)])
+try:
+    _an_c0 = len(_AL_SAID)
+    _an_tick(_an_b, 6, 0, 20, d=1)
+    _an_tick(_an_b, 6, 0, 50, d=1)
+    _an_f = ([x_ for x_ in _AL_SAID[_an_c0:] if "morning line" in x_], _an_mornings(_an_ph), len(_al_br.sent))
+finally:
+    _al_ba.morning_text = _an_mt0
+_an_tick(_an_b, 6, 1, 30, d=1)
+check("alert night (0.16): a fault in the morning step — one console line, the held alert released all the same; a "
+      "minute on, the morning line goes",
+      _an_f == (["(the alert desk: the morning line — RuntimeError: a fault for the checks; tried again each minute)"], [],
+                1) and len(_an_mornings(_an_ph)) == 1, (_an_f, _an_mornings(_an_ph)))
+
+
+# the friend's day: the same night with the morning line on and off — the visit, every request the brain gets and the
+# keeper's chat are the same; with a guest seated too (the morning line still goes: the channel is the keeper's). The
+# request's "since you two last talked" line counts the house's transcripts by their age on the real clock (what earlier
+# checks left behind): set aside here and below, where requests are compared, as it is not the desk's.
+_an_since = getattr(config, "SINCE_LINE", _AL_MISSING)
+config.SINCE_LINE = False
+
+
+def _an_day(morning, guest):
+    b_, ph_ = _an_setup(morning=morning)
+    ph_.mid = 91000
+    ollama_client.chat = br_ = _AlBrain([_al_words("Good night."), _al_words(_AH_READ), _al_words("Good morning.")])
+    _an_post(ph_, 23, 0)
+    _al_poll(b_)
+    _ah_at(23, 30)
+    ph_.put("Good night.")
+    _al_poll(b_)
+    _an_post(ph_, 2, 0, d=1, sym="NYSE:NOPE")
+    _al_poll(b_)
+    if guest:
+        b_.guest = "Robin"
+        b_._pf_seat()
+    _an_tick(b_, 6, 0, 20, d=1)
+    _ah_at(6, 5, 0, d=1)
+    ph_.put("Good morning.")
+    _al_poll(b_)
+    if guest:
+        b_.guest = ""
+        b_._pf_seat()
+    def mask_(x_):  # the digits set aside, as in the requests: the turn's words carry the real clock in places
+        return _al_re.sub(r"\d", "#", _al_json.dumps(x_, ensure_ascii=False, sort_keys=True))
+    return {"history": mask_([(t_.get("role"), t_.get("content")) for t_ in b_.history]),
+            "requests": [_al_re.sub(r"\d", "#", x_) for x_ in br_.sent], "keeper": mask_(ph_.full(0, 777)),
+            "replies": mask_([a_ for a_ in ph_.full(0, _AL_CHAN) if a_.get("reply_to_message_id") is not None]),
+            "mornings": _an_mornings(ph_), "n_requests": len(br_.sent)}
+
+
+_an_days = {(m_, g_): _an_day(m_, g_) for m_ in (True, False) for g_ in (False, True)}
+check("alert night (0.16): the morning line puts nothing into the friend's day — with it on and off the visit, every "
+      "request the brain gets and the keeper's chat are the same, with a guest seated at 06:00 too; the morning line goes "
+      "either way when on, and its words are in no request",
+      all(_an_days[(True, g_)][k_] == _an_days[(False, g_)][k_] for g_ in (False, True)
+          for k_ in ("history", "requests", "keeper", "replies"))
+      and [len(_an_days[(m_, g_)]["mornings"]) for m_ in (True, False) for g_ in (False, True)] == [1, 1, 0, 0]
+      and _an_days[(True, False)]["n_requests"] == 3 and _an_days[(True, True)]["n_requests"] == 2
+      and not any("Overnight" in x_ for d_ in _an_days.values() for x_ in d_["requests"])
+      and not any("Overnight" in d_["history"] for d_ in _an_days.values()),
+      ({k_: (v_["n_requests"], len(v_["mornings"])) for k_, v_ in _an_days.items()},
+       [(g_, k_) for g_ in (False, True) for k_ in ("history", "requests", "keeper", "replies")
+        if _an_days[(True, g_)][k_] != _an_days[(False, g_)][k_]]))
+
+
+# off, absent, or not readable: the same scripted alerts give the same calls to Telegram (every argument), journal,
+# visit, requests, /alerts, copies and console, byte for byte; on: only the silent flag inside the night, the morning
+# post and its journal lines differ
+def _an_script(variant):
+    b_, ph_ = _an_setup()
+    ph_.mid = 92000
+    for k_ in ("ALERTS_NIGHT", "ALERTS_MORNING_LINE"):
+        config.__dict__.pop(k_, None)
+    variant(config)
+    said0_ = len(_AL_SAID)
+    ollama_client.chat = br_ = _AlBrain([_al_words("One: for, against, my view."), _al_words("Two: for, against, my view."),
+                                         _al_words("Evening."), _al_words("Three: for, against, my view.")])
+    out_ = []
+    for (h_, m_, d_), what_ in (
+            ((12, 0, 0), ("BRK", "NASDAQ:ABCD", None)), ((22, 30, 0), ("BRK", "NASDAQ:ABCD", None)),
+            ((23, 0, 0), ("PB", "NYSE:NOPE", None)), ((1, 0, 1), ("PB", "NYSE:EFGH", "1")), ((3, 0, 1), "unreadable"),
+            ((5, 59, 1), None), ((6, 0, 1), ("BRK", "NYSE:NOPE", None)), ((6, 3, 1), "tick"),
+            ((12, 10, 1), ("PB", "NYSE:EFGH", None))):
+        _ah_at(h_, m_, 0, d=d_)
+        if what_ == "unreadable":
+            ph_.post(_AN_UNREAD_POST, date=_AH_CLOCK[0])
+        elif what_ is None:
+            ph_.put("Still up.")
+        elif what_ != "tick":
+            _ah_post(ph_, kind=what_[0], sym=what_[1], test=what_[2])
+        _al_poll(b_)
+        _al_poll(b_)
+        out_.append(_al_ba.status())
+    jr_ = (_al_dir / "alerts.jsonl").read_bytes().decode("utf-8")
+    return {"calls": ph_.calls, "requests": [_al_re.sub(r"\d", "#", x_) for x_ in br_.sent],
+            "history": _al_re.sub(r"\d", "#", _al_json.dumps([(t_.get("role"), t_.get("content")) for t_ in b_.history],
+                                                               ensure_ascii=False)), "journal": jr_, "status": out_,
+            "copies": [_al_ba.day_text(_AH_D0), _al_ba.day_text(_AH_D1), _ah_file(_AH_D0), _ah_file(_AH_D1)],
+            "console": [_al_re.sub(r"\b\d{5,}\b", "#", x_) for x_ in _AL_SAID[said0_:]],
+            "log": [x_ for x_ in _AH_LOG if "ALERTS_NIGHT" not in x_],
+            "log_night": sum("ALERTS_NIGHT isn't two times" in x_ for x_ in _AH_LOG)}
+
+
+_an_id = {}
+for _an_lab, _an_var in (
+        ("absent", lambda c_: None), ("off", lambda c_: (setattr(c_, "ALERTS_NIGHT", ""),
+                                                         setattr(c_, "ALERTS_MORNING_LINE", False))),
+        ("off, the morning line on", lambda c_: (setattr(c_, "ALERTS_NIGHT", ""), setattr(c_, "ALERTS_MORNING_LINE", True))),
+        ("only the morning line, absent night", lambda c_: setattr(c_, "ALERTS_MORNING_LINE", True)),
+        ("not two times", lambda c_: (setattr(c_, "ALERTS_NIGHT", "10pm-6am"), setattr(c_, "ALERTS_MORNING_LINE", True))),
+        ("None", lambda c_: (setattr(c_, "ALERTS_NIGHT", None), setattr(c_, "ALERTS_MORNING_LINE", True))),
+        ("on", lambda c_: (setattr(c_, "ALERTS_NIGHT", "22:00-06:00"), setattr(c_, "ALERTS_MORNING_LINE", True)))):
+    _an_id[_an_lab] = _an_script(_an_var)
+_an_diff = {k_: [f_ for f_ in _an_id["absent"] if f_ != "log_night" and _an_id[k_][f_] != _an_id["absent"][f_]]
+            for k_ in _an_id}
+check("alert night (0.16): off, absent, the morning line on with no night, the night not two times, None — the same "
+      "scripted alerts (in the hours, held at night, a name not known, a test, an unreadable one, the keeper's message, "
+      "the release) give the same calls to Telegram with every argument, journal, visit, requests, /alerts, copies and "
+      "console, byte for byte; the night not two times said once in the book's log; on, they differ",
+      all(not v_ for k_, v_ in _an_diff.items() if k_ != "on") and _an_diff["on"]
+      and [_an_id[k_]["log_night"] for k_ in _an_id] == [0, 0, 0, 0, 1, 0, 0]
+      and not any("disable_notification" in a_ for k_ in _an_id if k_ != "on" for _m, a_ in _an_id[k_]["calls"]),
+      _an_diff)
+
+
+def _an_plain(calls):
+    """The calls with the silent flag and the morning post taken out."""
+    return [(m_, {k_: v_ for k_, v_ in a_.items() if k_ != "disable_notification"}) for m_, a_ in calls
+            if not (m_ == "sendMessage" and str(a_.get("text", "")).startswith("Overnight"))]
+
+
+def _an_lines(jr):
+    out_ = []
+    for x_ in jr.split("\n"):
+        if x_.strip():
+            e_ = _al_json.loads(x_)
+            if e_.get("type") != "morning" and not str(e_.get("id")).startswith("morning:"):
+                out_.append({k_: v_ for k_, v_ in e_.items() if k_ != "t"})
+    return out_
+
+
+_an_on = _an_id["on"]
+_an_flag = [(a_.get("text"), bool(a_.get("disable_notification"))) for m_, a_ in _an_on["calls"]
+            if m_ == "sendMessage" and a_.get("chat_id") == _AL_CHAN]
+check("alert night (0.16): on, against off — the calls are the same once the silent flag and the one morning post are "
+      "taken out; the journal the same once the morning's lines are; the visit and every request the same; the flag on "
+      "exactly the channel lines sent inside the night",
+      _an_plain(_an_on["calls"]) == _an_id["absent"]["calls"]
+      and _an_lines(_an_on["journal"]) == _an_lines(_an_id["absent"]["journal"])
+      and _an_on["history"] == _an_id["absent"]["history"] and _an_on["requests"] == _an_id["absent"]["requests"]
+      and [f_ for t_, f_ in _an_flag] == [False, True, True, True, True, False, False, False, False]
+      and sum(1 for t_, _ in _an_flag if str(t_).startswith("Overnight (22:00–06:00): 4 alerts.")) == 1, _an_flag)
+check("alert night (0.16): the knobs ship off (ALERTS_NIGHT \"\", ALERTS_MORNING_LINE False), on the panel beside the "
+      "other ALERTS_ knobs with help; README and CHANGELOG say it, the alert service's own silent flag too",
+      _al_ALERTS_DEFAULTS.get("ALERTS_NIGHT") == "" and _al_ALERTS_DEFAULTS.get("ALERTS_MORNING_LINE") is False
+      and _al_panel.TABS["Their days"][_al_panel.TABS["Their days"].index("ALERTS_HOLD_UNTIL") + 1:][:2]
+      == ["ALERTS_NIGHT", "ALERTS_MORNING_LINE"]
+      and "HH:MM-HH:MM" in _al_panel._HELP.get("ALERTS_NIGHT", "") and "silent flag" in _al_panel._HELP.get("ALERTS_NIGHT", "")
+      and "nothing of the book" in _al_panel._HELP.get("ALERTS_MORNING_LINE", "")
+      and "disable_notification" in (Path(config.ROOT) / "README.md").read_text(encoding="utf-8")
+      and "ALERTS_MORNING_LINE" in (Path(config.ROOT) / "CHANGELOG.md").read_text(encoding="utf-8"))
+config.ALERTS_NIGHT, config.ALERTS_MORNING_LINE = "", False
+_al_ba._SAID_ONCE.discard("night-knob")
+if _an_since is _AL_MISSING:
+    config.__dict__.pop("SINCE_LINE", None)
+else:
+    config.SINCE_LINE = _an_since
 
 # the suite's clock put back
 _al_tg.time, _al_ba.time, _al_ba.now, _al_pf._log = _ah_real[:4]

@@ -2627,7 +2627,13 @@ in the channel says when the reading comes, and the friend reads it at
 whichever comes first — never in the quiet hours — told that it was held and
 when it came. Held alerts live in the journal, so a restart loses none; one
 the house was away for more than 12 hours past its time is let go, said in
-the channel. A guest never sees an
+the channel. With `ALERTS_NIGHT` (off by default, e.g. "22:00-06:00", this
+computer's clock) every line the house posts in the channel inside those
+hours goes without sound; your alert service's own posts are not the house's
+to silence — set `disable_notification` in the service's own request for
+that. With `ALERTS_MORNING_LINE` (off) the night's end brings one post with
+sound naming what came in it: each alert's time, name, price, kinds and what
+the desk did, nothing of the book. A guest never sees an
 alert or a reading. `/alerts` shows the day; `/alerts off` and `/alerts on`. A holding is valued at
 its last trade when that is newer than its last close (said, the close beside
 it), everywhere alike. Records are never deleted — ✏️ Fix strikes one

@@ -542,6 +542,186 @@ def coming_held(came: float, test: bool, today=None) -> str:
     return COMING_HELD.format(friend=_friend(), since=hm_said(came, today)) + (TEST_TAIL if test else "")
 
 
+# ---- the night: the channel quiet, one line in the morning -----------------------------------------------------------
+# ALERTS_NIGHT — this computer's clock, "HH:MM-HH:MM" (crossing midnight or not): every line the engine itself posts into
+# the alerts channel inside it goes without sound (Telegram's disable_notification); outside it the call is as it was.
+# The chart-alert service's own posts are its bot's, not the engine's: they are not touched here. ALERTS_MORNING_LINE —
+# at the night's end, one post with sound, not a reply, saying what came in the night, in words: only what the alerts
+# themselves said and what the desk did — nothing of the book — and nothing of it goes into the friend's day. "", absent
+# or not two times: never silent and no morning line (one that isn't two times said once in the book's log, as the hours
+# knobs are).
+_NIGHT_RE = re.compile(r"\s*([01]\d|2[0-3]):([0-5]\d)\s*-\s*([01]\d|2[0-3]):([0-5]\d)\s*")
+MORNING_HEAD = "Overnight ({a}–{b}): {n}."
+MORNING_HEAD_DAY = "In the quiet hours ({a}–{b}): {n}."  # a window that does not cross midnight is no "overnight"
+MORNING_NOT_SENT = "the morning line of {hm} did not reach the channel"
+MORNING_MORE = "… and {n} earlier ones (they stand above in this channel)."
+MORNING_MORE_1 = "… and 1 earlier one (it stands above in this channel)."
+MORNING_UNREAD = "{hm} · an alert that could not be read — no reading."
+MORNING_CAP = 3500  # Telegram takes 4,096 characters: well under it
+MORNING_LATE_S = 6 * 3600  # the bridge away at the night's end: the line still goes this long after, then it is skipped
+
+
+def night(quiet: bool = False) -> tuple[int, int] | None:
+    """ALERTS_NIGHT as minutes of the day (start, end), the end not counted; None when "", absent, or (said once in the
+    book's log unless quiet) not two times."""
+    raw = getattr(config, "ALERTS_NIGHT", "")
+    if raw is None or raw is False or (isinstance(raw, str) and raw.strip() == ""):
+        return None
+    m = _NIGHT_RE.fullmatch(raw) if isinstance(raw, str) else None
+    w = None
+    if m:
+        a, b = int(m.group(1)) * 60 + int(m.group(2)), int(m.group(3)) * 60 + int(m.group(4))
+        w = (a, b) if a != b else None
+    if w is None and not quiet:
+        _log_once("night-knob", "ALERTS_NIGHT isn't two times (HH:MM-HH:MM) — the house's lines in the alerts channel keep "
+                                "their sound, and no morning line is sent, until it is")
+    return w
+
+
+def in_night(ts: float, quiet: bool = False) -> bool:
+    """This computer's clock inside ALERTS_NIGHT at that epoch second (its end minute is the first one after it)."""
+    w = night(quiet)
+    if w is None:
+        return False
+    t = datetime.fromtimestamp(float(ts))
+    mins = t.hour * 60 + t.minute
+    a, b = w
+    return a <= mins < b if a < b else (mins >= a or mins < b)
+
+
+def silent(ts: float) -> dict:
+    """What a sendMessage into the channel carries at that moment: {"disable_notification": True} inside the night;
+    {} outside it, or with the knob off (the call as it was)."""
+    return {"disable_notification": True} if in_night(ts) else {}
+
+
+def _hm_of(mins: int) -> str:
+    return f"{mins // 60:02d}:{mins % 60:02d}"
+
+
+def morning_on() -> bool:
+    """ALERTS_MORNING_LINE True, ALERTS_NIGHT readable, and the desk able to take posts."""
+    if getattr(config, "ALERTS_MORNING_LINE", False) is not True:
+        return False
+    return night(quiet=True) is not None and wants_posts()
+
+
+def last_night(now_ts: float) -> tuple[float, float] | None:
+    """(start, end) as epoch seconds of the newest night whose end is at or before now; None with no night."""
+    w = night(quiet=True)
+    if w is None:
+        return None
+    a, b = w
+    t = datetime.fromtimestamp(float(now_ts))
+    end = t.replace(hour=b // 60, minute=b % 60, second=0, microsecond=0)
+    if end > t:
+        end -= timedelta(days=1)
+    d = end.date() - timedelta(days=1) if a > b else end.date()
+    start = datetime(d.year, d.month, d.day, a // 60, a % 60)
+    return start.timestamp(), end.timestamp()
+
+
+def morning_due(now_ts: float, done=None, es: list | None = None, mark: dict | None = None) -> dict | None:
+    """The newest night whose morning is not dealt with yet — {"start", "end", "late"} (late: more than MORNING_LATE_S
+    past its end) — found from the journal (a "morning" line with that night's end: dealt with), so a restart sends none
+    twice. done: the night's end this process already dealt with (not looked for again); mark: the process's state — a
+    night found dealt with in the journal is set there as "done", so the journal is not read again at every poll. None
+    when off or dealt with. Never raises."""
+    try:
+        if not morning_on():
+            return None
+        got = last_night(now_ts)
+        if got is None:
+            return None
+        s, e = got
+        if done is not None and int(done) == int(e):
+            return None
+        for x in (es if es is not None else entries()):
+            if x.get("type") == "morning" and x.get("night_end") == int(e):
+                if mark is not None:
+                    mark["done"] = e
+                return None
+        return {"start": s, "end": e, "late": float(now_ts) - e > MORNING_LATE_S}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def night_alerts(start: float, end: float, es: list | None = None) -> list[dict]:
+    """Every alert the house took from this channel whose post (Telegram's date, as journalled) fell in [start, end) —
+    read or not, held or not, real or test, unreadable too — in the order they came."""
+    cid = channel_id()
+    out = []
+    for i, e in enumerate(es if es is not None else entries()):
+        if e.get("type") != "alert":
+            continue
+        c = str(e.get("id") or "").rpartition(":")[0]
+        try:
+            if not cid or int(c) != cid:
+                continue
+        except ValueError:
+            continue
+        p = e.get("posted")
+        if _ok_ts(p) and float(start) <= float(p) < float(end):
+            out.append((float(p), i, e))
+    return [e for _p, _i, e in sorted(out, key=lambda x: (x[0], x[1]))]
+
+
+def _night_did(aid: str, es: list) -> str:
+    """What the desk did with an alert, in the words its own lines use, as a sentence for the morning line."""
+    ds = [e for e in es if e.get("id") == aid and e.get("type") in ("decision", "failed", "reading")]
+    if any(e.get("type") == "reading" for e in ds):
+        return "Read: the reading went to your chat."
+    d = ds[-1] if ds else None
+    if d is None:
+        return "Waiting for its turn."
+    if d.get("type") == "failed":
+        return "No reading: the house tripped on it." if d.get("tripped") else f"No reading: {ENDED}."
+    if d.get("why") == "held":
+        t = _dt(d.get("release"))
+        return f"Held: the reading comes at {t:%H:%M}." if t is not None else "Held: the reading comes later."
+    if d.get("read"):
+        return "Read: a reading is on its way."
+    return f"No reading: {d.get('said') or 'not read'}."
+
+
+def night_line(e: dict, es: list) -> str:
+    """One alert of the night: its post's time, the name and price as the alert gave them, its kinds in words, and what
+    the desk did — nothing of the book."""
+    hm = f"{datetime.fromtimestamp(float(e.get('posted'))):%H:%M}"
+    if e.get("unreadable"):
+        return MORNING_UNREAD.format(hm=hm)
+    sym = str(e.get("sym") or "")
+    name = sym.partition(":")[2] or sym
+    px = e.get("px_said")
+    at = f" at {px}" if isinstance(px, str) and px else ""
+    kinds = kinds_words(e)
+    what = f" — {kinds}." if kinds else "."
+    return f"{hm}{TEST_TAIL if e.get('test') else ''} · {name}{at}{what} {_night_did(str(e.get('id') or ''), es)}"
+
+
+def morning_text(alerts: list[dict], es: list) -> str:
+    """The one post: the head, then a line an alert in the order they came; past MORNING_CAP characters the newest lines
+    are kept whole, the line before them saying how many earlier ones stand above in the channel."""
+    w = night(quiet=True) or (0, 0)
+    n = len(alerts)
+    head = (MORNING_HEAD if w[0] > w[1] else MORNING_HEAD_DAY).format(a=_hm_of(w[0]), b=_hm_of(w[1]),
+                                                                    n="1 alert" if n == 1 else f"{n} alerts")
+    lines = [night_line(e, es) for e in alerts]
+    text = "\n".join([head] + lines)
+    if len(text) <= MORNING_CAP:
+        return text
+    kept: list = []
+    for k in range(len(lines) - 1, -1, -1):
+        left = k  # the lines before this one, left out
+        more = MORNING_MORE_1 if left == 1 else MORNING_MORE.format(n=left)
+        if len("\n".join([head, more, lines[k]] + kept)) > MORNING_CAP:
+            break
+        kept.insert(0, lines[k])
+    left = len(lines) - len(kept)
+    more = MORNING_MORE_1 if left == 1 else MORNING_MORE.format(n=left)
+    return "\n".join([head, more] + kept)
+
+
 # ---- the journal -----------------------------------------------------------------------------------------------------
 _CACHE: dict = {"sig": None, "list": [], "last_t": 0.0}  # the journal as last read or written by this process
 _TORN = [False]  # a line that did not parse was said once in the console
@@ -1188,6 +1368,17 @@ def _status() -> str:
               "reading hours: any time")]
     if local:
         lines.append(f"and only {local} by this computer's clock")
+    w = night(quiet=True)  # ALERTS_NIGHT, ALERTS_MORNING_LINE — only when the night is two times
+    if w is not None:
+        lines.append(f"the night: {_hm_of(w[0])}-{_hm_of(w[1])} by this computer's clock — in those hours the house's "
+                     "lines in the channel make no sound")
+        lines.append(f"the morning line at {_hm_of(w[1])}: on" if getattr(config, "ALERTS_MORNING_LINE", False) is True
+                     else "the morning line: off")
+        for e in es:  # today's morning line that did not reach the channel
+            if e.get("type") == "morning" and e.get("what") == "not_sent" and e.get("day") == day:
+                at = _dt(_wall(e))
+                if at is not None:
+                    lines.append(MORNING_NOT_SENT.format(hm=f"{at:%H:%M}"))
     lines.append(f"today: {readings_today(day, es=es)} of {cap} readings used")
     alerts = [e for e in es if e.get("type") == "alert"][-5:]
     if not alerts:
@@ -1218,6 +1409,9 @@ def day_text(day: str, es: list[dict] | None = None) -> str | None:
     es = [e for e in full if e.get("day") == day or (e.get("alert_day") and e.get("alert_day") == day)]
     alerts = [e for e in es if e.get("type") == "alert" and e.get("day") == day]
     pointers = _pointers(day, full)
+    mornings = _mornings(day, full)  # ALERTS_MORNING_LINE: the morning line sent this day, one line in its place by time
+    if mornings:
+        pointers = sorted(mornings + pointers, key=lambda x: x[0])  # at one moment the morning line stands first
     if not alerts and not pointers:
         return None
     out = [f"The alert desk — {bookdesk.day_label(day)}", ""]
@@ -1302,6 +1496,36 @@ def _pointers(day: str, full: list[dict]) -> list[tuple[float, str]]:
         rel = _dt(_wall(e)) or now()
         out.append((_wall(e), f"{rel:%H:%M} — {a.get('book') or '(not a book name)'} ({a.get('sym')}) · {kinds_words(a)} · "
                               f"held since {bookdesk.day_label(came)} {came:%H:%M}; its story is in that day's copy"))
+    return sorted(out, key=lambda x: x[0])
+
+
+def _mornings(day: str, full: list[dict]) -> list[tuple[float, str]]:
+    """The morning lines (ALERTS_MORNING_LINE) that went to the channel this day: [(when, the line)] — that it went, and
+    how many alerts it named; one whose post failed, said so."""
+    if not any(e.get("type") == "morning" for e in full):
+        return []
+    first: dict = {}
+    out, seen = [], set()
+    for e in full:
+        if e.get("type") == "morning" and e.get("what") == "sent":
+            first.setdefault(str(e.get("id") or ""), e)
+        elif e.get("type") == "morning" and e.get("what") == "not_sent" and e.get("day") == day:
+            t = _dt(_wall(e)) or now()
+            out.append((_wall(e), f"{t:%H:%M} — " + MORNING_NOT_SENT.format(hm=f"{t:%H:%M}")))
+    if not first:
+        return sorted(out, key=lambda x: x[0])
+    for e in full:
+        k = str(e.get("id") or "")
+        if e.get("type") != "said" or e.get("day") != day or k not in first or k in seen:
+            continue
+        seen.add(k)
+        m = first[k]
+        t = _dt(_wall(e)) or now()
+        a, b = _dt(m.get("night_start")), _dt(m.get("night_end"))
+        n = m.get("count") if isinstance(m.get("count"), int) and not isinstance(m.get("count"), bool) else 0
+        span = f" ({a:%H:%M}–{b:%H:%M})" if a is not None and b is not None else ""
+        out.append((_wall(e), f"{t:%H:%M} — the morning line went to the channel: it named {n} alert"
+                              f"{'' if n == 1 else 's'} of the night{span}"))
     return sorted(out, key=lambda x: x[0])
 
 

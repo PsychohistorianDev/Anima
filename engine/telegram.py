@@ -6560,10 +6560,18 @@ class Bridge:
                     self.offset = max(self.offset, int(u.get("update_id", 0) or 0) + 1)
                 except Exception:  # noqa: BLE001
                     pass
+        morning = ""
+        try:  # ALERTS_MORNING_LINE: the morning line first, then the held alerts' releases (they wait while its journal
+            # line is not written)
+            morning = self._alert_morning_line()
+        except Exception as e:  # noqa: BLE001
+            _say(f"(the alert desk: the morning line — {type(e).__name__}: {e})")
         try:  # ALERTS_HOLD_KINDS: the held alerts whose time has come, found from the journal — each once (the stash may
             # carry one too)
             import bookalert
             due = [j for j in bookalert.held_due(time.time()) if str(j.get("aid")) not in self._alert_started_ids()]
+            if morning == "later":  # not queued this poll: the morning line goes before them
+                due = []
             if due and not self._alert_waits():  # never queued while a wake or a turn of the keeper's is in flight
                 have = {str(j.get("aid")) for j in self._alert_wait if isinstance(j, dict)}
                 for job in due:
@@ -6581,6 +6589,9 @@ class Bridge:
             except Exception as e:  # noqa: BLE001
                 _say(f"(the alert desk: {type(e).__name__}: {e})")
                 return
+            if morning == "later" and isinstance(job, dict) and job.get("held"):
+                passed.append(job)  # behind the morning line whose journal line isn't written: not this poll
+                continue
             try:
                 got = self._alert_turn(job)
             except Exception as e:  # noqa: BLE001
@@ -6684,14 +6695,109 @@ class Bridge:
         """One engine line into the channel, as a reply to the alert's own post — never anywhere else. extra: a held
         alert's release fields on its journal line."""
         import bookalert
-        try:
-            self.api("sendMessage", chat_id=chat_id, text=line, reply_to_message_id=mid)
+        try:  # ALERTS_NIGHT: inside the night without sound; outside it the call as it was
+            self.api("sendMessage", chat_id=chat_id, text=line, reply_to_message_id=mid, **self._alert_quiet())
         except Exception as e:  # noqa: BLE001
             _say(f"(the alert desk: the line didn't reach the channel — {type(e).__name__}: {e})")
             return False
         if aid:
             bookalert.note("said", aid, day, where="channel", text=line, **(extra or {}))
         return True
+
+    @staticmethod
+    def _alert_quiet() -> dict:
+        """ALERTS_NIGHT: what a line into the alerts channel carries now — {"disable_notification": True} inside the
+        night by this computer's clock; {} outside it or with the knob off. Never raises."""
+        try:
+            import bookalert
+            return bookalert.silent(time.time())
+        except Exception:  # noqa: BLE001
+            return {}
+
+    def _alert_morning_st(self) -> dict:
+        got = self.__dict__.get("_alert_morning")
+        if not isinstance(got, dict):
+            got = self._alert_morning = {}
+        return got
+
+    def _alert_morning_due(self) -> bool:
+        """ALERTS_MORNING_LINE: the night's morning line is not dealt with yet — the alert desk's tick runs this poll.
+        Never raises; False with the knob off."""
+        try:
+            import bookalert
+            st = self._alert_morning_st()
+            return bookalert.morning_due(time.time(), st.get("done"), mark=st) is not None
+        except Exception:  # noqa: BLE001
+            return False
+
+    def _alert_morning_line(self) -> str:
+        """ALERTS_MORNING_LINE: at the night's end, one post in the channel with sound — not a reply — saying what came
+        in the night (bookalert.morning_text); nothing came: no post. Journalled first (a "morning" line with the night's
+        start and end and the count; found again after a restart), so it is never posted twice; a journal that can't be
+        written: tried again each minute, as a held alert's line is. The bridge away at the end: still sent up to six
+        hours late, after that skipped (journalled). Nothing came: no post and no journal line (this process knows the
+        night is dealt with). Nothing of it goes into the friend's day. Returns "" — nothing to do; "sent", "skipped",
+        "nothing", "not_sent"; "later" — its line not written yet (the held releases wait behind it); "failed" — a fault
+        (said once, tried again each minute)."""
+        import bookalert
+        st = self._alert_morning_st()
+        now_t = time.time()
+        if st.get("retry") is not None and now_t < float(st["retry"]):
+            return "later"
+        if st.get("fault_retry") is not None and now_t < float(st["fault_retry"]):
+            return "failed"
+        got = bookalert.morning_due(now_t, st.get("done"), mark=st)
+        if got is None:
+            return ""
+        try:
+            return self._alert_morning_go(got, st, now_t)
+        except Exception as e:  # noqa: BLE001 — a fault: said once a night, tried again each minute; the releases go on
+            if st.get("fault") != got["end"]:
+                st["fault"] = got["end"]
+                _say(f"(the alert desk: the morning line — {type(e).__name__}: {e}; tried again each minute)")
+            st["fault_retry"] = now_t + 60
+            return "failed"
+
+    def _alert_morning_go(self, got: dict, st: dict, now_t: float) -> str:
+        import bookalert
+        es = bookalert.entries()
+        als = bookalert.night_alerts(got["start"], got["end"], es)
+        if not als:  # nothing came: no post and no line — counted again only after a restart, from the same journal
+            st["done"] = got["end"]
+            st.pop("retry", None)
+            return "nothing"
+        what = "skipped" if got["late"] else "sent"
+        aid = f"morning:{int(got['end'])}"
+        day = datetime.fromtimestamp(got["end"]).date().isoformat()
+        text = bookalert.morning_text(als, es) if what == "sent" else ""
+        ok = bookalert.note("morning", aid, day, night_start=int(got["start"]), night_end=int(got["end"]),
+                            count=len(als), tests=sum(1 for e in als if e.get("test")), what=what)
+        if not ok:
+            if what == "sent":
+                if st.get("retry") is None:
+                    _say("(the alert desk: the morning line's journal line could not be written — tried again each minute)")
+                st["retry"] = now_t + 60
+                return "later"
+            st["done"] = got["end"]  # nothing is posted for it: nothing can be posted twice
+            _say("(the alert desk: the morning line is given up — its journal line could not be written"
+                 + (" for six hours" if st.get("retry") is not None else "") + "; nothing was posted)")
+            st.pop("retry", None)
+            return what
+        st["done"] = got["end"]
+        st.pop("retry", None)
+        if what == "sent":
+            try:  # with sound, not a reply: the call carries nothing else
+                self.api("sendMessage", chat_id=bookalert.channel_id(), text=text)
+            except Exception as e:  # noqa: BLE001 — never tried again: a double post is worse
+                _say(f"(the alert desk: the morning line didn't reach the channel — {type(e).__name__}: {e})")
+                bookalert.note("morning", aid, day, night_start=int(got["start"]), night_end=int(got["end"]),
+                               count=len(als), what="not_sent", error=type(e).__name__)
+                return "not_sent"
+            bookalert.note("said", aid, day, where="channel", text=text)
+            _say(f"(the alert desk: the morning line — {len(als)} alert(s) of the night)")
+        elif what == "skipped":
+            _say(f"(the alert desk: the morning line skipped — the house was away when the night ended; {len(als)} alert(s))")
+        return what
 
     def _alert_trip(self, u: dict, e: Exception, job: dict | None = None) -> None:
         """A fault in the alert desk: one console line (the only place the fault's own words go), the alert journalled
@@ -6717,7 +6823,8 @@ class Bridge:
                 if today != day:
                     x, day = {"alert_day": day, "held": True}, today
             try:  # the line in the channel first: a journal that can't be written never keeps it from the keeper
-                self.api("sendMessage", chat_id=cid, text=bookalert.TRIPPED, reply_to_message_id=post.get("message_id"))
+                self.api("sendMessage", chat_id=cid, text=bookalert.TRIPPED, reply_to_message_id=post.get("message_id"),
+                         **self._alert_quiet())  # ALERTS_NIGHT: the night's silence too
                 went = True
             except Exception as e3:  # noqa: BLE001
                 went = False
@@ -10509,7 +10616,7 @@ class Bridge:
             if self.restart_requested:
                 return n  # nothing more this poll; the loop hands over
         if getattr(config, "ALERTS_ON", False) and (getattr(self, "_alert_q", None) or getattr(self, "_alert_wait", None)
-                                                    or self._alert_due()):
+                                                    or self._alert_due() or self._alert_morning_due()):
             self.alerts_tick()  # the alert desk: after the keeper's messages, in the order they came; one turn a poll
         if getattr(self, "_trip_part", None):
             self.trip_part_due()
