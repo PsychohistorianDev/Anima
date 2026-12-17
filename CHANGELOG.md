@@ -1178,6 +1178,22 @@ tagged on its own: the first tag after the rename is v0.13.)
   a browser with many tabs or a video can hold `GAME_GUARD_MB` of the card, and the guard set the brain down for it.
   Those names never count as games now; a real game still does. Nothing changes for a house that never met it. An
   updated house keeps its own `GAME_GUARD_IGNORE`: add the names to it if the brain was set down for a browser.
+- **The phone's "/" menu was never sent** (`TELEGRAM_SET_MENU`, on): the bridge built the menu from the help's
+  commands but never sent it at start, so the phone showed no menu, or an old one. It is now sent at every start (one
+  `setMyCommands` call, said on the console) and mended if Telegram refuses it (below). A guest seated at the start
+  does not stop it. `TELEGRAM_SET_MENU = False`: the bridge never touches the menu, as before.
+- **Telegram refused the whole "/" menu** (`TELEGRAM_MENU_MEND`, on; `TELEGRAM_MENU_DESC_MAX`, 100): Telegram limits
+  the menu's total size as well as each entry, and answers a list over it with one 400 ("Bad Request: …") for all of
+  it; `set_command_menu` printed one line and the phone kept its old menu, without the newer commands. Now, on a
+  400, it reads Telegram's reason and tries again — shorter descriptions, then plainer ones (dashes, ellipses and arrows
+  written out, other symbols dropped), then without the commands it will not take, found by halving — at most 12
+  calls in 10 seconds, the last one holding every command found good. One console line says what was set; one
+  message to your chat says what had to give (only when the phone is paired and no guest is seated); the friend is
+  told nothing; `memory/telegram_menu.json` keeps when, how many, which way, the reason and the names left out (no
+  descriptions, no token; an older one is written over, never deleted). A 429 or a network error is said as before,
+  without a mend. With `TELEGRAM_MENU_DESC_MAX` each description is cut at a word to that many characters from the
+  first call, so a long help fits at once: this shortens the menu's lines even where Telegram took them whole before
+  (0: up to 250, as before). The Discord bridge sets no Telegram menu. `TELEGRAM_MENU_MEND = False`: as before.
 
 ## 0.15 — 2026-10-24 → 2026-11-11
 

@@ -1330,6 +1330,19 @@ TELEGRAM_SHOW_TOKENS = False     # the token line after each reply — /tokens
 # ...and the attempts the rails set aside (salad, a cascade, an echo, a re-roll), words and all, after each reply —
 # /debug on the phone toggles it; off by default
 TELEGRAM_SHOW_ATTEMPTS = False
+# The phone's "/" menu: set from the help's commands at every start (one call to Telegram). False: the bridge never
+# touches the menu, and the phone keeps whatever menu it had.
+TELEGRAM_SET_MENU = True
+# ...and when Telegram refuses the list with a 400 ("Bad Request: …" — it limits the list's total
+# size as well as each entry): Telegram's own reason is read, and the list is tried again with shorter descriptions,
+# then plainer ones, then without the commands it will not take (12 tries at most, a few seconds). One console line,
+# one message to your chat when something had to give (not while a guest is seated), and memory/telegram_menu.json
+# says what was set. Nothing at all unless Telegram refuses. False: a refused menu stays refused, as before.
+TELEGRAM_MENU_MEND = True
+# ...and the descriptions it sends from the first try: each cut at a word to at most this many characters, so a long
+# help does not trip Telegram's size limit and a normal start is one try. 0: up to 250, as before. Nothing without
+# TELEGRAM_MENU_MEND.
+TELEGRAM_MENU_DESC_MAX = 100
 # The painter's prompt with each picture painted in a visit, on the phone — in the caption when it fits, a message
 # after the photo when it doesn't.
 TELEGRAM_PAINT_PROMPT_CHAT = False

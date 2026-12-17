@@ -535,6 +535,12 @@ class DiscordBridge(telegram.Bridge):
         self.fold_if_due()
 
     # ---- the start -----------------------------------------------------------
+    def set_command_menu(self) -> None:
+        """Telegram's "/" menu is Telegram's: this bridge registers no slash commands of its own, and the Telegram
+        call would carry this bot's token to Telegram's address — nothing is called, nothing said (TELEGRAM_MENU_MEND
+        has nothing to mend here)."""
+        return
+
     def _whoami(self) -> str | None:
         """The bot's name — the token tried over REST first, then the gateway opened and its READY waited
         for. None when Discord refuses (said in the window)."""

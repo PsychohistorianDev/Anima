@@ -5770,11 +5770,228 @@ class Bridge:
                 cmds.append({"command": c, "description": desc.strip()[:250] or c})
         if not cmds:
             return
+        if getattr(config, "TELEGRAM_MENU_MEND", False):  # TELEGRAM_MENU_DESC_MAX: shorter from the first try
+            cap = getattr(config, "TELEGRAM_MENU_DESC_MAX", 0)
+            if isinstance(cap, int) and not isinstance(cap, bool) and cap > 0:
+                cmds = [{"command": c["command"], "description": self._menu_cut(c["description"], cap, "…")}
+                        for c in cmds]
         try:
             self.api("setMyCommands", commands=cmds[:100])
             _say(f"the phone's / menu: {len(cmds[:100])} commands")
+            if getattr(config, "TELEGRAM_MENU_MEND", False):  # an older mend's record would mislead now:
+                try:  # this start's is written over it (never deleted); none there — nothing written
+                    f = config.MEMORY_DIR / "telegram_menu.json"
+                    if f.exists():
+                        tmp = f.with_name(f.name + ".tmp")
+                        tmp.write_text(json.dumps({"when": datetime.now().isoformat(timespec="seconds"),
+                                                   "built": len(cmds[:100]), "set": len(cmds[:100]), "way": "full",
+                                                   "reason": "", "left_out": [], "tries": 1},
+                                                  ensure_ascii=False, indent=1), encoding="utf-8")
+                        os.replace(tmp, f)
+                except Exception as e:  # noqa: BLE001
+                    _say(f"(the / menu's record wasn't written: {type(e).__name__})")
         except Exception as e:  # noqa: BLE001
+            if (getattr(config, "TELEGRAM_MENU_MEND", False) and isinstance(e, urllib.error.HTTPError)
+                    and e.code == 400):
+                try:
+                    self._menu_mend(cmds[:100], e)
+                    return
+                except Exception as e2:  # noqa: BLE001 — a nicety, never the start down
+                    _say(f"(the / menu wasn't set, and mending it failed: {type(e2).__name__})")
+                    return
             _say(f"(the / menu wasn't set: {type(e).__name__}: {e})")
+
+    # ---- the / menu mended (TELEGRAM_MENU_MEND) ---------------------------------------------------------------------
+    # Telegram can refuse the whole list with a 400 even when every entry is within its documented limits (it also
+    # limits the list's total size); the phone then keeps its old menu and newer commands never show. Which entry or
+    # which limit it was is not guessed: Telegram's reason is read, and the list is tried shorter, then plainer, then
+    # without the commands it will not take. Every try that goes through sets the menu, so the last one holds every
+    # command found good. None of it is the friend's business: nothing enters their history. The token is in the
+    # URL — never printed.
+    MENU_TRIES = 12  # every setMyCommands of one start, the first included
+    MENU_GAP_S = 0.3  # between two tries
+    MENU_WITHIN_S = 10.0  # the mend gives up after this long, keeping what it set
+    MENU_DESC_MAX = 100
+    _MENU_PLAIN = {"—": "-", "–": "-", "−": "-", "…": "...", "→": "->", "←": "<-", "↔": "<->", "⇒": "=>",
+                   "‘": "'", "’": "'", "‚": ",", "“": '"', "”": '"', "„": '"', "•": "-", "\u00a0": " "}
+
+    @staticmethod
+    def _menu_cut(text: str, limit: int, tail: str) -> str:
+        """At most limit characters, cut at a word with tail at the end."""
+        if len(text) <= limit:
+            return text
+        cut = text[:limit - len(tail)]
+        sp = cut.rfind(" ")
+        if sp > limit // 2:
+            cut = cut[:sp]
+        return cut.rstrip(" ,;:-—–(") + tail
+
+    @classmethod
+    def _menu_plain(cls, text: str, name: str) -> str:
+        """Only Basic Latin and Latin-1 letters and punctuation: the dashes, the ellipsis and the arrows written out, the
+        rest (emoji, box characters…) dropped; nothing left — the command's own name."""
+        out = []
+        for ch in text:
+            ch = cls._MENU_PLAIN.get(ch, ch)
+            out.append(ch if all(" " <= c <= "~" or "\u00a1" <= c <= "\u00ff" for c in ch) else " ")
+        return " ".join("".join(out).split()) or name
+
+    def _menu_reason(self, err) -> str:
+        """Telegram's own reason, from the refused call's body: its description, or the body's first words; at most
+        200 characters; "" when there is none. Never the URL (it holds the token)."""
+        try:
+            raw = err.read(65536) or b""
+        except Exception:  # noqa: BLE001
+            raw = b""
+        text = raw.decode("utf-8", "replace") if isinstance(raw, (bytes, bytearray)) else ""
+        try:
+            d = json.loads(text)
+            text = str(d.get("description") or "") if isinstance(d, dict) else ""
+        except ValueError:
+            pass
+        text = " ".join(text.split())
+        if self.token:
+            text = text.replace(str(self.token), "…")
+        return text[:200]
+
+    def _menu_mend(self, cmds: list, err) -> None:
+        """The list refused (a 400): tried again shorter, plainer, then without what Telegram will not take — the
+        console told, the keeper's chat told once (after the guest's seat is known, _menu_tell),
+        memory/telegram_menu.json."""
+        sleep = getattr(self, "_menu_sleep", time.sleep)
+        clock = getattr(self, "_menu_clock", time.monotonic)
+        start = clock()
+        reason = self._menu_reason(err)
+        calls = [1]  # the first, refused
+        last_set: list = []  # the commands the last try that went through set
+
+        class _Stop(Exception):
+            pass
+
+        def try_set(lst: list) -> bool:
+            """True: set. False: refused (a 400). _Stop: no more tries (the count, the time, any other failure)."""
+            if calls[0] >= self.MENU_TRIES or clock() - start >= self.MENU_WITHIN_S:
+                raise _Stop()
+            sleep(self.MENU_GAP_S)
+            calls[0] += 1
+            try:
+                self.api("setMyCommands", patience=max(1.0, min(5.0, self.MENU_WITHIN_S - (clock() - start))),
+                         commands=lst)
+            except urllib.error.HTTPError as e:
+                if e.code == 400:
+                    return False
+                raise _Stop() from None
+            except Exception:  # noqa: BLE001
+                raise _Stop() from None
+            last_set[:] = lst
+            return True
+
+        names = [c["command"] for c in cmds]
+        kind = "full"
+        short = [{"command": c["command"], "description": self._menu_cut(c["description"], self.MENU_DESC_MAX, "…")}
+                 for c in cmds]
+        plain = [{"command": c["command"], "description": self._menu_cut(
+            self._menu_plain(c["description"], c["command"]), self.MENU_DESC_MAX, "...")} for c in cmds]
+        way, bad = "none", []
+        try:
+            last = cmds
+            if short != last:
+                last, kind = short, "short"
+                if try_set(short):
+                    way = "short"
+            if way == "none" and plain != last:
+                last, kind = plain, "plain"
+                if try_set(plain):
+                    way = "plain"
+            if way == "none":
+                way = "partial"
+                good: list = []  # indices set so far (the last try that went through set exactly these)
+
+                def try_with(ix: list) -> bool:
+                    s = sorted(set(good) | set(ix))
+                    if try_set([last[i] for i in s]):
+                        good[:] = s
+                        return True
+                    return False
+                # by halves: the biggest group known to hold a refused command is split next; a group not tried yet
+                # (beside a refused half) is tried with the others once it is the bigger question
+                refused, untried = [list(range(len(last)))], []
+                while True:
+                    for g in [g for g in refused if len(g) == 1]:
+                        refused.remove(g)
+                        bad.append(g[0])
+                    rest = sorted(i for g in untried for i in g)
+                    big = max(refused, key=len) if refused else []
+                    if not rest and not big:
+                        break
+                    if rest and len(rest) >= 2 * len(big):
+                        untried = []
+                        if not try_with(rest):
+                            refused.append(rest)
+                        continue
+                    refused.remove(big)
+                    half = (len(big) + 1) // 2
+                    if try_with(big[:half]):
+                        refused.append(big[half:])
+                    else:
+                        refused.append(big[:half])
+                        untried.append(big[half:])
+        except _Stop:
+            pass
+        got = [c["command"] for c in last_set]
+        if way == "partial" and not got:
+            way = "none"
+        left = [n for n in names if n not in got] if way in ("partial", "none") else []
+        if way == "partial" and not left:  # every command went through after all: the list as last tried
+            way = kind
+        if way == "none":
+            left = []
+        said = f' — "{reason}"' if reason else ""
+        if way == "short":
+            line = f"the phone's / menu: {len(got)} commands (Telegram refused the full descriptions{said}; set with shorter ones)"
+        elif way == "plain":
+            line = (f"the phone's / menu: {len(got)} commands (Telegram refused the full descriptions{said}; set with "
+                    "shorter, plainer ones)")
+        elif way == "partial":
+            line = (f"the phone's / menu: {len(got)} of {len(names)} commands (Telegram refused the list{said}; left out: "
+                    + ", ".join("/" + n for n in left) + ")")
+        elif way == "full":
+            line = f"the phone's / menu: {len(got)} commands (Telegram refused the list{said}; it went through when tried again)"
+        else:
+            line = (f"(the / menu wasn't set: Telegram refused it{said}, and the mend found nothing it would take; the old "
+                    "menu stays)")
+        if self.token:
+            line = line.replace(str(self.token), "…")
+        _say(line)
+        head = "The / menu on your phone was refused by Telegram as it stood" + (f' ("{reason}")' if reason else "") + ". "
+        self._menu_note = head + {
+            "short": "It is set now with shorter descriptions.",
+            "plain": "It is set now with shorter, plainer descriptions.",
+            "partial": "It is set now without: " + ", ".join("/" + n for n in left) + ".",
+            "full": "It went through when tried again.",
+            "none": "It could not be set at all; the old menu stays."}[way]
+        try:
+            f = config.MEMORY_DIR / "telegram_menu.json"
+            tmp = f.with_name(f.name + ".tmp")
+            tmp.write_text(json.dumps({"when": datetime.now().isoformat(timespec="seconds"), "built": len(names),
+                                       "set": len(got), "way": way, "reason": reason, "left_out": left,
+                                       "tries": calls[0]}, ensure_ascii=False, indent=1), encoding="utf-8")
+            os.replace(tmp, f)
+        except Exception as e:  # noqa: BLE001
+            _say(f"(the / menu's record wasn't written: {type(e).__name__})")
+
+    def _menu_tell(self) -> None:
+        """(TELEGRAM_MENU_MEND) At the start, once the guest's seat is known: the mend's one line to the keeper's chat —
+        only when the phone is paired and no guest is seated anywhere (then the console line was all). Once."""
+        note, self._menu_note = getattr(self, "_menu_note", ""), ""
+        if not note or not self.chat_id:
+            return
+        try:
+            if self._alert_guest() or self._tr_guest():
+                return
+            self.notice(note)
+        except Exception as e:  # noqa: BLE001
+            _say(f"(the / menu's line didn't reach the phone: {type(e).__name__})")
 
     def pages_watch_if_due(self) -> None:
         """Every ten minutes: a page that rides whole, near its ceiling or past it — told once a day."""
@@ -11372,6 +11589,8 @@ class Bridge:
         if me is None:
             return
         _say(f"the bridge is up: {me} ↔ {chat.friend_name()}")
+        if getattr(config, "TELEGRAM_SET_MENU", False):  # the phone's "/" menu, from the help (none on Discord)
+            self.set_command_menu()
         picked = self.resume()
         if picked:
             _say(picked)
@@ -11388,6 +11607,8 @@ class Bridge:
                     self.notice(f"({seated})")
                 except Exception:
                     pass
+        if getattr(config, "TELEGRAM_MENU_MEND", False):  # the / menu's mend, told now the seat is known
+            self._menu_tell()
         playing = self.game_restore_line()  # a game still open (adventures.json), and the phone is told
         if playing:
             _say(playing)

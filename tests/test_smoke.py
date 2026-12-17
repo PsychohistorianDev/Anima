@@ -37623,6 +37623,498 @@ if _PN_BOX0.exists():
     _PN_BOX0.rename(_PN_BOX)
 _pn_sh.rmtree(_PN_TMP, ignore_errors=True)
 
+# ---- port 0.16 (o): the phone's "/" menu mended when Telegram refuses it (TELEGRAM_MENU_MEND, on;
+# TELEGRAM_MENU_DESC_MAX, 100) ----------------------------------------------------------------------------------------
+# A fake phone refuses setMyCommands by rule with a real HTTPError 400 (its URL holds the bot's token, its body
+# Telegram's JSON or another one); the mend's sleep and clock are fakes (no real waits); the record goes to a fresh
+# memory folder; the brain is a counter that must stay at nought.
+import io as _mm_io
+import json as _mm_json
+import re as _mm_re
+import shutil as _mm_sh
+import tempfile as _mm_tf
+import urllib.error as _mm_ue
+import discord_bridge as _mm_dc
+import telegram as _mm_tg
+
+_MM_MISSING = object()
+_MM_KEYS = ("TELEGRAM_SET_MENU", "TELEGRAM_MENU_MEND", "TELEGRAM_MENU_DESC_MAX", "MEMORY_DIR", "TELEGRAM_QUIET_HOURS", "PORTFOLIO_ANALYST",
+            "PORTFOLIO_EXPORT")
+_mm_saved = {k_: getattr(config, k_, _MM_MISSING) for k_ in _MM_KEYS}
+_MM_SHIPPED = {k_: _mm_saved[k_] for k_ in ("TELEGRAM_SET_MENU", "TELEGRAM_MENU_MEND", "TELEGRAM_MENU_DESC_MAX")}
+_MM_TMP = Path(_mm_tf.mkdtemp(prefix="mm-"))
+config.MEMORY_DIR = _MM_TMP
+config.TELEGRAM_QUIET_HOURS = (6, 6)
+config.PORTFOLIO_ANALYST = config.PORTFOLIO_EXPORT = False  # the start's other work, not tested here
+import portfolio as _mm_pf
+_mm_seats = (_mm_tg.tools._guest_seated, _mm_pf.guest_here)  # no guest anywhere unless a check seats one
+_mm_tg.tools._guest_seated = lambda: False
+_mm_pf.guest_here = lambda: ""
+_MM_TOKEN = "made-up-key-for-these-checks-menu-marker-5150"
+_MM_REC = _MM_TMP / "telegram_menu.json"
+_mm_brain = []
+_mm_stubs = (ollama_client.chat, ollama_client._post, _mm_tg._say)
+ollama_client.chat = lambda *a, **k: _mm_brain.append("chat") or {"role": "assistant", "content": "ok."}
+ollama_client._post = lambda *a, **k: _mm_brain.append("post") or {}
+_mm_said = []
+_mm_tg._say = lambda text: _mm_said.append(str(text))
+
+
+def _mm_latin(s_):
+    return all(" " <= ch_ <= "~" or "\u00a1" <= ch_ <= "\u00ff" for ch_ in s_)
+
+
+class _MmPhone:
+    """setMyCommands refused by rule; every call and every sleep recorded in order; messages kept."""
+
+    def __init__(self, rule=None, body="json", first=None):
+        self.rule = rule or (lambda cmds: None)
+        self.body = body
+        self.first = first
+        self.events = []  # ("call", patience, commands, accepted) / ("sleep", s)
+        self.sent = []
+
+    def _http(self, code, desc):
+        url = f"https://api.telegram.org/bot{_MM_TOKEN}/setMyCommands"
+        if self.body == "json":
+            raw = _mm_json.dumps({"ok": False, "error_code": code, "description": desc}).encode()
+        elif self.body == "none":
+            raw = None
+        elif self.body == "nonjson":
+            raw = b"<html><body>400 Bad Request\n a proxy's page</body></html>"
+        elif self.body == "huge":
+            raw = b'{"ok":false,"description":"' + b"x" * (5 * 1024 * 1024) + b'"}'
+        else:  # "token": a body that carries the token (Telegram never does; the scrub is checked anyway)
+            raw = _mm_json.dumps({"ok": False, "description": f"Bad Request: bot{_MM_TOKEN} says no"}).encode()
+        return _mm_ue.HTTPError(url, code, "Bad Request" if code == 400 else "Too Many Requests", {},
+                                _mm_io.BytesIO(raw) if raw is not None else None)
+
+    def api(self, method, patience=30, **p):
+        if method == "sendMessage":
+            self.sent.append(str(p.get("text")))
+            return {}
+        if method != "setMyCommands":
+            return {}
+        cmds_ = _mm_json.loads(_mm_json.dumps(p.get("commands") or []))
+        n_ = sum(1 for e_ in self.events if e_[0] == "call")
+        if n_ == 0 and self.first == "429":
+            self.events.append(("call", patience, cmds_, False))
+            raise self._http(429, "Too Many Requests: retry after 5")
+        if n_ == 0 and self.first == "urlerror":
+            self.events.append(("call", patience, cmds_, False))
+            raise _mm_ue.URLError("the network is down (a test)")
+        why_ = self.rule(cmds_)
+        self.events.append(("call", patience, cmds_, not why_))
+        if why_:
+            raise self._http(400, why_)
+        return True
+
+    def calls(self):
+        return [e_ for e_ in self.events if e_[0] == "call"]
+
+
+def _mm_files():
+    return {str(p_.relative_to(_MM_TMP)): p_.read_bytes() for p_ in _MM_TMP.rglob("*") if p_.is_file()}
+
+
+def _mm_run(rule=None, body="json", first=None, mend=True, cap=0, chat_id=777, step=0.0, stale=None):
+    """One start's menu: set_command_menu, then the tell as run() makes it — what the phone got, what was said, the
+    record, the files, the history and the brain untouched."""
+    for p_ in list(_MM_TMP.iterdir()):
+        _mm_sh.rmtree(p_) if p_.is_dir() else p_.unlink()
+    if stale is not None:
+        _MM_REC.write_bytes(stale)
+    config.__dict__.pop("TELEGRAM_MENU_MEND", None)
+    config.__dict__.pop("TELEGRAM_MENU_DESC_MAX", None)
+    if mend is not _MM_MISSING:
+        config.TELEGRAM_MENU_MEND = mend
+    if cap is not _MM_MISSING:
+        config.TELEGRAM_MENU_DESC_MAX = cap
+    ph_ = _MmPhone(rule, body, first)
+    b_ = _mm_tg.Bridge(_MM_TOKEN, chat_id)
+    b_.api = ph_.api
+    b_.send_file = lambda *a, **k: {}
+    clock_ = [1000.0]
+
+    def sleep_(s_):
+        ph_.events.append(("sleep", float(s_)))
+        clock_[0] += float(s_) + step
+    b_._menu_sleep = sleep_
+    b_._menu_clock = lambda: clock_[0]
+    hist_ = _mm_json.dumps(b_.history)
+    brain_ = len(_mm_brain)
+    del _mm_said[:]
+    b_.set_command_menu()
+    if getattr(config, "TELEGRAM_MENU_MEND", False):  # as run() does once the guest's seat is known
+        b_._menu_tell()
+    rec_ = _mm_json.loads(_MM_REC.read_text(encoding="utf-8")) if _MM_REC.exists() else None
+    return dict(phone=ph_, calls=ph_.calls(), said=list(_mm_said), sent=list(ph_.sent), rec=rec_, files=_mm_files(),
+                same=_mm_json.dumps(b_.history) == hist_ and len(_mm_brain) == brain_, bridge=b_)
+
+
+def _mm_gaps(r_):
+    """Every call after the first comes after a sleep of at least 0.3 s."""
+    ev_, ok_ = r_["phone"].events, True
+    for i_, e_ in enumerate(ev_):
+        if e_[0] == "call" and i_ > 0 and any(x_[0] == "call" for x_ in ev_[:i_]):
+            ok_ = ok_ and ev_[i_ - 1][0] == "sleep" and ev_[i_ - 1][1] >= 0.3
+    return ok_
+
+
+def _mm_clean(r_):
+    blob_ = _mm_json.dumps([r_["said"], r_["sent"], r_["rec"]], ensure_ascii=False)
+    return (_MM_TOKEN not in blob_ and "menu-marker" not in blob_
+            and not any(_MM_TOKEN.encode() in v_ for v_ in r_["files"].values()))
+
+
+_MM_HEAD = "The / menu on your phone was refused by Telegram as it stood"
+# the list the bridge builds, as the parent sent it (MEND off): every description up to 250 characters
+_mm_full = _mm_run(mend=False)
+_MM_FULL = _mm_full["calls"][0][2]
+_MM_NAMES = [c_["command"] for c_ in _MM_FULL]
+_MM_N = len(_MM_FULL)
+_MM_SHORT = [{"command": c_["command"], "description": _mm_tg.Bridge._menu_cut(c_["description"], 100, "…")}
+             for c_ in _MM_FULL]
+_MM_LIMIT = sum(len(c_["description"]) for c_ in _MM_SHORT)  # a total-size limit the short form meets and the full not
+_mm_total = lambda cmds: (None if sum(len(c_["description"]) for c_ in cmds) <= _MM_LIMIT
+                          else "Bad Request: BOT_COMMANDS_TOO_MUCH")
+check("menu mend (0.16): the template's own menu, as built — over 30 commands, some descriptions past 100 characters, "
+      "none past 250, the total over the short form's (so the cases below test what they say)",
+      _MM_N > 30 and any(len(c_["description"]) > 100 for c_ in _MM_FULL)
+      and all(len(c_["description"]) <= 250 for c_ in _MM_FULL)
+      and sum(len(c_["description"]) for c_ in _MM_FULL) > _MM_LIMIT
+      and any(not _mm_latin(c_["description"]) for c_ in _MM_FULL), (_MM_N, _MM_LIMIT))
+
+# accepted at once: today's call and line, nothing else
+_mm_a = _mm_run(cap=0)
+check("menu mend (0.16): accepted at once (TELEGRAM_MENU_DESC_MAX 0) — one call with the list as before, today's line, "
+      "no message, no record, no sleep",
+      [c_[2] for c_ in _mm_a["calls"]] == [_MM_FULL] and _mm_a["said"] == [f"the phone's / menu: {_MM_N} commands"]
+      and _mm_a["sent"] == [] and _mm_a["files"] == {} and _mm_a["phone"].events[0][0] == "call"
+      and len(_mm_a["phone"].events) == 1 and _mm_a["same"], _mm_a["said"])
+_mm_a2 = _mm_run(cap=100)
+check("menu mend (0.16): TELEGRAM_MENU_DESC_MAX 100 — the first call already carries every description cut at a word to "
+      "100 characters with \"…\" (the short ones untouched); one call, today's line, no message",
+      [c_[2] for c_ in _mm_a2["calls"]] == [_MM_SHORT] and _mm_a2["said"] == [f"the phone's / menu: {_MM_N} commands"]
+      and _mm_a2["sent"] == [] and _mm_a2["files"] == {}
+      and all(len(c_["description"]) <= 100 for c_ in _MM_SHORT)
+      and all(c_ == f_ for c_, f_ in zip(_MM_SHORT, _MM_FULL) if len(f_["description"]) <= 100)
+      and all(c_["description"].endswith("…") and f_["description"].startswith(c_["description"][:-1])
+              for c_, f_ in zip(_MM_SHORT, _MM_FULL) if len(f_["description"]) > 100), _mm_a2["said"])
+for _mm_bad_cap in (True, -5, "100", 2.5):
+    _mm_bc = _mm_run(cap=_mm_bad_cap)
+    if [c_[2] for c_ in _mm_bc["calls"]] != [_MM_FULL]:
+        break
+check("menu mend (0.16): TELEGRAM_MENU_DESC_MAX not a positive whole number (True, -5, \"100\", 2.5) — the list as "
+      "before", [c_[2] for c_ in _mm_bc["calls"]] == [_MM_FULL], _mm_bad_cap)
+
+# a limit on the total size: the long form refused, the short taken
+_mm_t = _mm_run(_mm_total, cap=0)
+check("menu mend (0.16): a total-size limit, TELEGRAM_MENU_DESC_MAX 0 — two calls (the full list, then the short), "
+      "Telegram's reason read, one console line, one message to the keeper, the record says short",
+      [c_[2] for c_ in _mm_t["calls"]] == [_MM_FULL, _MM_SHORT] and [c_[3] for c_ in _mm_t["calls"]] == [False, True]
+      and _mm_t["said"] == [f"the phone's / menu: {_MM_N} commands (Telegram refused the full descriptions — "
+                            f"\"Bad Request: BOT_COMMANDS_TOO_MUCH\"; set with shorter ones)"]
+      and _mm_t["sent"] == [f"{_MM_HEAD} (\"Bad Request: BOT_COMMANDS_TOO_MUCH\"). It is set now with shorter descriptions."]
+      and _mm_t["rec"] is not None and {k_: v_ for k_, v_ in _mm_t["rec"].items() if k_ != "when"}
+      == {"built": _MM_N, "set": _MM_N, "way": "short", "reason": "Bad Request: BOT_COMMANDS_TOO_MUCH", "left_out": [],
+          "tries": 2}
+      and set(_mm_t["files"]) == {"telegram_menu.json"} and _mm_gaps(_mm_t) and _mm_t["same"], (_mm_t["said"], _mm_t["rec"]))
+_mm_t2 = _mm_run(_mm_total, cap=100)
+check("menu mend (0.16): the same limit with TELEGRAM_MENU_DESC_MAX 100 (as shipped) — one call, today's line, no "
+      "message, no record", len(_mm_t2["calls"]) == 1 and _mm_t2["calls"][0][3]
+      and _mm_t2["said"] == [f"the phone's / menu: {_MM_N} commands"] and _mm_t2["sent"] == [] and _mm_t2["files"] == {},
+      _mm_t2["said"])
+check("menu mend (0.16): the shipped defaults — TELEGRAM_SET_MENU True, TELEGRAM_MENU_MEND True, "
+      "TELEGRAM_MENU_DESC_MAX 100",
+      _MM_SHIPPED == {"TELEGRAM_SET_MENU": True, "TELEGRAM_MENU_MEND": True, "TELEGRAM_MENU_DESC_MAX": 100}, _MM_SHIPPED)
+
+# refused unless plain
+_mm_p = _mm_run(lambda cmds: None if all(_mm_latin(c_["description"]) for c_ in cmds) else "Bad Request: odd characters",
+                cap=0)
+_mm_pl = _mm_p["calls"][-1][2] if _mm_p["calls"] else []
+check("menu mend (0.16): refused unless plain — three calls (full, short, plain); the last holds every command, each "
+      "description Latin-1 only, at most 100 characters, dashes and ellipses written out, never empty; way plain",
+      [c_[3] for c_ in _mm_p["calls"]] == [False, False, True] and [c_["command"] for c_ in _mm_pl] == _MM_NAMES
+      and all(_mm_latin(c_["description"]) and 0 < len(c_["description"]) <= 100 for c_ in _mm_pl)
+      and not any(ch_ in c_["description"] for c_ in _mm_pl for ch_ in "—…→")
+      and _mm_p["rec"]["way"] == "plain" and _mm_p["rec"]["tries"] == 3
+      and _mm_p["sent"] == [f"{_MM_HEAD} (\"Bad Request: odd characters\"). It is set now with shorter, plainer "
+                            "descriptions."]
+      and _mm_p["said"][0].endswith("set with shorter, plainer ones)") and _mm_gaps(_mm_p), _mm_p["said"])
+check("menu mend (0.16): a description made only of symbols becomes the command's own name; dashes, ellipses, arrows "
+      "and curly quotes are written out",
+      _mm_tg.Bridge._menu_plain("✨🌙 ✨", "room") == "room"
+      and _mm_tg.Bridge._menu_plain("a — b … c → d “e”", "x") == "a - b ... c -> d \"e\"")
+
+# one bad command; two far apart
+_MM_ONE = _MM_NAMES[_MM_N // 3]
+_mm_o = _mm_run(lambda cmds: "Bad Request: BOT_COMMAND_INVALID" if any(c_["command"] == _MM_ONE for c_ in cmds)
+                else None, cap=0)
+check("menu mend (0.16): one command Telegram will not take — left out and named; the last call that went through "
+      "holds every other command; at most 12 calls, each after a 0.3 s sleep; way partial",
+      any(x_[3] for x_ in _mm_o["calls"])
+      and [c_["command"] for c_ in [x_ for x_ in _mm_o["calls"] if x_[3]][-1][2]] == [n_ for n_ in _MM_NAMES if n_ != _MM_ONE]
+      and len(_mm_o["calls"]) <= 12 and _mm_gaps(_mm_o)
+      and _mm_o["rec"]["way"] == "partial" and _mm_o["rec"]["left_out"] == [_MM_ONE]
+      and _mm_o["rec"]["set"] == _MM_N - 1 and _mm_o["rec"]["tries"] == len(_mm_o["calls"])
+      and _mm_o["said"] == [f"the phone's / menu: {_MM_N - 1} of {_MM_N} commands (Telegram refused the list — "
+                            f"\"Bad Request: BOT_COMMAND_INVALID\"; left out: /{_MM_ONE})"]
+      and _mm_o["sent"] == [f"{_MM_HEAD} (\"Bad Request: BOT_COMMAND_INVALID\"). It is set now without: /{_MM_ONE}."],
+      (len(_mm_o["calls"]), _mm_o["said"]))
+_MM_TWO = {_MM_NAMES[1], _MM_NAMES[-2]}
+_mm_w = _mm_run(lambda cmds: "Bad Request: BOT_COMMAND_INVALID" if any(c_["command"] in _MM_TWO for c_ in cmds)
+                else None, cap=0)
+_mm_wl = [x_ for x_ in _mm_w["calls"] if x_[3]]
+_mm_wo = _mm_w["rec"]["left_out"]
+check("menu mend (0.16): two bad commands far apart — both left out (with others the 12 calls could not clear) and "
+      "every one left out named, in the order of the list; the last call that went through holds every command not "
+      "left out; within 12 calls",
+      _mm_wl and _MM_TWO <= set(_mm_wo) and _mm_wo == [n_ for n_ in _MM_NAMES if n_ in _mm_wo]
+      and [c_["command"] for c_ in _mm_wl[-1][2]] == [n_ for n_ in _MM_NAMES if n_ not in _mm_wo]
+      and _mm_w["rec"]["set"] == _MM_N - len(_mm_wo) and len(_mm_w["calls"]) <= 12 and _mm_gaps(_mm_w)
+      and _mm_w["sent"] == [f"{_MM_HEAD} (\"Bad Request: BOT_COMMAND_INVALID\"). It is set now without: "
+                            + ", ".join("/" + n_ for n_ in _mm_wo) + "."], (len(_mm_w["calls"]), _mm_w["rec"]))
+# every command refused
+_mm_e = _mm_run(lambda cmds: "Bad Request: no", cap=0)
+check("menu mend (0.16): every command refused — the old menu stays, said once on the console and once to the keeper; "
+      "nothing went through; within 12 calls; way none",
+      not any(c_[3] for c_ in _mm_e["calls"]) and len(_mm_e["calls"]) <= 12 and _mm_gaps(_mm_e)
+      and _mm_e["said"] == ["(the / menu wasn't set: Telegram refused it — \"Bad Request: no\", and the mend found "
+                            "nothing it would take; the old menu stays)"]
+      and _mm_e["sent"] == [f"{_MM_HEAD} (\"Bad Request: no\"). It could not be set at all; the old menu stays."]
+      and _mm_e["rec"]["way"] == "none" and _mm_e["rec"]["set"] == 0, (len(_mm_e["calls"]), _mm_e["said"]))
+# the budget: count and time
+_mm_bud = _mm_run(lambda cmds: "Bad Request: no" if len(cmds) > 1 else None, cap=0)
+check("menu mend (0.16): a mend that could go on — stopped at 12 setMyCommands in all, the first included; what was "
+      "set is said", len(_mm_bud["calls"]) == 12 and _mm_bud["rec"]["tries"] == 12 and _mm_gaps(_mm_bud)
+      and len(_mm_bud["said"]) == 1 and len(_mm_bud["sent"]) == 1, (len(_mm_bud["calls"]), _mm_bud["said"]))
+_mm_slow = _mm_run(lambda cmds: "Bad Request: no" if len(cmds) > 1 else None, cap=0, step=3.0)
+check("menu mend (0.16): a slow Telegram — no new call once 10 seconds have gone (each call's patience within what is "
+      "left, at least 1 s); said once",
+      len(_mm_slow["calls"]) == 5 and all(1.0 <= c_[1] <= 5.0 for c_ in _mm_slow["calls"][1:])
+      and len(_mm_slow["said"]) == 1, [(c_[1], c_[3]) for c_ in _mm_slow["calls"]])
+
+# the reason: no body, not JSON, a huge body, a body with the token in it
+_mm_nb = _mm_run(_mm_total, body="none", cap=0)
+_mm_nj = _mm_run(_mm_total, body="nonjson", cap=0)
+_mm_hg = _mm_run(_mm_total, body="huge", cap=0)
+_mm_tk = _mm_run(_mm_total, body="token", cap=0)
+check("menu mend (0.16): a 400 with no body — mended all the same, no reason quoted",
+      _mm_nb["rec"]["way"] == "short" and _mm_nb["rec"]["reason"] == ""
+      and _mm_nb["said"] == [f"the phone's / menu: {_MM_N} commands (Telegram refused the full descriptions; set with "
+                             "shorter ones)"]
+      and _mm_nb["sent"] == [f"{_MM_HEAD}. It is set now with shorter descriptions."], _mm_nb["said"])
+check("menu mend (0.16): a body that is not JSON — its first words as the reason, on one line",
+      _mm_nj["rec"]["way"] == "short" and _mm_nj["rec"]["reason"].startswith("<html><body>400 Bad Request a proxy")
+      and "\n" not in _mm_nj["said"][0], _mm_nj["rec"])
+check("menu mend (0.16): a 5 MB body — at most 200 characters of it kept anywhere, mended all the same",
+      _mm_hg["rec"]["way"] == "short" and len(_mm_hg["rec"]["reason"]) <= 200
+      and all(len(s_) < 600 for s_ in _mm_hg["said"] + _mm_hg["sent"])
+      and len(_mm_hg["files"]["telegram_menu.json"]) < 2000, len(_mm_hg["rec"]["reason"]))
+check("menu mend (0.16): the bot's token (in every refused call's URL, and once in the body) in no console line, "
+      "message or file",
+      all(_mm_clean(r_) for r_ in (_mm_t, _mm_p, _mm_o, _mm_w, _mm_e, _mm_bud, _mm_nb, _mm_nj, _mm_hg, _mm_tk))
+      and _mm_tk["rec"]["reason"] == "Bad Request: bot… says no", _mm_tk["rec"])
+
+# a 429, a network error: today's line, no mend
+_mm_429 = _mm_run(_mm_total, first="429", cap=0)
+_mm_ue1 = _mm_run(_mm_total, first="urlerror", cap=0)
+check("menu mend (0.16): a 429 or a network error — one call, today's line only, no mend, no message, no record",
+      len(_mm_429["calls"]) == 1 and _mm_429["said"] == ["(the / menu wasn't set: HTTPError: HTTP Error 429: Too Many "
+                                                        "Requests)"]
+      and len(_mm_ue1["calls"]) == 1 and _mm_ue1["said"] == ["(the / menu wasn't set: URLError: <urlopen error the "
+                                                            "network is down (a test)>)"]
+      and _mm_429["sent"] == _mm_ue1["sent"] == [] and _mm_429["files"] == _mm_ue1["files"] == {},
+      (_mm_429["said"], _mm_ue1["said"]))
+
+# the keeper's message: once; not unpaired; not with a guest seated here or at another door
+_mm_up = _mm_run(_mm_total, cap=0, chat_id=0)
+check("menu mend (0.16): the phone not paired — the console line and the record, no message",
+      _mm_up["sent"] == [] and len(_mm_up["said"]) == 1 and _mm_up["rec"]["way"] == "short", _mm_up["sent"])
+_mm_g = _mm_run(_mm_total, cap=0)
+_mm_g["bridge"]._menu_tell()
+check("menu mend (0.16): the keeper is told once — a second tell says nothing more",
+      len(_mm_g["sent"]) == 1 and _mm_g["phone"].sent == _mm_g["sent"], _mm_g["phone"].sent)
+_mm_gs = []
+for _mm_where in ("here", "another door"):
+    config.TELEGRAM_MENU_MEND, config.TELEGRAM_MENU_DESC_MAX = True, 0
+    _mm_ph = _MmPhone(_mm_total)
+    _mm_b = _mm_tg.Bridge(_MM_TOKEN, 777)
+    _mm_b.api = _mm_ph.api
+    _mm_b._menu_sleep = lambda s_: None
+    _mm_b.set_command_menu()
+    _mm_seat0 = _mm_tg.tools._guest_seated
+    if _mm_where == "here":
+        _mm_b.guest = "Wren"
+    else:
+        _mm_tg.tools._guest_seated = lambda: True
+    try:
+        _mm_b._menu_tell()
+    finally:
+        _mm_tg.tools._guest_seated = _mm_seat0
+    _mm_gs.append((_mm_ph.sent, _mm_b._menu_note))
+check("menu mend (0.16): a guest seated here or at another door — no message (the console line was all), and none "
+      "later", _mm_gs == [([], ""), ([], "")], _mm_gs)
+check("menu mend (0.16): nothing of the mend in the friend's history, no request to the brain, in any case above",
+      all(r_["same"] for r_ in (_mm_t, _mm_p, _mm_o, _mm_w, _mm_e, _mm_bud, _mm_nb, _mm_hg, _mm_429, _mm_up))
+      and _mm_brain == [], _mm_brain)
+
+# run(): the tell comes once the guest's seat is known — before the start's other lines; with a guest seated, none
+_mm_run_seen = []
+
+
+class _MmStop(Exception):
+    pass
+
+
+def _mm_start(guest="", mend=True, setmenu=True, rule=None, discord=False):
+    """run() up to the start's background work: what the phone got (the menu's calls, the messages) and what was said."""
+    for k_, v_ in (("TELEGRAM_MENU_MEND", mend), ("TELEGRAM_SET_MENU", setmenu)):
+        config.__dict__.pop(k_, None)
+        if v_ is not _MM_MISSING:
+            setattr(config, k_, v_)
+    config.TELEGRAM_MENU_DESC_MAX = 0
+    ph_ = _MmPhone(rule)
+    b_ = (_mm_dc.DiscordBridge if discord else _mm_tg.Bridge)(_MM_TOKEN, 777)
+    b_.api = ph_.api
+    if discord:
+        b_.rest = lambda method, path, body=None, patience=30: (
+            ph_.events.append(("rest", method, path)) or (ph_.sent.append(str((body or {}).get("content"))) if body else 0)
+            or {})
+    b_._menu_sleep = lambda s_: None
+    b_._whoami = lambda: "@testbot"
+    b_.resume = lambda: ""
+
+    def seat_():
+        b_.guest = guest
+        return f"{guest} is still at the desk" if guest else ""
+    b_.restore_guest = seat_
+    b_.game_restore_line = lambda: ph_.sent.append("(game line)") or ""
+    b_.trip_restore_line = lambda: ""
+    b_.penpal_collect_restore_line = lambda: ""
+    b_.resume_orphan = lambda: ""
+    b_.afterglow_orphan = lambda: None
+    b_.history = [{"role": "user", "content": "an open visit"}]
+    carry_ = _mm_tg.chat.carry_orphan
+    _mm_tg.chat.carry_orphan = lambda *a, **k: ""
+    b_.restart_prefill = lambda: (_ for _ in ()).throw(_MmStop())
+    del _mm_said[:]
+    try:
+        b_.run()
+    except _MmStop:
+        pass
+    finally:
+        _mm_tg.chat.carry_orphan = carry_
+    return ph_.sent, [e_ for e_ in ph_.events if e_[0] == "call"], list(_mm_said), ph_.events
+
+
+_mm_s1 = _mm_start()  # TELEGRAM_SET_MENU on, Telegram accepting
+_mm_s0 = {c_: _mm_start(setmenu=v_) for c_, v_ in (("off", False), ("absent", _MM_MISSING))}
+_mm_s0m = _mm_start(setmenu=_MM_MISSING, mend=_MM_MISSING)
+check("menu at start (0.16): TELEGRAM_SET_MENU on, Telegram accepting — run() makes exactly one setMyCommands call "
+      "(the full list) right after the bridge-is-up line, with the success line; no message",
+      [c_[2] for c_ in _mm_s1[1]] == [_MM_FULL]
+      and _mm_s1[2][:2] == ["the bridge is up: @testbot ↔ " + _mm_tg.chat.friend_name(),
+                            f"the phone's / menu: {_MM_N} commands"] and _mm_s1[0] == ["(game line)"], _mm_s1[2][:3])
+check("menu at start (0.16): TELEGRAM_SET_MENU off or absent (the mend's knobs on or absent) — no setMyCommands call, "
+      "no menu line; the start's calls, messages and lines the same either way",
+      _mm_s0["off"][1] == _mm_s0["absent"][1] == _mm_s0m[1] == []
+      and _mm_s0["off"][0] == _mm_s0["absent"][0] == _mm_s0m[0] == ["(game line)"]
+      and _mm_s0["off"][2] == _mm_s0["absent"][2] == _mm_s0m[2]
+      and not any("/ menu" in l_ for l_ in _mm_s0["off"][2]), (_mm_s0["off"][2], _mm_s0["off"][1]))
+_mm_r1 = _mm_start(rule=_mm_total)
+_mm_r2 = _mm_start(guest="Wren", rule=_mm_total)
+_mm_r3 = _mm_start(mend=False, rule=_mm_total)
+check("menu mend (0.16): at the start the menu is mended and the keeper's message comes once the guest's seat is "
+      "known (before the start's later lines); a guest seated at the restart — the menu still set, no message; "
+      "MEND off — one refused call, the old line, no tell",
+      _mm_r1[0] == [f"{_MM_HEAD} (\"Bad Request: BOT_COMMANDS_TOO_MUCH\"). It is set now with shorter descriptions.",
+                    "(game line)"] and [c_[3] for c_ in _mm_r1[1]] == [False, True]
+      and _mm_r2[0] == ["(Wren is still at the desk)", "(game line)"] and [c_[3] for c_ in _mm_r2[1]] == [False, True]
+      and _mm_r3[0] == ["(game line)"] and [c_[3] for c_ in _mm_r3[1]] == [False]
+      and "(the / menu wasn't set: HTTPError: HTTP Error 400: Bad Request)" in _mm_r3[2],
+      (_mm_r1[0], _mm_r2[0], _mm_r3[0]))
+_mm_d1 = _mm_start(discord=True)
+_mm_d2 = _mm_start(discord=True, rule=lambda cmds: "Bad Request: no")
+check("menu at start (0.16): the Discord bridge's start, TELEGRAM_SET_MENU and the mend on — no Telegram call at all, "
+      "no menu line, no menu message",
+      _mm_d1[1] == _mm_d2[1] == [] and not any("/ menu" in l_ for l_ in _mm_d1[2] + _mm_d2[2])
+      and not any(_MM_HEAD in t_ for t_ in _mm_d1[0] + _mm_d2[0]), (_mm_d1[3], _mm_d2[3]))
+
+# an old record: written over at a plain success, never deleted; none there — none written
+_mm_old = _mm_run(cap=100, stale=b'{"way": "partial", "left_out": ["x"]}')
+check("menu mend (0.16): an older mend's record — written over at a start Telegram took at once (way full, nothing "
+      "left out, one try); no other file; the code never deletes it",
+      _mm_old["rec"] is not None and {k_: v_ for k_, v_ in _mm_old["rec"].items() if k_ != "when"}
+      == {"built": _MM_N, "set": _MM_N, "way": "full", "reason": "", "left_out": [], "tries": 1}
+      and set(_mm_old["files"]) == {"telegram_menu.json"} and len(_mm_old["calls"]) == 1
+      and _mm_old["said"] == [f"the phone's / menu: {_MM_N} commands"]
+      and not _mm_re.search(r"unlink|os\.remove|rmtree", (Path(config.ROOT) / "engine" / "telegram.py")
+                            .read_text(encoding="utf-8").split("    def set_command_menu", 1)[1]
+                            .split("    def pages_watch_if_due", 1)[0]), _mm_old["rec"])
+
+# MEND off or absent: what the parent did — one call with the 250-form, its line, nothing written, no sleep
+_mm_offs = {}
+for _mm_case, _mm_m in (("off", False), ("absent", _MM_MISSING)):
+    for _mm_name, _mm_rule, _mm_first in (("accept", None, None), ("total", _mm_total, None), ("every",
+                                          lambda cmds: "Bad Request: no", None), ("429", _mm_total, "429")):
+        _mm_x = _mm_run(_mm_rule, first=_mm_first, mend=_mm_m, cap=100)
+        _mm_offs[(_mm_case, _mm_name)] = (
+            [tuple(c_[:3]) for c_ in _mm_x["phone"].events], _mm_x["said"], _mm_x["sent"], _mm_x["files"])
+_mm_expect = {
+    "accept": ([("call", 30, _MM_FULL)], [f"the phone's / menu: {_MM_N} commands"], [], {}),
+    "total": ([("call", 30, _MM_FULL)], ["(the / menu wasn't set: HTTPError: HTTP Error 400: Bad Request)"], [], {}),
+    "every": ([("call", 30, _MM_FULL)], ["(the / menu wasn't set: HTTPError: HTTP Error 400: Bad Request)"], [], {}),
+    "429": ([("call", 30, _MM_FULL)], ["(the / menu wasn't set: HTTPError: HTTP Error 429: Too Many Requests)"], [], {})}
+check("menu mend (0.16): TELEGRAM_MENU_MEND off or absent (TELEGRAM_MENU_DESC_MAX 100 or not) — every case as before: "
+      "one call with the full list, the old line, no sleep, no message, nothing written",
+      all(_mm_offs[(c_, n_)] == _mm_expect[n_] for c_ in ("off", "absent") for n_ in _mm_expect),
+      {k_: v_[1] for k_, v_ in _mm_offs.items()})
+
+# the Discord bridge: no Telegram menu, no call with its token
+_mm_dph = _MmPhone()
+_mm_db = _mm_dc.DiscordBridge(_MM_TOKEN, 777)
+_mm_db.api = _mm_dph.api
+_mm_db.rest = lambda *a, **k: _mm_dph.events.append(("rest",) + a) or {}
+del _mm_said[:]
+config.TELEGRAM_MENU_MEND, config.TELEGRAM_MENU_DESC_MAX = True, 100
+_mm_db.set_command_menu()
+_mm_db._menu_tell()
+check("menu mend (0.16): the Discord bridge sets no Telegram menu — no call of any kind, nothing said, no record "
+      "(Telegram's call would carry the Discord token)",
+      _mm_dph.events == [] and _mm_said == [] and not _MM_REC.exists() and _mm_dph.sent == [], _mm_dph.events)
+
+# the knobs: on the panel beside the other TELEGRAM_ ones, with help; the CHANGELOG; /help and the definitions unmoved
+_mm_panel = (Path(config.ROOT) / "engine" / "panel.py").read_text(encoding="utf-8")
+_mm_changes = (Path(config.ROOT) / "CHANGELOG.md").read_text(encoding="utf-8")
+_mm_defs = {}
+for _mm_v in (_MM_MISSING, True):
+    config.__dict__.pop("TELEGRAM_MENU_MEND", None)
+    if _mm_v is True:
+        config.TELEGRAM_MENU_MEND = True
+    _mm_defs[_mm_v] = (json.dumps(tools.DEFINITIONS, sort_keys=True), _mm_tg.HELP)
+_mm_tsrc = (Path(config.ROOT) / "engine" / "telegram.py").read_text(encoding="utf-8")
+_mm_tsrc = _mm_tsrc.split("    def set_command_menu", 1)[1].split("    def pages_watch_if_due", 1)[0]
+check("menu mend (0.16): on the panel beside the other TELEGRAM_ knobs with help, in CHANGELOG under Fixed; the tool "
+      "definitions and /help the same either way; its lines name no one by a gendered pronoun",
+      '"TELEGRAM_TEXT_DIR",\n              "TELEGRAM_SET_MENU", "TELEGRAM_MENU_MEND", "TELEGRAM_MENU_DESC_MAX",' in _mm_panel
+      and '"TELEGRAM_SET_MENU": "' in _mm_panel and "TELEGRAM_SET_MENU" in _mm_changes.split("### Fixed", 1)[1]
+      and '"TELEGRAM_MENU_MEND": "' in _mm_panel and '"TELEGRAM_MENU_DESC_MAX": "' in _mm_panel
+      and "TELEGRAM_MENU_MEND" in _mm_changes.split("### Fixed", 1)[1].split("\n## ", 1)[0]
+      and _mm_defs[_MM_MISSING] == _mm_defs[True]
+      and not _mm_re.search(r"\b(she|her|hers|he|his|him)\b", _mm_tsrc), _MM_SHIPPED)
+
+# put everything back
+ollama_client.chat, ollama_client._post, _mm_tg._say = _mm_stubs
+_mm_tg.tools._guest_seated, _mm_pf.guest_here = _mm_seats
+for _mm_k, _mm_v in _mm_saved.items():
+    if _mm_v is _MM_MISSING:
+        config.__dict__.pop(_mm_k, None)
+    else:
+        setattr(config, _mm_k, _mm_v)
+_mm_sh.rmtree(_MM_TMP, ignore_errors=True)
+
 failed = [n for n, ok, _ in results if not ok]
 _took = time.time() - _check_clock[0]
 _slow = sorted(_check_gaps, reverse=True)[:12]
