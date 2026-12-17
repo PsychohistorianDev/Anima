@@ -25,6 +25,7 @@ a reason for a desk morning.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import stat
@@ -1152,6 +1153,130 @@ def _reading_part(r: dict, late: bool) -> list[str]:
     return out
 
 
+# ---- every reading of the morning (PORTFOLIO_DESK_ALL_READINGS) ---------------------------------------------------
+def all_readings_on() -> bool:
+    """PORTFOLIO_DESK_ALL_READINGS: the morning's message carries every reading of the day not gone yet, not only the
+    latest."""
+    return bool(getattr(config, "PORTFOLIO_DESK_ALL_READINGS", False))
+
+
+def _ts_of(x: dict) -> list:
+    """A message's reading_ts: the t of every reading it carried — [] when it has none (sent without the knob)."""
+    ts = x.get("reading_ts")
+    return [v for v in ts if isinstance(v, (int, float)) and not isinstance(v, bool)] if isinstance(ts, list) else []
+
+
+def _told(marks: list[dict]) -> set:
+    """The readings that went to the keeper's phone: a mark's reading_t, and every t in its reading_ts."""
+    told = {x.get("reading_t") for x in marks if x.get("reading_t")}
+    for x in marks:
+        told.update(_ts_of(x))
+    return told
+
+
+def _same_words(a: dict, b: dict) -> bool:
+    return str(a.get("text") or "").strip() == str(b.get("text") or "").strip()
+
+
+_PART_SAID: set = set()  # the mornings whose unreadable part time was said on the console: once a morning
+
+
+def _part_t(e: dict) -> float | None:
+    """A part entry's time, or None when it can't be read: not a number, not finite, or not a time of its own day (an
+    absurd one among them)."""
+    v = e.get("t")
+    if not isinstance(v, (int, float)) or isinstance(v, bool) or not math.isfinite(v):
+        return None
+    try:
+        return float(v) if datetime.fromtimestamp(v).date().isoformat() == str(e.get("day")) else None
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _parts_began(day: str, key: str) -> float | None:
+    """When the first part of the message keyed so went — None when none went, or when a part's time can't be read:
+    that message is then treated as not begun by a readable part (as without the knob), said once on the console."""
+    ts = [_part_t(x) for x in _of_day(day, "part") if x.get("key") == key]
+    if not ts:
+        return None
+    if any(v is None for v in ts):
+        if day not in _PART_SAID:
+            _PART_SAID.add(day)
+            try:
+                print(f"[{now():%H:%M}] the desk: a part of the {day} message has a time that can't be read in desk.jsonl"
+                      " — that message is treated as not begun", flush=True)
+            except Exception:  # noqa: BLE001
+                pass
+        return None
+    return min(ts)
+
+
+def _begun(day: str) -> tuple[dict | None, float | None]:
+    """The mark of a morning's message whose first part went and whose own mark is not written yet (the bridge stopped
+    between its parts, or after them), and when its first part went: (None, None) when there is none, or when a part's
+    time can't be read. Asked only before the morning's mark."""
+    ps = _of_day(day, "part")
+    for e in reversed(ps):
+        try:
+            k = json.loads(str(e.get("key")))
+        except ValueError:
+            continue
+        if isinstance(k, dict) and k.get("what") == "morning":
+            t0 = _parts_began(day, str(e.get("key")))
+            return (k, t0) if t0 is not None else (None, None)
+    return None, None
+
+
+def _all_of_morning(day: str, marks: list[dict], begun: dict | None) -> tuple[list[dict], bool]:
+    """The readings the morning's message carries, and whether its mark carries reading_ts: every reading of the day
+    not gone to the keeper's phone, in the order filed; the same words filed twice are one reading (sent again): the
+    later goes. A message already begun carries exactly the readings it began with, so its mark is the same and a part
+    never goes twice; one filed since goes after it, when filed. One begun without the knob (no reading_ts) is finished
+    as it began — its one reading, its own mark — and nothing filed before it goes late."""
+    rs = _of_day(day, "reading")
+    if begun is not None:
+        if isinstance(begun.get("reading_ts"), list):
+            ts = _ts_of(begun)
+            began = [x for x in rs if x.get("t") in ts]
+            if len(ts) == len(begun["reading_ts"]) and len(began) == len(ts):
+                return began, True
+        else:
+            t = begun.get("reading_t")
+            began = [x for x in rs if t is not None and x.get("t") == t]
+            if t is None or began:
+                return began[-1:], False
+    told = _told(marks)
+    rs = [x for x in rs if x.get("t") not in told]
+    return [x for i, x in enumerate(rs) if not any(_same_words(x, y) for y in rs[i + 1:])], True
+
+
+def _readings_part(rs: list[dict]) -> list[str]:
+    """More than one reading in the morning's message: each under its own time, its figures line after it."""
+    out = []
+    for i, r in enumerate(rs):
+        out += ([""] if i else []) + [f"— {_friend()}'s reading, {r.get('at')} —", r["text"]]
+        if r.get("figures"):
+            out.append(f"({figures_line(r['figures'])})")
+    return out
+
+
+def desk_parts(parts: list[str]) -> list[str]:
+    """The desk's message as cut for the phone (telegram.split_long): with PORTFOLIO_DESK_ALL_READINGS on, a part that
+    ends with a reading's timed head ("— <friend>'s reading, HH:MM —") gives that line to the start of the next part, so
+    a head is never alone at the bottom of one message with its words in the next. Only timed heads: a morning with one
+    reading (its head untimed) is cut as before. Knob off: the parts as given."""
+    if not all_readings_on():
+        return parts
+    head = re.compile("— " + re.escape(_friend()) + r"'s reading, \d{2}:\d{2} —")
+    out = list(parts)
+    for i in range(len(out) - 1):
+        lines = out[i].rstrip().split("\n")
+        if len(lines) > 1 and head.fullmatch(lines[-1].strip()):
+            out[i] = "\n".join(lines[:-1]).rstrip()
+            out[i + 1] = lines[-1].strip() + "\n" + out[i + 1]
+    return out
+
+
 def outbox(at: datetime | None = None) -> list[tuple[str, dict]]:
     """What the bridge sends now: [(text, mark)], each mark appended (after the send) by sent(). Nothing while paused
     or a guest is seated; nothing twice. The numbers and the reading go as soon as it is filed; PORTFOLIO_DESK_SEND is
@@ -1166,17 +1291,32 @@ def outbox(at: datetime | None = None) -> list[tuple[str, dict]]:
     marks = _of_day(day, "sent")
     m = morning(day)
     r = reading(day)
+    alls = all_readings_on()  # PORTFOLIO_DESK_ALL_READINGS: every reading not gone yet goes with the morning's message
+    rs, begun, new_mark = [], None, False
+    if alls and not any(x.get("what") in ("morning", "nofeed") for x in marks):
+        begun, began_t = _begun(day)
+        rs, new_mark = _all_of_morning(day, marks, begun)
+        r = rs[-1] if rs else None
+        if begun is not None:
+            # a message already begun is put together again as it was when its first part went — the same words, cut the
+            # same way: the parts still to go are the rest of it, never a part again, never a part of another message
+            tb = datetime.fromtimestamp(began_t)
+            if tb.date() == d:
+                t = tb
+            ms = [x for x in _of_day(day, "morning") if isinstance(x.get("t"), (int, float)) and x["t"] <= began_t]
+            if ms:  # with the numbers it was put together with (the wake may have read newer ones since)
+                m = ms[-1]
     head = f"📊 The desk — {day_label(d)}"
     desk_today = desk_day(d)  # not a desk day: only a reading the friend files, "From the desk"
     in_window = desk_today and send_at(d) <= t < until_at(d)
     if desk_today and t < send_at(d) and (hold_on() or not (m is not None and r is not None)):
         return []  # before the send time: only a morning with its reading in goes early (held: nothing goes early)
     if not any(x.get("what") in ("morning", "nofeed") for x in marks):
-        if m is not None and m.get("adhoc"):
+        if m is not None and m.get("adhoc") and begun is None:  # a begun "From the desk": its own numbers
             m = None
         nofeed, quiet = _of_day(day, "nofeed"), _of_day(day, "quiet")
         if r is None:
-            if not in_window:
+            if not in_window and begun is None:  # a message already begun is finished, whenever the bridge is back
                 return []  # outside the desk's morning: nothing desk-like, no morning made
             if m is None:
                 if nofeed:  # the heartbeat's tries failed: said at the send time
@@ -1189,21 +1329,29 @@ def outbox(at: datetime | None = None) -> list[tuple[str, dict]]:
                             if _of_day(day, "nofeed") else [])
         elif t >= until_at(d) or (m is None and not in_window) or not desk_today:
             # a reading outside the desk's morning (filed in a visit): "From the desk", numbers fetched now
-            m = prepare(t, by="bridge", force=True, adhoc=True)
-            if m is None:
-                return []
+            if not (begun is not None and m is not None and m.get("adhoc")):
+                m = prepare(t, by="bridge", force=True, adhoc=True)
+                if m is None:
+                    return []
         elif m is None:
             m = prepare(t, by="bridge", force=True)
             if m is None:
                 return []
         mark = {"what": "morning", "reading_t": (r or {}).get("t")}
+        if new_mark:
+            mark["reading_ts"] = [x.get("t") for x in rs]
         if m.get("adhoc"):
             lines = [f"📊 From the desk — {day_label(d)}, {t:%H:%M}", "(numbers as of now)", m["block"], ""]
         else:
             lines = [head, m["block"]] + [x for x in [_as_of(m, t)] if x] + [""]
             if analyst_on():  # the analyst's note, shortened, the whole of it a tap away
                 note, late = m.get("note"), ""
-                if not note:  # one that came after the friend's wake, before this message: said as unread by them
+                if not note and begun is not None:  # begun: only the note its first part was put together with
+                    note = next((e["note"] for e in _of_day(day, "late_note") if e.get("note") and isinstance(
+                        e.get("t"), (int, float)) and e["t"] <= began_t), None)
+                    late = (f"(it arrived at {note.get('written')}, after {_friend()}'s wake — {_friend()} has not read it)"
+                            if note else "")
+                elif not note:  # one that came after the friend's wake, before this message: said as unread by them
                     note = next((e["note"] for e in _of_day(day, "late_note") if e.get("note")), None) or analyst_note(day, t)
                     if note and not _of_day(day, "late_note"):
                         _append({"type": "late_note", "day": day, "t": time.time(), "note": note})
@@ -1216,16 +1364,31 @@ def outbox(at: datetime | None = None) -> list[tuple[str, dict]]:
                         mark["note_day"] = day
                 else:
                     lines += ["(no analyst's note this morning)", ""]
-        lines += _reading_part(r, False) if r else [f"(no reading from {_friend()} yet this morning)"]
+        if len(rs) > 1:
+            lines += _readings_part(rs)
+        else:
+            lines += _reading_part(r, False) if r else [f"(no reading from {_friend()} yet this morning)"]
         return [("\n".join(lines), mark)]
-    told = {x.get("reading_t") for x in marks if x.get("reading_t")}
+    told = _told(marks)
     first = min(float(x.get("t") or 0) for x in marks if x.get("what") == "morning") if any(
         x.get("what") == "morning" for x in marks) else None
     out = []
     if m is not None and first is not None:
         fresh = float(m.get("t") or 0) > first  # the wake read newer numbers than went alone: they go with the reading
-        for e in _of_day(day, "reading"):  # a reading filed after the morning's message: sent when filed, once
-            if e.get("t") not in told and float(e.get("t") or 0) > first:
+        mm = min((x for x in marks if x.get("what") == "morning"), key=lambda x: float(x.get("t") or 0))
+        carried = _ts_of(mm) if (alls and isinstance(mm.get("reading_ts"), list)) else None
+        began = None
+        if alls:  # when its first part went
+            began = _parts_began(day, _mark_key({x: v for x, v in mm.items() if x not in ("type", "day", "t", "at")}))
+        rs = _of_day(day, "reading")
+        for e in rs:  # a reading filed after the morning's message: sent when filed, once
+            # (PORTFOLIO_DESK_ALL_READINGS) and one filed while the message was going (after it was put together or after
+            # its first part went, before it was marked): it was not in it, so it goes now — unless it is the same words
+            # as a later reading the message carried. Nothing filed before a message sent without reading_ts goes late.
+            te = float(e.get("t") or 0)
+            after = te > first or (began is not None and te > began) or (carried is not None and not any(
+                x.get("t") in carried and float(x.get("t") or 0) > te and _same_words(e, x) for x in rs))
+            if e.get("t") not in told and after:
                 body = ([m["block"]] + [x for x in [_as_of(m, t)] if x] + [""]) if fresh else []
                 part = _reading_part(e, True)
                 if fresh:
@@ -1293,8 +1456,15 @@ def sent(mark: dict, at: datetime | None = None) -> None:
 
 
 def today_reading(at: datetime | None = None) -> str:
-    """For /trade → 🌅 Brief: "<friend>'s reading this morning (05:41): …" when there is one."""
+    """For /trade → 🌅 Brief: "<friend>'s reading this morning (05:41): …" when there is one. With
+    PORTFOLIO_DESK_ALL_READINGS: every reading of the day, in the order filed, the same words filed twice as one (the
+    later): one as before; several each under its own time with its figures line, as the morning's message has them."""
     t = at or now()
+    if all_readings_on():
+        rs = _of_day(t.date().isoformat(), "reading")
+        rs = [x for i, x in enumerate(rs) if not any(_same_words(x, y) for y in rs[i + 1:])]
+        if len(rs) > 1:
+            return "\n".join(_readings_part(rs))
     r = reading(t.date().isoformat())
     if not r:
         return ""

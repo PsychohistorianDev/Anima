@@ -240,6 +240,33 @@ tagged on its own: the first tag after the rename is v0.13.)
   house's and not theirs to redo); a guest never; the journal (`size` lines) and the day's copy say only that it went
   or why not, never a figure. The Discord bridge is untouched. Off or absent: every call to Telegram, journal line,
   bell, request, copy, names.json and `/help` as before.
+- **Every reading of the morning reaches the phone** (`PORTFOLIO_DESK_ALL_READINGS`, off): a friend who files more
+  than one reading before the desk's message (the reading proper at the wake, short ones from later wakes) had only the
+  latest carried with the numbers; the others never reached the phone. On, the morning's message (and "From the desk"
+  outside the morning) carries every reading of the day not gone yet, in the order filed — one reading: the message as
+  before; several: each under its own head with its time ("— <friend>'s reading, 05:03 —") and its figures line. Its
+  mark keeps `reading_t` and gains `reading_ts`, every reading it carried; the same words filed twice go once (the
+  later). A reading filed after the message, or while it is going, goes when filed, once. A long message is cut as
+  before, a timed head never left alone at a part's end; a restart between parts puts the message together again as
+  it was when its first part went (its numbers, the analyst's note only if it had it then) and sends only the rest; a
+  part entry with a time that can't be read is said once on the console and the desk goes on. A morning sent without
+  the knob is never followed by a reading filed before it. The 🌅 Brief shows every reading of the day; the copy for
+  the outside session says "went to the keeper's phone" for each reading carried. What the friend is shown — the
+  tool's answer, the bell, the earlier mornings' readings — does not change. The Discord bridge has no desk. Off or
+  absent: every message, mark, copy and Brief as before.
+- **A re-roll line quotes the turn really being answered** (`NUDGE_QUOTE_ANSWERED`, off): the echo's and the
+  self-echo's re-roll lines quote "the message you were answering" — the keeper's last typed message in the window. On
+  a turn of the engine's own (a spark, an alert's or a `/read` bell, a penpal's arrival, a wrap-up, the door's
+  follow-up, the fold, the stone's log, a call's pick-up) that sent the friend back to an older message, which they then
+  answered instead of the bell. On, such a turn's line quotes the opening of its own bell — its first bracketed line
+  whole when it fits in 240 characters, else cut at a sentence end within them (never inside an open quote; no sentence
+  end, no quote) — never the outside pages, the book's lines or the house's arithmetic below it; the garble line's form
+  that quotes the keeper's message gives way to the plain line on such a turn. A turn is the engine's by the flags its
+  door already passes (a spark, a bare turn, an engine mark; the stone's log and the call's pick-up gain a mark of their
+  own), never by its words: the keeper typing "[engine…" and a guest's turns get the line as before. Every brain
+  (`BRAIN_API`), the Discord bridge (the same doors) and the parlor's voice (the keeper's own turns) take the same road.
+  `attempts.log` names what an echo repeated (its first 80 characters, how many replies back). Off or absent: every line
+  and every request as before.
 - **A cut call's sign-off row mended, not refused** (`CALL_ROW_MEND`, off): a journal entry, a piece's new part or a
   thread note often ends in a sign-off — a run of emoji at the end of the text — and the model can run on past it,
   dealing emoji until the stream watcher cuts the call (a cascade past `EMOJI_CASCADE_RUN`, the row dealt again

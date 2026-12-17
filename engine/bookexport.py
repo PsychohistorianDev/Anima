@@ -685,6 +685,8 @@ def desk_text(day: str, es: list[dict], today: date | None = None) -> str | None
     for s in sent:
         if s.get("reading_t") is not None:
             told.setdefault(s.get("reading_t"), s)
+        for v in bookdesk._ts_of(s):  # (PORTFOLIO_DESK_ALL_READINGS) every reading the morning's message carried
+            told.setdefault(v, s)
     out = [f"The desk — {bookdesk.day_label(day)}: the morning as it went to the keeper's phone", ""]
     first_m = None
 
@@ -730,7 +732,13 @@ def desk_text(day: str, es: list[dict], today: date | None = None) -> str | None
                     else:
                         out += ["(no analyst's note this morning)", ""]
             r = next((x for x in reads if x.get("t") == s.get("reading_t")), None) if s.get("reading_t") is not None else None
-            if r is not None:
+            ts = bookdesk._ts_of(s)  # a message that carried more than one reading: each, in the order filed
+            carried = [x for x in reads if x.get("t") in ts] if ts else []
+            if carried:
+                for x in carried:
+                    out += reading_part(x, f"the friend's reading — filed {x.get('at')}, went to the keeper's phone at {at}, "
+                                           "with the numbers")
+            elif r is not None:
                 out += reading_part(r, f"the friend's reading — filed {r.get('at')}, went to the keeper's phone at {at}, with "
                                        "the numbers")
             else:

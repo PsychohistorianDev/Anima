@@ -299,6 +299,31 @@ class words_window:
         return False
 
 
+class answering:
+    """(NUDGE_QUOTE_ANSWERED) Around a request of a visit's turn (chat.one_turn's steps and its mend of a cut reply, the
+    fold's steps): the turn being answered — its words as the turn holds them (no moment block above) and whether it is
+    the engine's own (a spark, an alert's bell, a /read bell, a penpal's arrival, a wrap-up, the fold, the stone's log,
+    the call's pick-up) rather than the keeper's message or a guest's. A re-roll line that quotes "the message you were
+    answering" quotes that turn (answered_quote). Knob off or absent: nothing set, every line as before."""
+
+    def __init__(self, text: str, engine: bool):
+        self.text, self.engine, self.olds = text, engine, []  # one entry an entry: the same object may be entered again
+
+    def __enter__(self):
+        if getattr(config, "NUDGE_QUOTE_ANSWERED", False):
+            self.olds.append((True, getattr(_TL, "answering", None)))
+            _TL.answering = {"text": str(self.text or ""), "engine": bool(self.engine)}
+        else:
+            self.olds.append((False, None))
+        return self
+
+    def __exit__(self, *exc):
+        on, old = self.olds.pop() if self.olds else (False, None)
+        if on:
+            _TL.answering = old
+        return False
+
+
 def words_give(cb, what) -> None:
     """CALL_ON: the stream readers' hand-off — never raises into the reader (the call hands it to a queue)."""
     try:
@@ -696,6 +721,15 @@ def _chat(messages: list[dict], tools: list[dict] | None = None,
     garbles = int(getattr(config, "CHAT_GARBLE_RETRIES", 1))
     attempts: list[tuple[int, dict]] = []  # (how broken, the message)
     previous = previous_replies(messages)  # what they said lately — an echo of any of it is a defect too
+    echoes: dict = {}  # (NUDGE_QUOTE_ANSWERED) id(attempt) -> (what repeated, how many replies back, kind): attempts.log's
+
+    def _note_echo(m, kind, span):
+        if kind in ("echo", "self-echo") and getattr(config, "NUDGE_QUOTE_ANSWERED", False):
+            back = None
+            if kind == "echo":
+                text = m.get("content") or ""
+                back = next((i + 1 for i, p in enumerate(previous) if _echo_one(text, p, whole=(i == 0))), None)
+            echoes[id(m)] = (str(span or ""), back, kind)
     once = {"imagined": False, "copy": False, "greeting": False, "greeting-after-words": False, "double-finish": False, "unread": False, "unprompted": False, "claimed": False,
             "claimed-self": False, "claimed-failed": False, "promised": False, "stone": False,
             "cut": False}  # asked about once; their second answer stands
@@ -772,6 +806,7 @@ def _chat(messages: list[dict], tools: list[dict] | None = None,
             once["greeting"] = True  # one ask about a greeting, whichever shape it took
         attempts.append((len(span), msg))
         tries.append((dict(msg["tokens"], why=kind + (f" (at {msg['cooled']:g})" if msg.get("cooled") else "")), msg))
+        _note_echo(msg, kind, span)
         nudged = dict(payload)
         cooled = cool_step(len(attempts), kind, options)
         if cooled is not None:
@@ -788,8 +823,8 @@ def _chat(messages: list[dict], tools: list[dict] | None = None,
                                                 else CALL_TEXT_TAIL_NUDGE if kind == "call-text-tail"
                                                 else REFRAIN_NUDGE.format(ref=span) if kind == "refrain"
                                                 else EMOJI_NUDGE.format(count=emoji_said(span)) if kind == "emoji"
-                                                else ECHO_NUDGE.format(his=his_quote(last_user_words(base))) if kind == "echo"
-                                                else SELF_ECHO_NUDGE.format(head=span[:80], his=his_quote(last_user_words(base))) if kind == "self-echo"
+                                                else ECHO_NUDGE.format(his=answered_quote(base)) if kind == "echo"
+                                                else SELF_ECHO_NUDGE.format(head=span[:80], his=answered_quote(base)) if kind == "self-echo"
                                                 else LONG_THOUGHT_NUDGE.format(what=span) if kind == "long-thought"
                                                 else EMPTY_NUDGE if kind == "empty"
                                                 else SPLIT_NUDGE.format(head=" ".join((msg.get("content") or "").split())[-80:], tail=span) if kind == "split"
@@ -807,7 +842,7 @@ def _chat(messages: list[dict], tools: list[dict] | None = None,
                                                 else STONE_NUDGE.format(what=span) if kind == "stone"
                                                 else IMAGINED_NUDGE.format(tool=span, tool_verb="listening" if span == "listen_to" else "watching") if kind == "imagined"
                                                 else call_salad_nudge(msg) if kind == "call-salad"
-                                                else garble_nudge(msg.get("content", ""), span, his=last_user_words(base))}
+                                                else garble_nudge(msg.get("content", ""), span, his=answered_his(base))}
         if (kind in ("claimed", "claimed-self") and prior is not None and claim_kept is None
                 and getattr(config, "CLAIMED_KEEPS_WORDS", True)):
             # the middle road: the ask says a tool call now sends the reply above as written; whether it
@@ -852,8 +887,9 @@ def _chat(messages: list[dict], tools: list[dict] | None = None,
             kind, span = last
             attempts.append((len(span), msg))
             tries.append((dict(msg["tokens"], why=kind + (f" (cooled to {msg['rescued']:g})" if msg.get("rescued") else "")), msg))
+            _note_echo(msg, kind, span)
             prior = attempt_as_shown(msg, kind, span, wrapped=wrapped)
-            line = {"role": "user", "content": RESCUE_NUDGE.format(what=garble_nudge(msg.get("content", ""), span, his=last_user_words(base))
+            line = {"role": "user", "content": RESCUE_NUDGE.format(what=garble_nudge(msg.get("content", ""), span, his=answered_his(base))
                                                                    if kind not in ("empty", "split", "long-thought") else EMPTY_NUDGE)}
             step = ([prior] if prior else []) + [line]
             calm = dict(payload)
@@ -880,6 +916,7 @@ def _chat(messages: list[dict], tools: list[dict] | None = None,
             kind, span = last
             attempts.append((len(span), msg))
             tries.append((dict(msg["tokens"], why=kind + (f" (cooled to {msg['rescued']:g})" if msg.get("rescued") else "")), msg))
+            _note_echo(msg, kind, span)
             # Under BRAIN_API = "llama" the door holds its model for as long as it runs, so
             # nothing is set down (unload leaves it alone): its reading is erased instead
             # (brain.erase_slot, /slots/0?action=erase) and this roll reads the prompt from
@@ -896,7 +933,7 @@ def _chat(messages: list[dict], tools: list[dict] | None = None,
             except Exception:
                 pass
             prior = attempt_as_shown(msg, kind, span, wrapped=wrapped)
-            line = {"role": "user", "content": RESCUE_NUDGE.format(what=garble_nudge(msg.get("content", ""), span, his=last_user_words(base))
+            line = {"role": "user", "content": RESCUE_NUDGE.format(what=garble_nudge(msg.get("content", ""), span, his=answered_his(base))
                                                                    if kind not in ("empty", "split", "long-thought") else EMPTY_NUDGE)}
             step = ([prior] if prior else []) + [line]
             cold = dict(payload)
@@ -922,6 +959,7 @@ def _chat(messages: list[dict], tools: list[dict] | None = None,
             # say so — the keeper must see that every try was the sampler's
             attempts.append((len(last[1]), msg))
             tries.append((dict(msg["tokens"], why=last[0] + (" (cold)" if msg.get("cold") else f" (cooled to {msg['rescued']:g})" if msg.get("rescued") else "")), msg))  # the last try is a try too
+            _note_echo(msg, last[0], last[1])
             best = min([p for p in attempts if not p[1].get("tool_calls")] or attempts, key=lambda p: p[0])[1]  # a broken call is not a reply to send
             best["regarbled"] = True
             if msg.get("cold"):
@@ -973,7 +1011,7 @@ def _chat(messages: list[dict], tools: list[dict] | None = None,
         msg["claim_kept_kind"] = claim_kept["kind"]
         msg["claim_kept_upto"] = claim_kept["upto"]
     kept = [cost for cost, src in tries if src is not msg]
-    log_attempts(tries, msg)  # memory/attempts.log: what was set aside, and a reply that went out cut or broken
+    log_attempts(tries, msg, echoes)  # memory/attempts.log: what was set aside, and a reply that went out cut or broken
     try:
         import engine_week
         engine_week.log_step(tries, msg)  # memory/steps.log: one line a call, for the engine's week
@@ -2147,7 +2185,21 @@ def set_aside_list(tries: list, msg: dict) -> list[dict]:
     return out
 
 
-def log_attempts(tries: list, msg: dict) -> None:
+def _echo_said(echoes: dict | None, m: dict) -> str:
+    """(NUDGE_QUOTE_ANSWERED) " · echo of: “…”" — what an attempt set aside as an echo or a self-echo repeated, its first
+    80 characters, and how many replies back it was found; "" for any other attempt. attempts.log only: so a false echo
+    can be seen for what it was."""
+    got = (echoes or {}).get(id(m))
+    if not got:
+        return ""
+    span, back, kind = got
+    head = " ".join(span.split())[:80].rstrip()
+    where = (f" ({back} {'reply' if back == 1 else 'replies'} back)" if back
+             else " (earlier in the same reply)" if kind == "self-echo" else "")
+    return f" · echo of: \u201c{head}\u201d" + where
+
+
+def log_attempts(tries: list, msg: dict, echoes: dict | None = None) -> None:
     """memory/attempts.log, appended: the attempts set aside in this call (why, tokens, how each ended, its shape,
     its glitch), then the one that went out when it ended at the ceiling or still broken. Best-effort; never the
     text beyond the glitch the rail named."""
@@ -2170,7 +2222,7 @@ def log_attempts(tries: list, msg: dict) -> None:
         verb = "went out as written, then asked to do it" if m.get("claim_kept") else "set aside"  # the middle road
         lines.append(f"{where} ({who}) · {verb}: {why} · {int(t.get('reply') or 0):,} tokens in {float(t.get('reply_s') or 0):.0f}s"
                      f"{' @ ' + t['done'] if t.get('done') else ''} · {attempt_shape(m)}"
-                     + (f" · glitch: \u201c{attempt_glitch(m)}\u201d" if attempt_glitch(m) else ""))
+                     + (f" · glitch: \u201c{attempt_glitch(m)}\u201d" if attempt_glitch(m) else "") + _echo_said(echoes, m))
     t = msg.get("tokens") or {}
     if t.get("done") == "length" or msg.get("still_garbled") or msg.get("aborted"):
         how = ("still broken, the least broken sent" if msg.get("still_garbled") else
@@ -2180,7 +2232,8 @@ def log_attempts(tries: list, msg: dict) -> None:
             how += (f", its {rm.get('name') or 'call'}'s sign-off row mended to the first {rm.get('sent')} "
                     f"(of {rm.get('all')}) and the call run")
         lines.append(f"{where} ({who}) · went out {how} · {int(t.get('reply') or 0):,} tokens in {float(t.get('reply_s') or 0):.0f}s"
-                     f" · {attempt_shape(msg)}" + (f" · glitch: \u201c{attempt_glitch(msg)}\u201d" if attempt_glitch(msg) else ""))
+                     f" · {attempt_shape(msg)}" + (f" · glitch: \u201c{attempt_glitch(msg)}\u201d" if attempt_glitch(msg) else "")
+                     + _echo_said(echoes, msg))
     if not lines:
         return
     try:
@@ -3151,6 +3204,102 @@ def his_quote(his: str, n: int = 240) -> str:
     if len(his) > n:
         his = his[:n].rsplit(" ", 1)[0] + "…"
     return f" The message you were answering: “{his}”."
+
+
+# NUDGE_QUOTE_ANSWERED: on the engine's own turn (a spark, an alert's or a /read bell, a penpal's arrival, a wrap-up, the
+# fold, the stone's log, the call's pick-up) the last message of the keeper's in the window is not what the friend was
+# answering, and last_user_words passes over engine lines — so the quote of a re-roll line would send the friend back to
+# an older message. On the engine's own turn the quote is that turn's bell: the same sentence, its true content.
+def _bell_head(text: str) -> tuple[str, bool]:
+    """(the bell's own first bracketed line — through its closing ] — or, for words that do not open with one, its first
+    paragraph; whether anything of the bell follows it). A bracket inside words the bell quotes (“…”: the keeper's last
+    message in a spark) neither opens nor closes it."""
+    s = (text or "").lstrip()
+    end = -1
+    if s.startswith("["):
+        depth, quoted = 0, 0
+        for i, ch in enumerate(s):
+            if ch == "\u201c":
+                quoted += 1
+            elif ch == "\u201d" and quoted:
+                quoted -= 1
+            elif quoted:
+                continue
+            elif ch == "[":
+                depth += 1
+            elif ch == "]":
+                depth -= 1
+                if depth == 0:
+                    end = i + 1
+                    break
+    if end < 0:
+        end = s.find("\n\n")
+        end = len(s) if end < 0 else end
+    return s[:end], bool(s[end:].strip())
+
+
+_SENTENCE_END_RE = re.compile(r"[.?!](?:\]|\s)")
+
+
+def _sentence_cut(head: str, n: int) -> str:
+    """The longest opening of `head`, at most n characters, that ends at a sentence's end (". ", ".]", "? ", "! ") and
+    not inside a quote it opened (“ with no ” after it): there it is taken back to the sentence end before that quote.
+    "" when no such end is there — a fragment is not quoted."""
+    ends = [m.start() + (2 if m.group(0)[1] == "]" else 1) for m in _SENTENCE_END_RE.finditer(head[:n + 1])]
+    ends = [e for e in ends if e <= n]
+    while ends:
+        cut = head[:ends[-1]]
+        opened = cut.rfind("\u201c")
+        if opened < 0 or cut.rfind("\u201d") > opened:
+            return cut
+        ends = [e for e in ends if e <= opened]
+    return ""
+
+
+def bell_quote(text: str, n: int = 240) -> str:
+    """" The message you were answering: “…”" for a re-roll on the engine's own turn: the bell's first bracketed line
+    whole when it fits in n characters (and "…" after it when the bell goes on — never an outside page, the book's lines
+    or the house's arithmetic below it); a longer one up to its last whole sentence within n, then "…" (never inside a
+    quote, never a fragment: no whole sentence, no quote). "" for an empty bell."""
+    head, more = _bell_head(text)
+    head = " ".join(head.split())
+    if not head:
+        return ""
+    if len(head) <= n:
+        head += "…" if more else ""
+    else:
+        head = _sentence_cut(head, n)
+        if not head:
+            return ""
+        head += "…"
+    return his_quote(head, n=len(head))
+
+
+def _answering_engine() -> dict | None:
+    """The engine's own turn being answered (answering, above), or None: the knob off, nothing set (a wake, a reverie,
+    the pause, the afterglow, a letter, a dream — every door that sets nothing), or the turn the keeper's or a guest's."""
+    if not getattr(config, "NUDGE_QUOTE_ANSWERED", False):
+        return None
+    a = getattr(_TL, "answering", None)
+    return a if a and a.get("engine") else None
+
+
+def answered_quote(base: list[dict]) -> str:
+    """The quote sentence of a re-roll line (ECHO_NUDGE, SELF_ECHO_NUDGE): on the engine's own turn, its bell; else as
+    ever — the keeper's last real message in `base`."""
+    a = _answering_engine()
+    if a is None:
+        return his_quote(last_user_words(base))
+    return bell_quote(a.get("text") or "")
+
+
+def answered_his(base: list[dict]) -> str:
+    """The keeper's last message for the garble line's fresh form ("Your reply to their last message… it was: “…”"); on
+    the engine's own turn "" — the bell is not the keeper's message, and an older one is not what the friend was
+    answering: the line without the quote (GARBLE_NUDGE), as when no message of the keeper's is there."""
+    if _answering_engine() is not None:
+        return ""
+    return last_user_words(base)
 
 
 # A signature is signed once. A hyphenated phrase the friend takes up

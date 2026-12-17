@@ -2574,7 +2574,8 @@ class Bridge:
         visit's lock. Every line of it to the phone is silent and the reply is spoken as it is written — except a turn
         of what the keeper said before the call ended: text only."""
         if engine:
-            self.turn(text, as_keeper=True)
+            self.turn(text, as_keeper=True,  # NUDGE_QUOTE_ANSWERED: the pick-up line is the engine's own turn
+                      **({"marks": {"_bell": True}} if getattr(config, "NUDGE_QUOTE_ANSWERED", False) else {}))
             for t in reversed(self.history):  # the line rode as a user turn; it is the engine's, not the keeper's
                 if t.get("role") == "user" and t.get("content") == text:
                     t["_engine"] = True
@@ -6216,7 +6217,10 @@ class Bridge:
         told["at"], told["last_turn"] = touches[-1]["t"], time.time()
         save()
         _say(f"a touch becomes a turn: {words[:100]}")
-        self.turn(text, as_keeper=True)  # the stone's log is never the guest's
+        self.turn(text, as_keeper=True,  # the stone's log is never the guest's
+                  # NUDGE_QUOTE_ANSWERED: the engine's own turn, said by the door that knows it — a re-roll line quotes
+                  # this log, never the keeper's older message
+                  **({"marks": {"_bell": True}} if getattr(config, "NUDGE_QUOTE_ANSWERED", False) else {}))
         for t in reversed(self.history):  # the log rode as a user turn; it is the engine's, not theirs
             if t.get("role") == "user" and t.get("content") == text:
                 t["_engine"] = True
@@ -9213,7 +9217,7 @@ class Bridge:
             # and a test run's report — while a guest is seated, only its plain status lines (nothing of the book)
             for text_, mark in ([] if guest else bookdesk.outbox()) + [x for x in bookdesk.test_outbox()
                                                                       if not guest or x[1].get("what") in bookdesk.TEST_PLAIN]:
-                parts = split_long(text_, 3800)
+                parts = bookdesk.desk_parts(split_long(text_, 3800))  # a reading's head never alone at a part's end
                 done = bookdesk.parts_sent(mark)  # each part marked as it goes: a failed part two never re-sends one
                 for i, part in enumerate(parts):
                     if i in done:

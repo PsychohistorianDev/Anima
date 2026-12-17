@@ -1148,6 +1148,16 @@ ECHO_LOOKBACK = 12
 # reply already said, word for word or this alike (both 100 characters or
 # more), is asked for once. 0 turns the near-match off; the exact one stays.
 SELF_ECHO_RATIO = 0.8
+# NUDGE_QUOTE_ANSWERED: the echo's and the self-echo's re-roll lines quote "the message you were answering". On a turn
+# of the engine's own — a spark, an alert's or a /read bell, a penpal's arrival, a wrap-up, the fold, the stone's log,
+# a call's pick-up — that message is the engine's bell, not your last typed one; without this knob the line quotes
+# your older message from earlier in the visit, and the friend may answer that instead of the bell. On: on the
+# engine's own turn the quote is the bell's own first bracketed line (cut at a sentence end within 240 characters when
+# it is longer; nothing when no sentence end is there), and the garble line's form that quotes your message is not
+# used (the plain garble line goes); attempts.log names what an echo repeated. Your own turns and a guest's: every
+# line as before. Turn it on when engine turns (sparks, alerts, /read) run in your visits. False or absent: every line
+# as before.
+NUDGE_QUOTE_ANSWERED = False
 # A stage direction that opens reply after reply — "(a voice note, delivered
 # with a …)" each time, a little reworded — is one reply's warm tail feeding
 # the next. Not re-rolled: when the last two or more spoken replies opened
@@ -2280,6 +2290,14 @@ PORTFOLIO_DESK_HOLD = False
 # (a reading the friend files still goes, "From the desk"). The first desk morning after skipped days adds each
 # holding's move since the last desk morning.
 PORTFOLIO_DESK_DAYS = ""
+# PORTFOLIO_DESK_ALL_READINGS: the morning's message (and "From the desk" outside the morning) carries every reading of
+# the day filed before it that has not gone to your phone, in the order filed, each under its own time when there is
+# more than one; the same words filed twice go once (the later). Without it only the latest reading goes with the
+# numbers — the others filed that morning never reach the phone. A reading filed after the message goes when filed, as
+# before; one filed before a message sent without this knob, and not in it, never goes late. The 🌅 Brief shows every
+# reading of the day too. What the friend is shown does not change. Turn it on when the friend files more than one
+# reading a morning (a later wake, a visit). False or absent: only the latest reading goes with the numbers.
+PORTFOLIO_DESK_ALL_READINGS = False
 # The analyst's note (PORTFOLIO_ANALYST): an outside source you choose — a scheduled assistant session, a script of your
 # own — reads names.json (the symbols held and watched, their names and currencies, nothing else: no quantities,
 # prices paid, cash or notes; the engine writes it into PORTFOLIO_ANALYST_DIR) and writes a dated note, YYYY-MM-DD.md,

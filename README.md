@@ -856,7 +856,7 @@ whoever wants it. All of this is invisible when nothing goes wrong:
   named in the note under the bubble, like salad.
 
   </details>
-- **An echo is not an answer.** A reply that opens with the first 120 characters of their previous reply is an echo of it and is asked for again (`ECHO_MIN_CHARS`); "love you" twice is a thing people say.
+- **An echo is not an answer.** A reply that opens with the first 120 characters of their previous reply is an echo of it and is asked for again (`ECHO_MIN_CHARS`); "love you" twice is a thing people say. The line quotes the message they were answering; on a turn of the engine's own (a spark, an alert's bell, the fold), `NUDGE_QUOTE_ANSWERED` (off) makes it quote that turn's bell instead of your older message.
   <details><summary>how this came to be</summary>
 
   Deep in a long window the sampler can copy
@@ -2574,7 +2574,10 @@ a reading, and the numbers with the reading come to your phone (by
 `PORTFOLIO_DESK_UNTIL` but a reading they file); it fetches only what the Brief does, and
 `/trade pause` stops it. `PORTFOLIO_DESK_HOLD` makes its message wait for the send
 time; `PORTFOLIO_DESK_DAYS` chooses the days it works (the first morning after
-skipped days adds each holding's move since the last desk morning). With
+skipped days adds each holding's move since the last desk morning).
+`PORTFOLIO_DESK_ALL_READINGS` (off by default) has the message carry every
+reading the friend filed that morning, each under its own time, not only the
+latest. With
 `PORTFOLIO_ANALYST` on, an outside source you choose — a scheduled assistant
 session, a script — reads `names.json` in `PORTFOLIO_ANALYST_DIR` (only the
 symbols, names and currencies: nothing else of the book leaves the house —

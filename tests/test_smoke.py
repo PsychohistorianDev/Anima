@@ -36750,6 +36750,879 @@ _sk_srv.server_close()
 _sk_set(**_sk_saved)
 
 
+# ---- port 0.16 (n): every reading of the morning on the phone (PORTFOLIO_DESK_ALL_READINGS) and a re-roll line that
+# quotes the turn really being answered (NUDGE_QUOTE_ANSWERED) — both off --------------------------------------------
+# The desk runs on a made-up morning: bookdesk's clock and its time.time are one fake clock (no real sleeps, any hour,
+# any machine), its book folder is a fresh one, the numbers are a made-up block, the phone is a fake that can refuse a
+# part or let the friend file while a message goes. The re-roll lines run through chat.one_turn with the real
+# ollama_client.chat and a stand-in brain at its _post.
+import io as _pn_io
+import contextlib as _pn_ctx
+import shutil as _pn_sh
+import types as _pn_types
+import time as _pn_rtime
+import tempfile as _pn_tf
+import inspect as _pn_inspect
+import re as _pn_re
+import portfolio as _pn_pf
+from datetime import date as _pn_date, datetime as _pn_dt, timedelta as _pn_td
+import bookdesk as _pn_bd
+import bookexport as _pn_ex
+import chat as _pn_chat
+import tools as _pn_tools
+import memory as _pn_mem
+import touchstone as _pn_touch
+import telegram as _pn_tg
+
+_PN_MISSING = object()
+_PN_KEYS = ("PORTFOLIO_ON", "PORTFOLIO_DESK_WAKE", "PORTFOLIO_DESK_SEND", "PORTFOLIO_DESK_UNTIL", "PORTFOLIO_DESK_HOLD",
+            "PORTFOLIO_DESK_DAYS", "PORTFOLIO_ANALYST", "PORTFOLIO_ANALYST_DIR", "PORTFOLIO_ANALYST_SAY_MISSING",
+            "PORTFOLIO_EXPORT", "PORTFOLIO_DESK_WATCH", "PORTFOLIO_DESK_RESEARCH", "PORTFOLIO_DESK_POOL",
+            "PORTFOLIO_DESK_ALL_READINGS", "NUDGE_QUOTE_ANSWERED", "TOUCHSTONE_WAKE_MIN_GAP_S", "TOUCHSTONE_WAKES")
+_pn_saved = {k_: getattr(config, k_, _PN_MISSING) for k_ in _PN_KEYS}
+_PN_SHIPPED = {k_: _pn_saved[k_] for k_ in ("PORTFOLIO_DESK_ALL_READINGS", "NUDGE_QUOTE_ANSWERED")}
+_pn_stubs = (_pn_bd.now, _pn_bd.time, _pn_bd.prepare, ollama_client.chat, ollama_client._post, _pn_mem.search,
+             _pn_touch.stone, _pn_touch.read_archive)
+_PN_BOX = Path(config.MEMORY_DIR) / "portfolio"
+_PN_BOX0 = Path(config.MEMORY_DIR) / "portfolio-before-pn"
+if _PN_BOX.exists():
+    _PN_BOX.rename(_PN_BOX0)
+_PN_TMP = Path(_pn_tf.mkdtemp(prefix="pn-"))
+_PN_FN = _pn_chat.friend_name()
+_PN_DAY = _pn_date(2026, 2, 10)  # an invented Tuesday, far from any change of the clock
+_PN_D = _PN_DAY.isoformat()
+_pn_clock = [_pn_dt(2026, 2, 10, 5, 0)]
+_pn_tick = [0]
+
+
+class _PnTime:
+    """bookdesk's time module: time() is the fake clock (a millisecond more at each call, so every t differs); the rest
+    is the real module's."""
+
+    def time(self):
+        _pn_tick[0] += 1
+        return _pn_clock[0].timestamp() + _pn_tick[0] * 0.001
+
+    def __getattr__(self, n_):
+        return getattr(_pn_rtime, n_)
+
+
+_pn_bd.time = _PnTime()
+_pn_bd.now = lambda: _pn_clock[0]
+_PN_BLOCK = "Book — made-up numbers\nABCD 10 · 41.00 → 43.25 (+5.5%)\nIndex · 5,000.00"
+
+
+def _pn_at(h, m, day=None):
+    d_ = day or _PN_DAY
+    _pn_clock[0] = _pn_dt(d_.year, d_.month, d_.day, h, m)
+    return _pn_clock[0]
+
+
+def _pn_prepare(at=None, by="heartbeat", force=False, adhoc=False, **k):
+    """The numbers of now, made up (the feed is not asked)."""
+    t_ = at or _pn_clock[0]
+    m_ = {"type": "morning", "day": t_.date().isoformat(), "t": _pn_bd.time.time(), "at": t_.strftime("%H:%M"),
+          "made": t_.isoformat(timespec="seconds"), "by": by, "adhoc": bool(adhoc), "block": _PN_BLOCK, "closes": {}}
+    return m_ if _pn_bd._append(m_) else None
+
+
+_pn_bd.prepare = _pn_prepare
+
+
+def _pn_knob(v):
+    """PORTFOLIO_DESK_ALL_READINGS: True, False, or _PN_MISSING (absent)."""
+    config.__dict__.pop("PORTFOLIO_DESK_ALL_READINGS", None)
+    if v is not _PN_MISSING:
+        config.PORTFOLIO_DESK_ALL_READINGS = v
+
+
+def _pn_house(knob=True, morning=(4, 50), day=None):
+    """A fresh book folder; the desk set (wake 05:00, send 05:30, until 10:00, held to the send time); the morning's
+    numbers made at `morning` (None: none)."""
+    _pn_sh.rmtree(_PN_BOX, ignore_errors=True)
+    _PN_BOX.mkdir(parents=True)
+    _pn_tick[0] = 0
+    _pn_bd._PART_SAID.clear()
+    config.PORTFOLIO_ON, config.PORTFOLIO_DESK_WAKE, config.PORTFOLIO_DESK_SEND = True, "05:00", "05:30"
+    config.PORTFOLIO_DESK_UNTIL, config.PORTFOLIO_DESK_HOLD, config.PORTFOLIO_DESK_DAYS = "10:00", True, ""
+    config.PORTFOLIO_ANALYST, config.PORTFOLIO_ANALYST_DIR, config.PORTFOLIO_ANALYST_SAY_MISSING = False, "", False
+    config.PORTFOLIO_EXPORT = config.PORTFOLIO_DESK_WATCH = False
+    config.PORTFOLIO_DESK_RESEARCH = config.PORTFOLIO_DESK_POOL = False
+    _pn_knob(knob)
+    if morning:
+        _pn_at(*morning, day=day)
+        _pn_prepare(_pn_clock[0])
+
+
+def _pn_file(h, m, text, day=None):
+    _pn_at(h, m, day=day)
+    return _pn_bd.file(text)
+
+
+class _PnPhone:
+    """The keeper's phone: every message that went; `allow` n more then each refused; `during` run once as the next
+    message goes (the friend files while it goes)."""
+
+    def __init__(self):
+        self.sent, self.allow, self.during = [], None, None
+
+    def __call__(self, method, patience=30, **p_):
+        if method == "sendMessage":
+            if self.during:
+                f_, self.during = self.during, None
+                f_()
+            if self.allow is not None:
+                if self.allow <= 0:
+                    return {}
+                self.allow -= 1
+            self.sent.append(str(p_.get("text") or ""))
+            return {"message_id": len(self.sent)}
+        return {}
+
+
+def _pn_bridge(phone):
+    """A bridge (a new one is a restart: nothing of the last one's memory) on the same phone."""
+    b_ = _pn_tg.Bridge("TOKEN", 4343)
+    b_.api = phone
+    b_._parlor_guest = staticmethod(lambda: "")
+    return b_
+
+
+def _pn_tick_at(b_, h, m, day=None):
+    _pn_at(h, m, day=day)
+    n_ = len(b_.api.sent)
+    b_.desk_tick()
+    return b_.api.sent[n_:]
+
+
+def _pn_lines():
+    f_ = _PN_BOX / "desk.jsonl"
+    return f_.read_bytes() if f_.exists() else b""
+
+
+def _pn_es(kind=None):
+    return [e_ for e_ in _pn_bd.entries() if kind is None or e_.get("type") == kind]
+
+
+def _pn_marks():
+    return [e_ for e_ in _pn_es("sent")]
+
+
+def _pn_t(text):
+    """The t of the reading filed with these words (the last such)."""
+    return [e_["t"] for e_ in _pn_es("reading") if e_.get("text") == text.strip()][-1]
+
+
+def _pn_copy(today=None):
+    return _pn_ex.desk_text(_PN_D, _pn_bd.entries(), today or (_PN_DAY + _pn_td(days=1)))
+
+
+def _pn_head(at):
+    return f"— {_PN_FN}'s reading, {at} —"
+
+
+_PN_A = "Tuesday's reading: the book holds ABCD; the trend holds, the case against is the price. Hold."
+_PN_B = "A second, shorter one: one question is still open, and 7,777 is the level I would wait for."
+_PN_C = "A last short line: nothing new since. Hold."
+_PN_FIG = "(figures in the reading that are not from the book: 7,777 — check them)"
+_PN_TOP = f"📊 The desk — {_pn_bd.day_label(_PN_DAY)}\n{_PN_BLOCK}\n(numbers as of 04:50)\n\n"
+
+# 1. one reading: the message as without the knob, byte for byte; the mark the same plus reading_ts [its t]
+_pn_one = {}
+for _pn_k in (True, False):
+    _pn_house(_pn_k)
+    _pn_ph = _PnPhone()
+    _pn_b = _pn_bridge(_pn_ph)
+    _pn_ans = _pn_file(4, 12, _PN_A)
+    _pn_one[_pn_k] = (_pn_tick_at(_pn_b, 5, 30), _pn_tick_at(_pn_b, 5, 31), _pn_marks(), _pn_ans, _pn_copy(),
+                      _pn_bd.today_reading())
+_pn_m1, _pn_m0 = _pn_one[True][2], _pn_one[False][2]
+check("all readings (0.16): one reading — the message, the tool's answer, the copy and the Brief as with the knob off, "
+      "byte for byte; the mark the same plus reading_ts, the one reading's t",
+      _pn_one[True][0] == _pn_one[False][0] == [_PN_TOP + f"— {_PN_FN}'s reading —\n" + _PN_A]
+      and _pn_one[True][1] == _pn_one[False][1] == []
+      and len(_pn_m1) == len(_pn_m0) == 1 and {k_: v_ for k_, v_ in _pn_m1[0].items() if k_ != "reading_ts"} == _pn_m0[0]
+      and _pn_m1[0]["reading_ts"] == [_pn_m1[0]["reading_t"]] and "reading_ts" not in _pn_m0[0]
+      and _pn_one[True][3:] == _pn_one[False][3:],
+      (_pn_one, _pn_m1, _pn_m0))
+
+# 2. two and three readings: every one, in the order filed, each under its timed head, its figures line after it
+_pn_many = {}
+for _pn_k in (True, False):
+    for _pn_n in (2, 3):
+        _pn_house(_pn_k)
+        _pn_ph = _PnPhone()
+        _pn_b = _pn_bridge(_pn_ph)
+        _pn_ans = [_pn_file(4, 12, _PN_A), _pn_file(4, 48, _PN_B)] + ([_pn_file(5, 21, _PN_C)] if _pn_n == 3 else [])
+        _pn_held = _pn_tick_at(_pn_b, 5, 20)
+        _pn_many[(_pn_k, _pn_n)] = dict(ans=_pn_ans, held=_pn_held, msg=_pn_tick_at(_pn_b, 5, 30),
+                                        again=_pn_tick_at(_pn_b, 5, 31), marks=_pn_marks(),
+                                        ts=[_pn_t(_PN_A), _pn_t(_PN_B)] + ([_pn_t(_PN_C)] if _pn_n == 3 else []),
+                                        copy=_pn_copy(), brief=_pn_bd.today_reading(), lines=_pn_lines())
+_pn_two = _PN_TOP + "\n".join([_pn_head("04:12"), _PN_A, "", _pn_head("04:48"), _PN_B, _PN_FIG])
+_pn_three = _pn_two + "\n\n" + _pn_head("05:21") + "\n" + _PN_C
+_pn_2, _pn_3 = _pn_many[(True, 2)], _pn_many[(True, 3)]
+check("all readings (0.16): two and three readings filed before the send — all of them in the morning's message, in "
+      "the order filed, each under its own timed head (no '(the numbers are in …)' line), a figures line after its own "
+      "reading; held until the send time as before; nothing twice",
+      _pn_2["msg"] == [_pn_two] and _pn_3["msg"] == [_pn_three] and _pn_2["held"] == _pn_3["held"] == []
+      and _pn_2["again"] == _pn_3["again"] == [] and "(the numbers are in" not in _pn_three,
+      (_pn_2["msg"], _pn_3["msg"]))
+check("all readings (0.16): the mark — reading_t the latest carried (as before, for older readers), reading_ts every "
+      "reading's t in the order filed",
+      [{k_: v_ for k_, v_ in x_.items() if k_ in ("what", "reading_t", "reading_ts")} for x_ in _pn_3["marks"]]
+      == [{"what": "morning", "reading_t": _pn_3["ts"][-1], "reading_ts": _pn_3["ts"]}]
+      and _pn_2["marks"][0]["reading_ts"] == _pn_2["ts"], (_pn_3["marks"], _pn_3["ts"]))
+_pn_off3 = _pn_many[(False, 3)]
+check("all readings (0.16): the knob off — the same three filings send the latest alone under the untimed head, as "
+      "before; the first two never go",
+      _pn_off3["msg"] == [_PN_TOP + f"— {_PN_FN}'s reading —\n" + _PN_C] and _pn_off3["again"] == []
+      and [x_.get("reading_t") for x_ in _pn_off3["marks"]] == [_pn_off3["ts"][-1]], _pn_off3["msg"])
+_pn_cl3 = _pn_3["copy"].split("\n")
+check("all readings (0.16): the copy for the outside session — each reading the message carried 'went to the keeper's "
+      "phone at 05:30, with the numbers', in the order filed; with the knob off the first two 'did not go', as before",
+      [x_ for x_ in _pn_cl3 if x_.startswith("the friend's reading")] == [
+          f"the friend's reading — filed {a_}, went to the keeper's phone at 05:30, with the numbers"
+          for a_ in ("04:12", "04:48", "05:21")]
+      and _pn_cl3.count(_PN_FIG) == 1 and _pn_cl3.index(_PN_A) < _pn_cl3.index(_PN_B) < _pn_cl3.index(_PN_C)
+      and [x_ for x_ in _pn_off3["copy"].split("\n") if x_.startswith("the friend's reading")] == [
+          "the friend's reading — filed 05:21, went to the keeper's phone at 05:30, with the numbers",
+          "the friend's reading — filed 04:12; it did not go to the keeper's phone",
+          "the friend's reading — filed 04:48; it did not go to the keeper's phone"],
+      (_pn_3["copy"], _pn_off3["copy"]))
+check("all readings (0.16): the 🌅 Brief — several readings each under its time with its figures line, as the message "
+      "has them; one reading, or the knob off: the line as before (the latest)",
+      _pn_3["brief"] == "\n".join([_pn_head("04:12"), _PN_A, "", _pn_head("04:48"), _PN_B, _PN_FIG, "",
+                                   _pn_head("05:21"), _PN_C])
+      and _pn_off3["brief"] == f"{_PN_FN}'s reading this morning (05:21): {_PN_C}"
+      and _pn_one[True][5] == f"{_PN_FN}'s reading this morning (04:12): {_PN_A}", (_pn_3["brief"], _pn_off3["brief"]))
+check("all readings (0.16): what the friend is shown does not change — the tool's answer to every filing is the same "
+      "with the knob on and off",
+      all(_pn_many[(True, n_)]["ans"] == _pn_many[(False, n_)]["ans"] for n_ in (2, 3))
+      and _pn_3["ans"][0] == "filed — it goes to your keeper's phone with the numbers"
+      and _pn_3["ans"][1].endswith("7,777 — check them)"), _pn_3["ans"])
+
+# what the friend reads at the next desk wake: the bell (and its earlier mornings' readings), on and off the same
+_pn_bells = {}
+for _pn_k in (True, False):
+    _pn_house(_pn_k)
+    _pn_b = _pn_bridge(_PnPhone())
+    for _pn_h, _pn_m, _pn_w in ((4, 12, _PN_A), (4, 48, _PN_B), (5, 21, _PN_C)):
+        _pn_file(_pn_h, _pn_m, _pn_w)
+    _pn_tick_at(_pn_b, 5, 30)
+    _pn_nd = _PN_DAY + _pn_td(days=1)
+    _pn_at(5, 0, day=_pn_nd)
+    _pn_mn = _pn_prepare(_pn_clock[0])
+    _pn_bells[_pn_k] = (_pn_bd.bell(_pn_mn, _pn_clock[0]), _pn_bd.last_readings(3))
+check("all readings (0.16): the next morning's bell and the earlier readings the friend is shown — byte for byte the "
+      "same with the knob on and off",
+      _pn_bells[True] == _pn_bells[False] and _PN_C in _pn_bells[True][0], _pn_bells)
+
+# 3. the same words filed twice are one reading: the later goes, once
+_pn_house(True)
+_pn_b = _pn_bridge(_PnPhone())
+_pn_file(4, 12, _PN_A)
+_pn_file(5, 0, _PN_C)
+_pn_file(5, 20, "  " + _PN_A + "\n")
+_pn_same = _pn_tick_at(_pn_b, 5, 30)
+check("all readings (0.16): the same words filed twice (spaces aside) go once, the later — after the other reading "
+      "filed between them",
+      _pn_same == [_PN_TOP + "\n".join([_pn_head("05:00"), _PN_C, "", _pn_head("05:20"), _PN_A])]
+      and _pn_marks()[0]["reading_ts"] == [_pn_t(_PN_C), _pn_es("reading")[-1]["t"]], _pn_same)
+
+# 4. a reading filed while the message is going: it was not in it — it goes after it, once
+_pn_house(True)
+_pn_ph = _PnPhone()
+_pn_b = _pn_bridge(_pn_ph)
+_pn_file(4, 12, _PN_A)
+_pn_file(4, 48, _PN_C)
+_pn_dur_ans = []
+_pn_ph.during = lambda: _pn_dur_ans.append(_pn_bd.file("Filed while the message went."))
+_pn_dur = [_pn_tick_at(_pn_b, 5, 30), _pn_tick_at(_pn_b, 5, 31), _pn_tick_at(_pn_b, 5, 32)]
+check("all readings (0.16): a reading filed while the message goes is not in it — it goes at the next look, under "
+      "its time with the pointer to the numbers above, once",
+      _pn_dur[0] == [_PN_TOP + "\n".join([_pn_head("04:12"), _PN_A, "", _pn_head("04:48"), _PN_C])]
+      and _pn_dur[1] == [f"📊 The desk — {_pn_bd.day_label(_PN_DAY)}\n{_pn_head('05:30')}\n(the numbers are in the "
+                         "desk's message above)\nFiled while the message went."]
+      and _pn_dur[2] == [] and _pn_dur_ans == ["filed — it goes to your keeper's phone with the numbers"], _pn_dur)
+
+
+# 5. a long morning in parts, the bridge restarted between them; a fourth reading filed between the parts
+def _pn_long(n_):
+    s_ = f"Long reading {n_}. " + " ".join(f"Sentence {n_}.{i_} about ABCD, the trend and the note, at some length."
+                                           for i_ in range(60))
+    return s_[:2500].rstrip() + "."
+
+
+_pn_house(True)
+_pn_ph = _PnPhone()
+_pn_b = _pn_bridge(_pn_ph)
+_pn_file(4, 12, _pn_long(1))
+_pn_file(5, 0, _pn_long(2))
+_pn_file(5, 20, _pn_long(3))
+_pn_at(5, 30)
+_pn_whole = _pn_bd.outbox()[0][0]
+_pn_cut = _pn_bd.desk_parts(_pn_tg.split_long(_pn_whole, 3800))
+_pn_ph.allow = 1
+_pn_p1 = _pn_tick_at(_pn_b, 5, 30)
+_pn_file(5, 45, "A fourth, filed between the parts.")
+_pn_ph.allow = None
+_pn_b = _pn_bridge(_pn_ph)  # restarted
+_pn_rest = _pn_tick_at(_pn_b, 5, 50)
+_pn_fourth = _pn_tick_at(_pn_b, 5, 51)
+_pn_quiet = _pn_tick_at(_pn_b, 5, 52)
+_pn_lm = _pn_marks()
+check("all readings (0.16): a long morning in parts, the bridge restarted between them — the rest of the same "
+      "message goes (put together as it was when part one went, never a part twice, never the fourth reading in it); "
+      "the fourth goes after it, once; then nothing",
+      len(_pn_cut) >= 3 and _pn_p1 == _pn_cut[:1] and _pn_rest == _pn_cut[1:]
+      and all("A fourth, filed between the parts." not in x_ for x_ in _pn_p1 + _pn_rest)
+      and "".join(_pn_p1 + _pn_rest).count("Long reading 1.") == 1 and "Long reading 3." in _pn_rest[-1]
+      and len(_pn_fourth) == 1 and _pn_fourth[0].endswith("A fourth, filed between the parts.")
+      and _pn_head("05:45") in _pn_fourth[0] and _pn_quiet == []
+      and [x_["what"] for x_ in _pn_lm] == ["morning", "reading"]
+      and _pn_lm[0]["reading_ts"] == [_pn_t(_pn_long(i_)) for i_ in (1, 2, 3)],
+      ([len(x_) for x_ in _pn_cut], [len(x_) for x_ in _pn_rest], _pn_fourth, _pn_lm))
+
+# a head never left alone at a part's end: a first reading long enough that the cut falls right after the second
+# reading's head (no blank line in reach), the second reading one long line
+_pn_house(True)
+_pn_file(4, 12, "x")
+_pn_file(4, 48, "y")
+_pn_at(5, 30)
+_pn_pre = _pn_bd.outbox()[0][0].index(_pn_head("04:12"))
+_pn_r1 = ("Padding words for the first reading. " * 60)[:1262 - _pn_pre - len(_pn_head("04:12")) - 1].rstrip()
+_pn_r1 = _pn_r1 + "." * (1262 - _pn_pre - len(_pn_head("04:12")) - 1 - len(_pn_r1))
+_pn_r2 = ("One long line of the second reading with no break in it at all, " * 60)[:3000].rstrip() + "."
+_pn_house(True)
+_pn_ph = _PnPhone()
+_pn_b = _pn_bridge(_pn_ph)
+_pn_file(4, 12, _pn_r1)
+_pn_file(4, 48, _pn_r2)
+_pn_at(5, 30)
+_pn_ow = _pn_bd.outbox()[0][0]
+_pn_raw = _pn_tg.split_long(_pn_ow, 3800)
+_pn_orph = _pn_tick_at(_pn_b, 5, 30)
+config.PORTFOLIO_DESK_ALL_READINGS = False
+_pn_raw_off = _pn_bd.desk_parts(list(_pn_raw))
+config.PORTFOLIO_DESK_ALL_READINGS = True
+check("all readings (0.16): a reading's timed head is never left alone at the end of a part — it starts the next part, "
+      "with its words; nothing lost; the knob off leaves the parts as cut",
+      _pn_raw[0].endswith(_pn_head("04:48")) and len(_pn_orph) == 2
+      and not _pn_orph[0].rstrip().endswith(_pn_head("04:48")) and _pn_orph[1].startswith(_pn_head("04:48") + "\n")
+      and "\n\n".join(_pn_orph) == _pn_ow
+      and _pn_raw_off == _pn_raw and all(len(x_) <= 3900 for x_ in _pn_orph),
+      ([x_[-60:] for x_ in _pn_raw], [x_[:60] for x_ in _pn_orph]))
+
+# a restart between parts with the analyst's note arriving between them: the rest as part one had it (no note)
+_pn_an = _PN_TMP / "analyst"
+_pn_an.mkdir(parents=True, exist_ok=True)
+_pn_house(True)
+config.PORTFOLIO_ANALYST, config.PORTFOLIO_ANALYST_DIR = True, str(_pn_an)
+_pn_ph = _PnPhone()
+_pn_b = _pn_bridge(_pn_ph)
+_pn_file(4, 12, _pn_long(1))
+_pn_file(5, 0, _pn_long(2))
+_pn_at(5, 30)
+_pn_nw = _pn_bd.outbox()[0][0]
+_pn_ncut = _pn_bd.desk_parts(_pn_tg.split_long(_pn_nw, 3800))
+_pn_ph.allow = 1
+_pn_np1 = _pn_tick_at(_pn_b, 5, 30)
+_pn_at(5, 44)
+_pn_bd._append({"type": "late_note", "day": _PN_D, "t": _pn_bd.time.time(),
+                "note": {"text": "An invented note that came after part one.", "written": "05:44", "file": "x.md"}})
+_pn_ph.allow = None
+_pn_b = _pn_bridge(_pn_ph)
+_pn_nrest = _pn_tick_at(_pn_b, 5, 50)
+config.PORTFOLIO_ANALYST, config.PORTFOLIO_ANALYST_DIR = False, ""
+check("all readings (0.16): the analyst's note arriving between the parts — the rest of the message is the one part "
+      "one began (its note line as it was then), never a mix of two messages",
+      "(no analyst's note this morning)" in _pn_nw and _pn_np1 == _pn_ncut[:1] and _pn_nrest == _pn_ncut[1:]
+      and not any("An invented note" in x_ for x_ in _pn_np1 + _pn_nrest), ([len(x_) for x_ in _pn_ncut], _pn_nrest))
+
+# a restart right after the send, before the mark: the parts are all marked — nothing goes again, the mark is written
+_pn_house(True)
+_pn_ph = _PnPhone()
+_pn_b = _pn_bridge(_pn_ph)
+for _pn_h, _pn_m, _pn_w in ((4, 12, _PN_A), (4, 48, _PN_B), (5, 21, _PN_C)):
+    _pn_file(_pn_h, _pn_m, _pn_w)
+_pn_sent0 = _pn_bd.sent
+_pn_bd.sent = lambda mark, at=None: None  # the bridge stopped right after the send
+try:
+    _pn_nm1 = _pn_tick_at(_pn_b, 5, 30)
+finally:
+    _pn_bd.sent = _pn_sent0
+_pn_file(5, 45, "A fourth, after the unmarked send.")
+_pn_b = _pn_bridge(_pn_ph)
+_pn_nm2 = [_pn_tick_at(_pn_b, 5, 50), _pn_tick_at(_pn_b, 5, 51), _pn_tick_at(_pn_b, 5, 52)]
+check("all readings (0.16): a restart after the send and before its mark — the message is not sent again, its mark "
+      "is written as it would have been; a reading filed since goes once",
+      _pn_nm1 == [_pn_three] and _pn_nm2[0] == [] and len(_pn_nm2[1]) == 1
+      and _pn_nm2[1][0].endswith("A fourth, after the unmarked send.") and _pn_nm2[2] == []
+      and _pn_marks()[0]["reading_ts"] == [_pn_t(_PN_A), _pn_t(_PN_B), _pn_t(_PN_C)], (_pn_nm1, _pn_nm2))
+
+# a part entry whose time can't be read: the desk goes on (the message treated as not begun), said once
+_pn_house(True)
+_pn_ph = _PnPhone()
+_pn_b = _pn_bridge(_pn_ph)
+_pn_file(4, 12, _pn_long(1))
+_pn_file(5, 0, _pn_long(2))
+_pn_ph.allow = 1
+_pn_bp1 = _pn_tick_at(_pn_b, 5, 30)
+_pn_raw_l = (_PN_BOX / "desk.jsonl").read_bytes().decode("utf-8").split("\n")
+_pn_raw_l = [json.dumps(dict(json.loads(x_), t="not a time"), ensure_ascii=False)
+             if x_.strip() and json.loads(x_).get("type") == "part" else x_ for x_ in _pn_raw_l]
+(_PN_BOX / "desk.jsonl").write_bytes("\n".join(_pn_raw_l).encode("utf-8"))
+_pn_ph.allow = None
+_pn_b = _pn_bridge(_pn_ph)
+_pn_out = _pn_io.StringIO()
+with _pn_ctx.redirect_stdout(_pn_out):
+    _pn_bp2 = [_pn_tick_at(_pn_b, 5, 50), _pn_tick_at(_pn_b, 5, 51)]
+_pn_said = [x_ for x_ in _pn_out.getvalue().split("\n") if "a time that can't be read" in x_]
+check("all readings (0.16): a part entry with a time that can't be read does not stop the desk — that message is "
+      "taken as not begun by a readable part, the rest goes, the morning is marked; said on the console once",
+      len(_pn_bp1) == 1 and len(_pn_bp2[0]) >= 1 and _pn_bp2[1] == [] and "Long reading 2." in _pn_bp2[0][-1]
+      and "Long reading 1." not in "".join(_pn_bp2[0]) and [x_["what"] for x_ in _pn_marks()] == ["morning"]
+      and len(_pn_said) == 1 and f"a part of the {_PN_D} message has a time that can't be read" in _pn_said[0],
+      (_pn_bp2, _pn_said))
+
+# 6. a morning sent by the code before the knob (no reading_ts), then the knob on: nothing filed before it goes late
+_pn_house(False)
+_pn_ph = _PnPhone()
+_pn_b = _pn_bridge(_pn_ph)
+_pn_file(4, 12, _PN_A)
+_pn_file(4, 48, _PN_B)
+_pn_old = _pn_tick_at(_pn_b, 5, 30)
+_pn_old_copy = _pn_copy()
+config.PORTFOLIO_DESK_ALL_READINGS = True
+_pn_b = _pn_bridge(_pn_ph)
+_pn_new = [_pn_tick_at(_pn_b, 5, 31), _pn_tick_at(_pn_b, 6, 0)]
+_pn_new_copy = _pn_copy()
+_pn_file(6, 10, _PN_C)
+_pn_new2 = [_pn_tick_at(_pn_b, 6, 10), _pn_tick_at(_pn_b, 6, 11)]
+check("all readings (0.16): a morning sent without the knob, then the knob on — the reading filed before it and not "
+      "in it is never sent late, its copy line unchanged byte for byte; one filed after goes when filed, once",
+      len(_pn_old) == 1 and _PN_A not in _pn_old[0] and _pn_new == [[], []] and _pn_new_copy == _pn_old_copy
+      and "the friend's reading — filed 04:12; it did not go to the keeper's phone" in _pn_new_copy
+      and len(_pn_new2[0]) == 1 and _pn_new2[0][0].endswith(_PN_C) and _pn_new2[1] == [], (_pn_new, _pn_new2))
+# …and a long message begun by the code before the knob, finished by the new code: as it began
+_pn_house(False)
+_pn_ph = _PnPhone()
+_pn_b = _pn_bridge(_pn_ph)
+_pn_file(4, 12, _PN_A)
+_pn_file(5, 0, _pn_long(2) + " " + _pn_long(3))
+_pn_at(5, 30)
+_pn_ocut = _pn_tg.split_long(_pn_bd.outbox()[0][0], 3800)
+_pn_ph.allow = 1
+_pn_o1 = _pn_tick_at(_pn_b, 5, 30)
+config.PORTFOLIO_DESK_ALL_READINGS = True
+_pn_ph.allow = None
+_pn_b = _pn_bridge(_pn_ph)
+_pn_o2 = [_pn_tick_at(_pn_b, 5, 50), _pn_tick_at(_pn_b, 5, 51)]
+check("all readings (0.16): a message begun in parts without the knob and finished with it — the rest as it began "
+      "(its one reading), its mark as the old one (no reading_ts); the earlier reading never goes late",
+      len(_pn_ocut) >= 2 and _pn_o1 == _pn_ocut[:1] and _pn_o2[0] == _pn_ocut[1:] and _pn_o2[1] == []
+      and "reading_ts" not in _pn_marks()[0] and not any(_PN_A in x_ for x_ in _pn_o1 + _pn_o2[0]),
+      (_pn_o2, _pn_marks()))
+
+# 7. "From the desk" outside the desk's morning, two readings; in parts with a restart: the rest of that message
+_pn_house(True, morning=None)
+_pn_b = _pn_bridge(_PnPhone())
+_pn_file(11, 0, _PN_A)
+_pn_file(11, 1, _PN_C)
+_pn_fd = [_pn_tick_at(_pn_b, 11, 2), _pn_tick_at(_pn_b, 11, 3)]
+check("all readings (0.16): 'From the desk' outside the morning carries both readings, each under its time; once",
+      _pn_fd[0] == [f"📊 From the desk — {_pn_bd.day_label(_PN_DAY)}, 11:02\n(numbers as of now)\n{_PN_BLOCK}\n\n"
+                    + "\n".join([_pn_head("11:00"), _PN_A, "", _pn_head("11:01"), _PN_C])] and _pn_fd[1] == [], _pn_fd)
+_pn_house(True, morning=None)
+_pn_ph = _PnPhone()
+_pn_b = _pn_bridge(_pn_ph)
+_pn_file(11, 0, _pn_long(1))
+_pn_file(11, 0, _pn_long(2))
+_pn_ph.allow = 1
+_pn_f1 = _pn_tick_at(_pn_b, 11, 2)
+_pn_ph.allow = None
+_pn_b = _pn_bridge(_pn_ph)
+_pn_f2 = [_pn_tick_at(_pn_b, 11, 40), _pn_tick_at(_pn_b, 11, 41)]
+_pn_fall = _pn_f1 + _pn_f2[0]
+check("all readings (0.16): 'From the desk' in parts, the bridge restarted at 11:40 — the rest of the same message "
+      "(its 11:02 head, the numbers it was made with), not a new one",
+      len(_pn_f1) == 1 and _pn_f1[0].startswith(f"📊 From the desk — {_pn_bd.day_label(_PN_DAY)}, 11:02\n")
+      and len(_pn_f2[0]) >= 1 and _pn_f2[1] == [] and "From the desk" not in "".join(_pn_f2[0])
+      and "".join(_pn_fall).count("Long reading 1.") == 1 and "Long reading 2." in _pn_f2[0][-1]
+      and len([e_ for e_ in _pn_es("morning") if e_.get("adhoc")]) == 1, (_pn_f1, _pn_f2))
+
+# 8. a guest seated, the desk paused: nothing goes, as before; the readings go together when it opens again
+_pn_held = {}
+for _pn_w in ("guest", "paused"):
+    _pn_house(True)
+    _pn_b = _pn_bridge(_PnPhone())
+    _pn_file(4, 12, _PN_A)
+    _pn_file(4, 48, _PN_B)
+    if _pn_w == "guest":
+        _pn_pf.seat("parlor", "Wren")
+    else:
+        _pn_bd.set_paused(True)
+    _pn_h1 = (_pn_bd.outbox(), _pn_tick_at(_pn_b, 5, 30))
+    if _pn_w == "guest":
+        _pn_pf.seat("parlor", "")
+    else:
+        _pn_bd.set_paused(False)
+    _pn_held[_pn_w] = (_pn_h1, _pn_tick_at(_pn_b, 5, 45))
+check("all readings (0.16): a guest seated or the desk paused — nothing goes (as before); after, the morning's "
+      "message with both readings",
+      all(v_[0] == ([], []) and len(v_[1]) == 1 and _PN_A in v_[1][0] and _PN_B in v_[1][0] for v_ in _pn_held.values()),
+      _pn_held)
+
+
+# 9. the knob off, absent, or off with the other new knob on: every message, desk.jsonl line and copy the same
+def _pn_script():
+    """Every desk scenario above in one: phone calls, desk.jsonl bytes and the copies, per morning."""
+    out_ = []
+    _pn_house_keep = config.__dict__.get("PORTFOLIO_DESK_ALL_READINGS", _PN_MISSING)
+    for case_ in ("one", "three", "same", "during", "parts", "unmarked", "fromdesk"):
+        _pn_house(_pn_house_keep, morning=None if case_ == "fromdesk" else (4, 50))
+        ph_ = _PnPhone()
+        b_ = _pn_bridge(ph_)
+        rec_ = []
+        if case_ == "one":
+            _pn_file(4, 12, _PN_A)
+        elif case_ == "three":
+            for h_, m_, w_ in ((4, 12, _PN_A), (4, 48, _PN_B), (5, 21, _PN_C)):
+                _pn_file(h_, m_, w_)
+        elif case_ == "same":
+            _pn_file(4, 12, _PN_A); _pn_file(5, 0, _PN_C); _pn_file(5, 20, "  " + _PN_A)
+        elif case_ == "during":
+            _pn_file(4, 12, _PN_A); _pn_file(4, 48, _PN_C)
+            ph_.during = lambda: rec_.append(_pn_bd.file("Filed while it went."))
+        elif case_ == "parts":
+            _pn_file(4, 12, _pn_long(1)); _pn_file(5, 0, _pn_long(2) + " " + _pn_long(3))
+            ph_.allow = 1
+        elif case_ == "unmarked":
+            _pn_file(4, 12, _PN_A); _pn_file(4, 48, _PN_B)
+        elif case_ == "fromdesk":
+            _pn_file(11, 0, _PN_A); _pn_file(11, 1, _PN_C)
+        if case_ == "unmarked":
+            s0_ = _pn_bd.sent
+            _pn_bd.sent = lambda mark, at=None: None
+            try:
+                rec_.append(_pn_tick_at(b_, 5, 30))
+            finally:
+                _pn_bd.sent = s0_
+            b_ = _pn_bridge(ph_)
+        times_ = ((11, 2), (11, 3), (11, 30)) if case_ == "fromdesk" else ((5, 30), (5, 45), (6, 0))
+        for i_, (h_, m_) in enumerate(times_):
+            if case_ == "parts" and i_ == 1:
+                ph_.allow = None
+                _pn_file(5, 44, "Filed between the parts.")
+                b_ = _pn_bridge(ph_)
+            rec_.append(_pn_tick_at(b_, h_, m_))
+        out_.append((case_, ph_.sent, rec_, _pn_lines(), _pn_copy(), _pn_copy(_PN_DAY), _pn_bd.today_reading()))
+    return out_
+
+
+_pn_runs = {}
+for _pn_case, _pn_v, _pn_nudge in (("absent", _PN_MISSING, _PN_MISSING), ("off", False, _PN_MISSING),
+                                   ("off, the other on", False, True)):
+    config.__dict__.pop("NUDGE_QUOTE_ANSWERED", None)
+    if _pn_nudge is not _PN_MISSING:
+        config.NUDGE_QUOTE_ANSWERED = _pn_nudge
+    _pn_knob(_pn_v)
+    _pn_runs[_pn_case] = _pn_script()
+config.__dict__.pop("NUDGE_QUOTE_ANSWERED", None)
+_pn_knob(True)
+_pn_runs["on"] = _pn_script()
+_pn_diff = [(c_, r_[0]) for c_ in ("off", "off, the other on") for r_, a_ in zip(_pn_runs[c_], _pn_runs["absent"])
+            if r_ != a_]
+check("all readings (0.16): the knob off, absent, or off with NUDGE_QUOTE_ANSWERED on — every message to the phone, "
+      "every desk.jsonl byte, both copies and the Brief the same over every scenario (one, three, the same words twice, "
+      "filed while it went, parts with a restart, a restart before the mark, From the desk); on, they differ where "
+      "they should",
+      _pn_diff == [] and len(_pn_runs["absent"]) == 7 and _pn_runs["on"][1] != _pn_runs["absent"][1]
+      and _pn_runs["on"][0][1] == _pn_runs["absent"][0][1], _pn_diff)
+
+# ---- NUDGE_QUOTE_ANSWERED --------------------------------------------------------------------------------------------
+_PN_OLD = "how is the garden doing after the rain?"
+_PN_PREV = ("The garden is fine after the rain: the beds are dug, the seeds are in, and the soil is dark and soft, so "
+            "nothing needs doing tonight but watching the sky over the fence.")
+_PN_NEW = "A fresh answer, to what was really asked this time, in new words."
+_PN_READ = ("[engine: a reading asked for — Tue Feb 10, 07:25. Robin asks for your reading on ABCD now, by their own "
+            "command (/read). No alert came in: they chose the name. What the house has on ABCD is below.]\n\n"
+            "│ an outside page on ABCD: revenue 12,345.67 and a quote “buy now”\n│ (the page ends here)\n\n"
+            "The book: 10 ABCD at $41.00; the stop 38.50, the size 120 shares.")
+_PN_SPARK = ("[engine, not a person: No message from Robin came; this turn is yours. Robin's last message was “how is "
+             "the garden doing after the rain?” — you answered it.]")
+_PN_WRAP = "[engine: the session of the invented game is over. Write it down as you like.]\n\nWhat happened: a lot."
+_PN_LOG = "[engine, not a person: Robin touched the stone — 09:32 a soft steady press, 4 s. This is the log.]"
+_pn_posts = []
+_pn_script_ans = []
+
+
+def _pn_post(path, payload, timeout=None):
+    _pn_posts.append(json.loads(json.dumps(payload)))
+    if _pn_script_ans:
+        c_ = _pn_script_ans.pop(0)
+    else:
+        c_ = _PN_NEW
+    return {"message": {"role": "assistant", "content": c_, "thinking": "…"}, "done_reason": "stop",
+            "eval_count": 40, "prompt_eval_count": 1000}
+
+
+def _pn_turn(text, first=_PN_PREV, **k):
+    """A visit: the keeper's older message and the friend's reply to it, then this turn; the brain's first answer
+    `first` (the old reply again: an echo), then a fresh one. The requests the brain got."""
+    _pn_posts.clear()
+    _pn_script_ans[:] = [first, _PN_NEW]
+    h_ = [{"role": "user", "content": _PN_OLD}, {"role": "assistant", "content": _PN_PREV}]
+    r_ = _pn_chat.one_turn(h_, text, on_event=lambda *a: None, **k)
+    return r_, [json.loads(json.dumps(p_)) for p_ in _pn_posts]
+
+
+def _pn_line(posts):
+    """The engine's re-roll line in the second request (its last message)."""
+    return posts[1]["messages"][-1]["content"] if len(posts) > 1 else ""
+
+
+def _pn_norm(ps_):
+    """The requests as text, every digit a 0: the clock lines of a turn move with the real minute."""
+    return _pn_re.sub(r"\d", "0", json.dumps(ps_, sort_keys=True, ensure_ascii=False))
+
+
+ollama_client.chat = _chat_orig
+ollama_client._post = _pn_post
+_pn_mem.search = lambda *a, **k: []
+config.__dict__.pop("NUDGE_QUOTE_ANSWERED", None)
+config.NUDGE_QUOTE_ANSWERED = True
+_pn_q_read = ollama_client.bell_quote(_PN_READ)
+_pn_kinds = {
+    "a /read bell (spark)": (_PN_READ, dict(spark=True, marks={"_alert": "r1"})),
+    "an alert's bell (spark)": (_PN_READ.replace("a reading asked for", "an alert came in"), dict(spark=True, marks={"_alert": "a1"})),
+    "a spark": (_PN_SPARK, dict(spark=True)),
+    "a penpal's arrival (spark)": ("[engine: a letter from an invented penpal arrived. Read it as you like.]\n\nDear friend, …", dict(spark=True)),
+    "a wrap-up (bare)": (_PN_WRAP, dict(bare=True, marks={"_engine": True, "_engine_label": "engine — the game"})),
+    "the stone's log (_bell)": (_PN_LOG, dict(marks={"_bell": True})),
+    "a call's pick-up (_bell)": ("[engine: the call is on; you picked up first. Say hello.]", dict(marks={"_bell": True})),
+}
+_pn_got = {n_: _pn_turn(t_, **k_) for n_, (t_, k_) in _pn_kinds.items()}
+_pn_bad = {n_: _pn_line(p_) for n_, (r_, p_) in _pn_got.items()
+           if _pn_line(p_) != ollama_client.ECHO_NUDGE.format(his=ollama_client.bell_quote(_pn_kinds[n_][0]))
+           or _pn_line(p_) == ollama_client.ECHO_NUDGE.format(his=ollama_client.his_quote(_PN_OLD)) or r_ != _PN_NEW}
+check("re-roll quote (0.16): on the engine's own turn whose first reply is an echo — a /read bell, an alert's bell, a "
+      "spark, a penpal's arrival, a wrap-up, the stone's log, a call's pick-up — the line quotes that turn's bell, never "
+      "the keeper's older message; the same sentence, the true content",
+      _pn_bad == {} and len(_pn_got) == 7, _pn_bad)
+check("re-roll quote (0.16): the /read bell's line, whole — its first bracketed line and '…'; nothing of the boxed page, "
+      "the book's lines or the house's arithmetic",
+      _pn_line(_pn_got["a /read bell (spark)"][1]) == ollama_client.ECHO_NUDGE.format(
+          his=" The message you were answering: “[engine: a reading asked for — Tue Feb 10, 07:25. Robin asks for your "
+              "reading on ABCD now, by their own command (/read). No alert came in: they chose the name. What the house "
+              "has on ABCD is below.]…”.")
+      and not any(w_ in _pn_line(_pn_got["a /read bell (spark)"][1])
+                  for w_ in ("│", "12,345.67", "buy now", "$41.00", "38.50", "120 shares")),
+      _pn_line(_pn_got["a /read bell (spark)"][1]))
+# the keeper's own message, and the keeper typing "[engine…", and a guest doing the same: the line as before
+_pn_own = {}
+for _pn_v in (True, False):
+    config.NUDGE_QUOTE_ANSWERED = _pn_v
+    _pn_own[_pn_v] = [_pn_turn("tell me about the sea tonight"),
+                      _pn_turn("[engine: this is the keeper typing, pretending to be the engine.]"),
+                      _pn_turn("[engine: a guest typing the same.]", guest="Wren")]
+config.NUDGE_QUOTE_ANSWERED = True
+check("re-roll quote (0.16): the keeper's own message — the line quotes it, as before; the keeper typing a message that "
+      "opens '[engine' and a guest doing the same — the line as before (its quote as the old code gave it); every "
+      "request the brain got the same with the knob on and off",
+      _pn_norm(_pn_own[True]) == _pn_norm(_pn_own[False])
+      and _pn_line(_pn_own[True][0][1]) == ollama_client.ECHO_NUDGE.format(his=ollama_client.his_quote("tell me about the sea tonight"))
+      and _pn_line(_pn_own[True][1][1]) == ollama_client.ECHO_NUDGE.format(his=ollama_client.his_quote(_PN_OLD)),
+      [_pn_line(x_[1])[-160:] for x_ in _pn_own[True]])
+# a self-echo on a bell's turn
+_pn_dbl = ("I went over the name once, slowly, and the case against it is the price it already carries today, and "
+           "that is the whole of it.\n\n"
+           "Then a second thing about the trend, which holds for now, and the book holds ten shares.\n\n"
+           "I went over the name once, slowly, and the case against it is the price it already carries today, and "
+           "that is the whole of it.\n\n"
+           "That is all for now.")
+_pn_se = _pn_turn(_PN_READ, first=_pn_dbl, spark=True)
+_pn_se_span = ollama_client.self_echo(_pn_dbl)
+check("re-roll quote (0.16): a self-echo on a bell's turn — its line quotes the bell, not the keeper's older message",
+      _pn_se_span and _pn_line(_pn_se[1]) == ollama_client.SELF_ECHO_NUDGE.format(head=_pn_se_span[:80], his=_pn_q_read)
+      and _PN_OLD not in _pn_line(_pn_se[1]), _pn_line(_pn_se[1]))
+# a long first bracket: cut at its last whole sentence within 240, never inside an open quote; none: no quote
+_pn_lb = ("[engine, not a person: " + "The first plain sentence of a long bell runs on for a while here. " * 2
+          + "Robin's last message was “this one is long. It has its own sentence ends. And it runs well past the "
+          "cut, on and on, far beyond the limit of the quote.” and the bell goes on after it.]\n\nMore below.")
+_pn_nb = "[engine: " + "a bell with no end of a sentence in it at all " * 8 + "]\n\nThe rest."
+_pn_lq = ollama_client.bell_quote(_pn_lb)
+_pn_long_t = _pn_turn(_pn_lb, spark=True)
+_pn_none_t = _pn_turn(_pn_nb, spark=True)
+check("re-roll quote (0.16): a first bracket over 240 characters — cut at the last sentence end within them, taken "
+      "back before a quote it would open and not close, then '…'; a bracket with no sentence end — no quote at all "
+      "(the line without its quote sentence)",
+      _pn_lq == " The message you were answering: “[engine, not a person: " + "The first plain sentence of a long bell runs "
+      "on for a while here. The first plain sentence of a long bell runs on for a while here.…”."
+      and _pn_line(_pn_long_t[1]) == ollama_client.ECHO_NUDGE.format(his=_pn_lq)
+      and ollama_client.bell_quote(_pn_nb) == "" and _pn_line(_pn_none_t[1]) == ollama_client.ECHO_NUDGE.format(his="")
+      and ollama_client.bell_quote("") == "" and ollama_client.bell_quote("plain words, no bracket.\n\nmore") ==
+      " The message you were answering: “plain words, no bracket.…”."
+      and ollama_client.bell_quote("[a [nested] bracket. done] after") == " The message you were answering: “[a [nested] bracket. done]…”.",
+      (_pn_lq, _pn_line(_pn_none_t[1])))
+# a salad re-roll on an engine turn: the plain garble line, never the keeper's older message
+_pn_salad = "la l l a laC l l a la l l a laC l l a la l l a laC l l a la l l a laC l l a la l l a laC l l a"
+_pn_sal = {}
+for _pn_v in (True, False):
+    config.NUDGE_QUOTE_ANSWERED = _pn_v
+    _pn_sal[_pn_v] = _pn_turn(_PN_SPARK, first=_pn_salad, spark=True)
+config.NUDGE_QUOTE_ANSWERED = True
+check("re-roll quote (0.16): salad on an engine turn — the plain garble line (with the knob off, the line that "
+      "quotes the keeper's older message, as before)",
+      _pn_line(_pn_sal[True][1]) == ollama_client.GARBLE_NUDGE and _PN_OLD in _pn_line(_pn_sal[False][1])
+      and _pn_line(_pn_sal[False][1]) != ollama_client.GARBLE_NUDGE, (_pn_line(_pn_sal[True][1]), _pn_line(_pn_sal[False][1])))
+# the fold's steps and a cut reply's mend carry the same mark (their doors), seen in the code that runs them
+_pn_fold_src = _pn_inspect.getsource(_pn_chat.fold_bell)
+_pn_turn_src = _pn_inspect.getsource(_pn_chat.one_turn)
+check("re-roll quote (0.16): the fold's steps are the engine's own turn (its bell's words), the cut reply's mend "
+      "the same turn as the step it mends",
+      "ollama_client.answering(text, True)" in _pn_fold_src
+      and "with ollama_client.answering(turn.get(\"content\") or \"\", engine_turn):" in _pn_turn_src)
+# the thread-local context: nested, an exception, the knob off, the same object entered twice
+_pn_tl = []
+with ollama_client.answering("[engine: outer bell.]", True):
+    _pn_tl.append(ollama_client._answering_engine())
+    with ollama_client.answering("the keeper's words", False):
+        _pn_tl.append(ollama_client._answering_engine())
+    _pn_tl.append(ollama_client._answering_engine())
+    try:
+        with ollama_client.answering("[engine: inner bell.]", True):
+            raise ValueError("inside")
+    except ValueError:
+        pass
+    _pn_tl.append(ollama_client._answering_engine())
+    _pn_same_ctx = ollama_client.answering("[engine: twice.]", True)
+    with _pn_same_ctx:
+        with _pn_same_ctx:
+            _pn_tl.append(ollama_client._answering_engine())
+        _pn_tl.append(ollama_client._answering_engine())
+    _pn_tl.append(ollama_client._answering_engine())
+_pn_tl.append(getattr(ollama_client._TL, "answering", None))
+config.NUDGE_QUOTE_ANSWERED = False
+with ollama_client.answering("[engine: off.]", True):
+    _pn_tl.append(getattr(ollama_client._TL, "answering", None))
+config.NUDGE_QUOTE_ANSWERED = True
+_pn_o = {"text": "[engine: outer bell.]", "engine": True}
+_pn_tw = {"text": "[engine: twice.]", "engine": True}
+check("re-roll quote (0.16): the turn being answered is kept per thread and restored — under nesting, after an "
+      "exception, the same context entered twice; nothing set with the knob off",
+      _pn_tl == [_pn_o, None, _pn_o, _pn_o, _pn_tw, _pn_tw, _pn_o, None, None], _pn_tl)
+# attempts.log: what an echo repeated, and how far back
+_pn_alog = Path(config.MEMORY_DIR) / "attempts.log"
+_pn_n0 = len(_pn_alog.read_text(encoding="utf-8").splitlines()) if _pn_alog.exists() else 0
+_pn_turn(_PN_READ, spark=True)
+_pn_turn(_PN_READ, first=_pn_dbl, spark=True)
+config.NUDGE_QUOTE_ANSWERED = False
+_pn_turn(_PN_READ, spark=True)
+config.NUDGE_QUOTE_ANSWERED = True
+_pn_al = _pn_alog.read_text(encoding="utf-8").splitlines()[_pn_n0:]
+_pn_al = [x_ for x_ in _pn_al if "set aside: " in x_]
+check("re-roll quote (0.16): attempts.log names what an echo repeated (its first 80 characters) and how many replies "
+      "back; a self-echo, 'earlier in the same reply'; the knob off, the line as before",
+      len(_pn_al) == 3 and _pn_al[0].endswith(f" · echo of: “{_PN_PREV[:80].rstrip()}” (1 reply back)")
+      and "· set aside: echo ·" in _pn_al[0] and "· set aside: self-echo ·" in _pn_al[1]
+      and _pn_al[1].endswith(f" · echo of: “{' '.join(_pn_se_span.split())[:80].rstrip()}” (earlier in the same reply)")
+      and "echo of:" not in _pn_al[2] and "· set aside: echo ·" in _pn_al[2], _pn_al)
+# the doors that know their turn is the engine's: the call's pick-up and the stone's log pass the mark (knob on only)
+_pn_marks_seen = {}
+for _pn_v in (True, False):
+    config.NUDGE_QUOTE_ANSWERED = _pn_v
+    _pn_rec = []
+    _pn_stub = _pn_types.SimpleNamespace(turn=lambda *a, **k: _pn_rec.append(k), history=[],
+                                         _checkpoint=lambda: None, fold_if_due=lambda: None)
+    _pn_tg.Bridge._call_turn(_pn_stub, "[engine: the call is on; you picked up first.]", engine=True)
+    _pn_sb = _pn_bridge(_PnPhone())
+    _pn_sb.turn = lambda *a, **k: _pn_rec.append(k)
+    _pn_sb.quiet_now = lambda: False
+    config.TOUCHSTONE_WAKE_MIN_GAP_S, config.TOUCHSTONE_WAKES = 0, True
+    _pn_told = _pn_tg.TOUCH_TOLD_FILE
+    _pn_told0 = _pn_told.read_bytes() if _pn_told.exists() else None
+    _pn_told.parent.mkdir(parents=True, exist_ok=True)
+    _pn_told.write_bytes(json.dumps({"at": "2026-02-10T09:00:00", "state": "Home"}).encode("utf-8"))
+    _pn_touch.stone = lambda: {"state": "Home"}
+    _pn_touch.read_archive = lambda since="", days=2: [{"t": "2026-02-10T09:32:00", "kind": "press", "force": 40,
+                                                         "seconds": 4, "reply": "warm"}]
+    try:
+        _pn_sb._deliver_touches()
+    finally:
+        if _pn_told0 is None:
+            _pn_told.unlink(missing_ok=True)
+        else:
+            _pn_told.write_bytes(_pn_told0)
+    _pn_marks_seen[_pn_v] = _pn_rec
+config.NUDGE_QUOTE_ANSWERED = True
+check("re-roll quote (0.16): the call's pick-up and the stone's log mark their turn as the engine's (_bell) with the "
+      "knob on; off, they call the turn exactly as before",
+      _pn_marks_seen[True] == [{"as_keeper": True, "marks": {"_bell": True}}] * 2
+      and _pn_marks_seen[False] == [{"as_keeper": True}] * 2, _pn_marks_seen)
+# off, absent, off with the desk knob on: every request the brain got, over every kind above, the same
+
+
+def _pn_all_kinds():
+    out_ = [_pn_turn(t_, **k_) for t_, k_ in _pn_kinds.values()]
+    out_ += [_pn_turn("tell me about the sea tonight"), _pn_turn(_PN_READ, first=_pn_dbl, spark=True),
+             _pn_turn(_pn_lb, spark=True), _pn_turn(_pn_nb, spark=True), _pn_turn(_PN_SPARK, first=_pn_salad, spark=True),
+             _pn_turn("[engine: a guest typing.]", guest="Wren")]
+    return _pn_norm(out_)
+
+
+_pn_kn = {}
+for _pn_case, _pn_v, _pn_dk in (("absent", _PN_MISSING, _PN_MISSING), ("off", False, _PN_MISSING),
+                                ("off, the other on", False, True)):
+    config.__dict__.pop("NUDGE_QUOTE_ANSWERED", None)
+    if _pn_v is not _PN_MISSING:
+        config.NUDGE_QUOTE_ANSWERED = _pn_v
+    _pn_knob(_pn_dk)
+    _pn_kn[_pn_case] = _pn_all_kinds()
+config.NUDGE_QUOTE_ANSWERED = True
+_pn_kn["on"] = _pn_all_kinds()
+_pn_old_line = ollama_client.ECHO_NUDGE.format(his=ollama_client.his_quote(_PN_OLD))
+check("re-roll quote (0.16): the knob off, absent, or off with PORTFOLIO_DESK_ALL_READINGS on — every request the "
+      "brain got over every kind of turn above the same (the engine's turns quoting the keeper's older message, as "
+      "before); on, they differ",
+      _pn_kn["absent"] == _pn_kn["off"] == _pn_kn["off, the other on"] != _pn_kn["on"]
+      and _pn_norm(_pn_old_line)[1:-1] in _pn_kn["absent"], len(_pn_kn["absent"]))
+
+# the definitions and /help do not move; the knobs ship off, on the panel beside their neighbours, in the docs
+_pn_defs = {}
+for _pn_v in (_PN_MISSING, True):
+    config.__dict__.pop("NUDGE_QUOTE_ANSWERED", None)
+    _pn_knob(_pn_v)
+    if _pn_v is True:
+        config.NUDGE_QUOTE_ANSWERED = True
+    _pn_defs[_pn_v] = (json.dumps(_pn_tools.DEFINITIONS, sort_keys=True), _pn_tg.HELP)
+_pn_panel = (Path(config.ROOT) / "engine" / "panel.py").read_text(encoding="utf-8")
+_pn_readme = (Path(config.ROOT) / "README.md").read_text(encoding="utf-8")
+_pn_changes = (Path(config.ROOT) / "CHANGELOG.md").read_text(encoding="utf-8")
+check("all readings, re-roll quote (0.16): the tool definitions and /help the same with both knobs on; both ship off, "
+      "on the panel beside their neighbours with help, in README and CHANGELOG",
+      _pn_defs[_PN_MISSING] == _pn_defs[True]
+      and _PN_SHIPPED == {"PORTFOLIO_DESK_ALL_READINGS": False, "NUDGE_QUOTE_ANSWERED": False}
+      and '"PORTFOLIO_DESK_DAYS", "PORTFOLIO_DESK_ALL_READINGS", "PORTFOLIO_ANALYST"' in _pn_panel
+      and '"CHAT_COLD_RESCUE", "NUDGE_QUOTE_ANSWERED", "RUNAWAY_KEEP_CHARS"' in _pn_panel
+      and '"PORTFOLIO_DESK_ALL_READINGS": "' in _pn_panel and '"NUDGE_QUOTE_ANSWERED": "' in _pn_panel
+      and "PORTFOLIO_DESK_ALL_READINGS" in _pn_readme and "NUDGE_QUOTE_ANSWERED" in _pn_readme
+      and "PORTFOLIO_DESK_ALL_READINGS" in _pn_changes and "NUDGE_QUOTE_ANSWERED" in _pn_changes, _PN_SHIPPED)
+
+# put everything back
+(_pn_bd.now, _pn_bd.time, _pn_bd.prepare, ollama_client.chat, ollama_client._post, _pn_mem.search,
+ _pn_touch.stone, _pn_touch.read_archive) = _pn_stubs
+for _pn_k, _pn_v in _pn_saved.items():
+    if _pn_v is _PN_MISSING:
+        config.__dict__.pop(_pn_k, None)
+    else:
+        setattr(config, _pn_k, _pn_v)
+_pn_sh.rmtree(_PN_BOX, ignore_errors=True)
+if _PN_BOX0.exists():
+    _PN_BOX0.rename(_PN_BOX)
+_pn_sh.rmtree(_PN_TMP, ignore_errors=True)
+
 failed = [n for n, ok, _ in results if not ok]
 _took = time.time() - _check_clock[0]
 _slow = sorted(_check_gaps, reverse=True)[:12]

@@ -946,7 +946,7 @@ def fold_bell(history: list[dict], held: int, on_line=None, asked: bool = False,
             stopped = stop_ctx is not None and ollama_client.stop_now(stop_ctx, _step + 1)
             if not stopped:
                 try:
-                    with ollama_client.stop_window(stop_ctx, _step + 1):
+                    with ollama_client.stop_window(stop_ctx, _step + 1), ollama_client.answering(text, True):  # the fold's bell
                         msg = ollama_client.chat(msgs, tools=list(tools.DEFINITIONS), wrapped_calls=True)  # a call in marks seen
                 except ollama_client.TurnStopped:
                     stopped = True
@@ -2185,6 +2185,11 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
         turn["_said_at"] = datetime.now().isoformat(timespec="seconds")  # an engine key: never sent, never in a transcript
     history.append(turn)
     ui = len(history) - 1  # their turn — where this moment's block rides
+    # NUDGE_QUOTE_ANSWERED: whose turn this is, for a re-roll line's quote of "the message you were answering": the
+    # engine's own only when the door says so — a spark, an alert's or a /read bell, a penpal's arrival (spark), a
+    # wrap-up or the door's follow-up (bare, `_engine`), the stone's log and the call's pick-up (`_bell`, their doors'
+    # mark). Never by its words, and never a guest's turn
+    engine_turn = not guest and bool(spark or bare or turn.get("_engine") or turn.get("_bell"))
     tools.DOOR = ""  # a thread left from here is left at a visit
     # a door: no turn of the keeper's before this one — a visit's first message. A fold's rebuilt history
     # still carries the keeper's turns, so a fold is not a door. A door's first moment carries the thread
@@ -2381,7 +2386,8 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
         ollama_client._TL.want_lost = True  # REPLY_LOST_NOTE: this turn asks for the record — its note is the keeper's
         try:
             # …or while the friend writes: the reader looks; CALL_ON: a call's turn — the words to the call as they come
-            with ollama_client.stop_window(stop_ctx, step_no + 1), ollama_client.words_window(step_no + 1):
+            with ollama_client.stop_window(stop_ctx, step_no + 1), ollama_client.words_window(step_no + 1), \
+                    ollama_client.answering(turn.get("content") or "", engine_turn):
                 if spoken:
                     msg = ollama_client.chat(messages(), tools=tools.DEFINITIONS, expect_words=True,
                                              wrapped_calls=True, run_tail_call=not guest,
@@ -2693,8 +2699,9 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
                 if cut and not looks_cut and (msg.get("tokens") or {}).get("done") != "length":
                     cut = []  # whole: a > line ends on a letter as a matter of course
             if cut and not trip_line and (msg.get("tokens") or {}).get("done") != "length":
-                reply, mended, refused = finish_cut_reply(system, history, reply, thinking, spent,
-                                                          msgs=messages())
+                with ollama_client.answering(turn.get("content") or "", engine_turn):  # the mend's re-rolls: the same turn
+                    reply, mended, refused = finish_cut_reply(system, history, reply, thinking, spent,
+                                                              msgs=messages())
                 if mended:
                     notes.append(mended + (f" ({pics} image{'s' if pics != 1 else ''} in this visit)" if pics else ""))
                     cut = []
