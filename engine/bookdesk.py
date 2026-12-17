@@ -160,6 +160,14 @@ def names_payload() -> dict:
     out = {"written": datetime.now().isoformat(timespec="seconds"), "holdings": held, "watching": watching}
     if amounts:
         out["amounts"] = True
+    if getattr(config, "SIZE_ON", False):  # a name the keeper asked about with /read: the night's research first
+        try:
+            import booksize
+            nxt = booksize.research_next()
+            if nxt:
+                out["research_next"] = nxt
+        except Exception:  # noqa: BLE001
+            pass
     return out
 
 

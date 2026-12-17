@@ -869,8 +869,10 @@ def set_paused(yes: bool) -> bool:
 
 
 def _readings(es: list | None = None) -> list[dict]:
-    """The readings that happened: a "reading" line, the friend's own words."""
-    return [e for e in (es if es is not None else entries()) if e.get("type") == "reading"]
+    """The readings that happened: a "reading" line, the friend's own words. A reading the keeper asked for with /read
+    (SIZE_ON; its id "read:…") is not an alert's: it never counts among the day's readings nor starts a name's quiet."""
+    return [e for e in (es if es is not None else entries()) if e.get("type") == "reading"
+            and not str(e.get("id") or "").startswith("read:")]
 
 
 def readings_today(day: str, test: bool = False, es: list | None = None) -> int:
@@ -1412,6 +1414,9 @@ def day_text(day: str, es: list[dict] | None = None) -> str | None:
     mornings = _mornings(day, full)  # ALERTS_MORNING_LINE: the morning line sent this day, one line in its place by time
     if mornings:
         pointers = sorted(mornings + pointers, key=lambda x: x[0])  # at one moment the morning line stands first
+    reads = _reads(day, full)  # SIZE_ON: the keeper's /read of the day, one line each, in its place by time
+    if reads:
+        pointers = sorted(pointers + reads, key=lambda x: x[0])
     if not alerts and not pointers:
         return None
     out = [f"The alert desk — {bookdesk.day_label(day)}", ""]
@@ -1457,6 +1462,16 @@ def day_text(day: str, es: list[dict] | None = None) -> str | None:
                 out += [f"    {x}" for x in str(e.get("text") or "").split("\n")]
                 if e.get("figures"):
                     out.append(f"    ({bookdesk.figures_line(e['figures'])})")
+            elif e.get("type") == "size":  # SIZE_ON: the house's block after the reading — that it went, no figure
+                try:
+                    import booksize
+                    at = _when(e, day)
+                    out.append("  " + (booksize.COPY_ALERT.format(hm=at, name=e.get("book") or a.get("book") or "")
+                                       if e.get("what") == "went" else
+                                       booksize.COPY_ALERT_NOT.format(hm=at, why=e.get("why") or ""))
+                               + (TEST_TAIL if e.get("test") else ""))
+                except Exception:  # noqa: BLE001
+                    pass
         out.append("")
     for _w, line in pointers:
         out += [line, ""]
@@ -1497,6 +1512,18 @@ def _pointers(day: str, full: list[dict]) -> list[tuple[float, str]]:
         out.append((_wall(e), f"{rel:%H:%M} — {a.get('book') or '(not a book name)'} ({a.get('sym')}) · {kinds_words(a)} · "
                               f"held since {bookdesk.day_label(came)} {came:%H:%M}; its story is in that day's copy"))
     return sorted(out, key=lambda x: x[0])
+
+
+def _reads(day: str, full: list[dict]) -> list[tuple[float, str]]:
+    """SIZE_ON: the keeper's /read of this day, as lines of the day's copy: [(when, the line)] — no figures, the
+    reading's words only with ALERTS_COPY_READINGS. [] when there is none (the copy as before)."""
+    if not any(e.get("type") == "asked" for e in full):
+        return []
+    try:
+        import booksize
+        return [(w, "\n".join([line] + words)) for w, line, words in booksize.read_copy_lines(day, full)]
+    except Exception:  # noqa: BLE001
+        return []
 
 
 def _mornings(day: str, full: list[dict]) -> list[tuple[float, str]]:

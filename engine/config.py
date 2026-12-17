@@ -2395,6 +2395,32 @@ ALERTS_HOLD_KINDS = ()
 ALERTS_HOLD_UNTIL = "06:00"
 ALERTS_NIGHT = ""
 ALERTS_MORNING_LINE = False
+# SIZE_ON — the stop-and-size block (engine/booksize.py): after the friend's reading on an alert, and after a reading you
+# ask for with /read NAME [price] on the phone, the house sends you one message of its own — your own rules worked out
+# from the book, an upper limit and not a suggestion; the friend never works the sums out. The stop: SIZE_ATR_MULT × the
+# SIZE_ATR_DAYS-day ATR (Wilder's) under the price, from your own price store in SIZE_PRICES_DIR (index.csv and
+# daily/<FILE>.csv — the format is in booksize.py and the README; the engine never fills it); the shares: at most what
+# loses SIZE_RISK_PCT% (0.1 to 5) of the SIZE_ACCOUNT account at that stop (its cash and shares valued as the Book values
+# them, at the book's own rates), never more than SIZE_NAME_PCT% of the account in one name nor more than its cash; no
+# number when SIZE_MAX_POSITIONS other names are held there; a store with fewer than SIZE_SHORT_DAYS days is said.
+# SIZE_ACCOUNT is the account's name as the book shows it ("first" with one account); empty: every block says that no
+# account is named. Names in SIZE_CORE get no block (/core on the phone changes the list, kept in
+# memory/portfolio/size.json, and that list wins once set). A name asked about with /read goes to the front of the
+# analyst's research for the coming night (names.json's "research_next", with PORTFOLIO_ANALYST). SIZE_SHOW_FRIEND: the
+# block also stands in the friend's bell before the reading, marked as the house's and not theirs to redo; False: only
+# you see it. Turn it on when you keep a price store and want your own risk rules worked out beside each reading. Needs
+# PORTFOLIO_ON (and /read the alert desk, ALERTS_ON). False or absent: as before.
+SIZE_ON = False
+SIZE_ACCOUNT = ""
+SIZE_PRICES_DIR = ""
+SIZE_RISK_PCT = 1.0
+SIZE_ATR_MULT = 3
+SIZE_ATR_DAYS = 14
+SIZE_NAME_PCT = 20
+SIZE_MAX_POSITIONS = 5
+SIZE_SHORT_DAYS = 60
+SIZE_CORE = ()
+SIZE_SHOW_FRIEND = False
 PORTFOLIO_BRIEF_MOVE = 0.03
 PORTFOLIO_BRIEF_NEWS = False
 PORTFOLIO_BRIEF_NEWS_MAX = 2

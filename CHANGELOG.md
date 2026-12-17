@@ -214,6 +214,32 @@ tagged on its own: the first tag after the rename is v0.13.)
   morning line is on; the day's copy notes that the morning line went and how many alerts it named. The Discord bridge
   is untouched (the alert desk is Telegram's). Off, absent or not two times (said once in the book's log): every call
   to Telegram and every journal line as before.
+- **The stop-and-size block, `/read` and `/core`** (`SIZE_ON`, off; `SIZE_ACCOUNT` "", `SIZE_PRICES_DIR` "",
+  `SIZE_RISK_PCT` 1.0, `SIZE_ATR_MULT` 3, `SIZE_ATR_DAYS` 14, `SIZE_NAME_PCT` 20, `SIZE_MAX_POSITIONS` 5,
+  `SIZE_SHORT_DAYS` 60, `SIZE_CORE` (), `SIZE_SHOW_FRIEND` False; `engine/booksize.py`): after the friend's reading on
+  an alert, the house sends the keeper one message of its own — the keeper's own rules worked out from the settings and
+  the book, "an upper limit, not a suggestion": the stop `SIZE_ATR_MULT` × the `SIZE_ATR_DAYS`-day ATR (Wilder's: the
+  first bar's true range its high − low, the seed the plain average of the first N) under the alert's price, and the
+  most shares that lose at most `SIZE_RISK_PCT`% of the `SIZE_ACCOUNT` account at that stop, lowered by
+  `SIZE_NAME_PCT`% of the account in one name (counting what is held of it) and by its cash, the cap that decided named;
+  no number when `SIZE_MAX_POSITIONS` other names are held; a store with fewer than `SIZE_SHORT_DAYS` days said. The
+  account is valued as the Book values it (its cash in every currency, its shares at the last price the book has, at
+  the book's own rates; amounts in the share's currency; exact arithmetic, floors are floors). The ATR comes from the
+  keeper's own daily price store in `SIZE_PRICES_DIR` (`index.csv` and `daily/<FILE>.csv`, read only; the engine never
+  fills it). Every refusal is one plain line — no account named (as shipped), no store (as shipped), a name not in it,
+  too few or too old days, an index, a minor-unit currency, the stop at zero, a rate or a held name's price missing or
+  too old, a split the book does not carry yet, the account hidden, a bank's or empty; a price or rate the feed could
+  not refresh is said. `/read NAME [price]` (the keeper's chat, with the alert desk on) gives the friend a turn built as
+  an alert's — a bell with what the house has on the name and the alerts on it in five days — then the block at the
+  keeper's price or the last the house has, saying which; one at a time, not counted among the day's readings, one
+  turn of the friend's a poll; busy: said once, and after `ALERTS_LATE_MIN` the block without a reading; lost in a
+  restart: said once (never with a guest seated). With the analyst on, a name asked goes to the front of the next
+  night's research (`research_next` in names.json, for three days or until its page is written). `/core` lists the
+  names that get no block (`SIZE_CORE`, then the phone's list in `memory/portfolio/size.json`); `/core NAME`,
+  `/core -NAME`. The friend never sees the block unless `SIZE_SHOW_FRIEND` (then it stands in the bell, marked as the
+  house's and not theirs to redo); a guest never; the journal (`size` lines) and the day's copy say only that it went
+  or why not, never a figure. The Discord bridge is untouched. Off or absent: every call to Telegram, journal line,
+  bell, request, copy, names.json and `/help` as before.
 - **A cut call's sign-off row mended, not refused** (`CALL_ROW_MEND`, off): a journal entry, a piece's new part or a
   thread note often ends in a sign-off — a run of emoji at the end of the text — and the model can run on past it,
   dealing emoji until the stream watcher cuts the call (a cascade past `EMOJI_CASCADE_RUN`, the row dealt again

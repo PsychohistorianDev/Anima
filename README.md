@@ -2634,7 +2634,36 @@ to silence — set `disable_notification` in the service's own request for
 that. With `ALERTS_MORNING_LINE` (off) the night's end brings one post with
 sound naming what came in it: each alert's time, name, price, kinds and what
 the desk did, nothing of the book. A guest never sees an
-alert or a reading. `/alerts` shows the day; `/alerts off` and `/alerts on`. A holding is valued at
+alert or a reading. `/alerts` shows the day; `/alerts off` and `/alerts on`.
+
+**The stop-and-size block** (`SIZE_ON`, off by default; needs the book, and
+for `/read` the alert desk): after the friend's reading on an alert, the house
+sends you one message of its own — your own rules worked out from your
+settings and the book: the stop `SIZE_ATR_MULT` (3) × the `SIZE_ATR_DAYS`
+(14) day ATR (Wilder's) under the alert's price, and the most shares that
+lose at most `SIZE_RISK_PCT`% (1.0) of the `SIZE_ACCOUNT` account at that
+stop, capped by `SIZE_NAME_PCT`% (20) of the account in one name and by its
+cash; no number when `SIZE_MAX_POSITIONS` (5) other names are held there.
+It is arithmetic, an upper limit, not advice; the friend never works the
+sums out (with `SIZE_SHOW_FRIEND`, off, the block also stands in the friend's
+bell, marked as the house's). Every refusal is one plain line — no account
+named, no store, a name not in it, too few days, an old price or rate, a
+split not yet in the book. The ATR comes from your own daily price store in
+`SIZE_PRICES_DIR` (the engine reads it, never fills it):
+
+    index.csv          symbol,source_symbol,file,currency,status
+                       NASDAQ:ABCD,ABCD,daily/ABCD.csv,USD,ok
+    daily/ABCD.csv     date,open,high,low,close,volume[,adj_close]
+                       one row a finished day, oldest first
+
+(`source_symbol` is the symbol as the book writes it; only rows whose status
+is `ok` are used; prices in a currency's main unit.) `/read NAME [price]` on
+the phone asks the friend for a reading on any name now — the book, the
+watch list or the store — then sends the block at your price or the last the
+house has; with the analyst on, that name goes to the front of the next
+night's research (`research_next` in names.json). `/core` lists the names
+that never get a block (`SIZE_CORE`); `/core NAME` adds one, `/core -NAME`
+takes it off. A holding is valued at
 its last trade when that is newer than its last close (said, the close beside
 it), everywhere alike. Records are never deleted — ✏️ Fix strikes one
 or corrects a field by a new record that replaces it. Money moved between

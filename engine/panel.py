@@ -132,7 +132,7 @@ TABS: dict[str, list[str]] = {
                    "WORLD_DOOR_LOG", "WORLD_DOOR_LOG_MAX_KB", "WORLD_DOOR_LOG_RAW_CHARS", "WORLD_DOOR_LOG_SHOW", "WORLD_DOOR_WORDS_AFTER", "WORLD_DOOR_ARROWS", "WORLD_DOOR_PLAIN_QUIET", "WORLD_DOOR_TIDY", "WORLD_DOOR_SAY_HINT", "WORLD_DOOR_ANSWER_HINT", "WORLD_DOOR_SELF_TAG", "WORLD_DOOR_GROUP_THINGS",
                    "PORTFOLIO_ON", "PORTFOLIO_HOME_CURRENCY", "PORTFOLIO_PRICE_CACHE_MIN", "PORTFOLIO_JUMP", "PORTFOLIO_BACKUPS", "PORTFOLIO_GUEST_SCRUB", "PORTFOLIO_PAPER", "PORTFOLIO_AUTO_CONVERT", "PORTFOLIO_CROSS_PAY",
                    "PORTFOLIO_ACCOUNTS", "PORTFOLIO_ACCOUNT_FIRST", "PORTFOLIO_ACCOUNTS_MAX", "PORTFOLIO_MONEY", "PORTFOLIO_MONTH_WAKE", "PORTFOLIO_MONTH_SEND", "PORTFOLIO_MONTH_UNTIL", "PORTFOLIO_PENDING_UNIQUE",
-                   "PORTFOLIO_DESK_WAKE", "PORTFOLIO_DESK_SEND", "PORTFOLIO_DESK_UNTIL", "PORTFOLIO_DESK_HOLD", "PORTFOLIO_DESK_DAYS", "PORTFOLIO_ANALYST", "PORTFOLIO_ANALYST_DIR", "PORTFOLIO_ANALYST_CHARS", "PORTFOLIO_ANALYST_FRESH_H", "PORTFOLIO_ANALYST_SHORT", "PORTFOLIO_ANALYST_AMOUNTS", "PORTFOLIO_ANALYST_SAY_MISSING", "PORTFOLIO_DESK_RESEARCH", "PORTFOLIO_RESEARCH_CHARS", "PORTFOLIO_DESK_POOL", "PORTFOLIO_POOL_CHARS", "PORTFOLIO_DESK_WATCH", "PORTFOLIO_EXPORT", "PORTFOLIO_EXPORT_DIR", "ALERTS_ON", "ALERTS_CHANNEL_ID", "ALERTS_READ_FOR", "ALERTS_HOURS_NY", "ALERTS_DAYS", "ALERTS_HOURS_LOCAL", "ALERTS_READ_MAX_DAY", "ALERTS_NAME_QUIET_MIN", "ALERTS_LATE_MIN", "ALERTS_EYE_CHARS", "ALERTS_PAGE_CHARS", "ALERTS_TURN_STEPS", "ALERTS_RESEARCH_DAYS", "ALERTS_POOL_DAYS", "ALERTS_KIND_WORDS", "ALERTS_EXCHANGES", "ALERTS_GUEST_SCRUB", "ALERTS_COPY_READINGS", "ALERTS_HOLD_KINDS", "ALERTS_HOLD_UNTIL", "ALERTS_NIGHT", "ALERTS_MORNING_LINE", "PORTFOLIO_INDICES", "PORTFOLIO_BRIEF_MOVE", "PORTFOLIO_BRIEF_NEWS", "PORTFOLIO_BRIEF_NEWS_MAX", "PORTFOLIO_BRIEF_NEWS_CACHE_H", "PORTFOLIO_BRIEF_NEWS_SKIP",
+                   "PORTFOLIO_DESK_WAKE", "PORTFOLIO_DESK_SEND", "PORTFOLIO_DESK_UNTIL", "PORTFOLIO_DESK_HOLD", "PORTFOLIO_DESK_DAYS", "PORTFOLIO_ANALYST", "PORTFOLIO_ANALYST_DIR", "PORTFOLIO_ANALYST_CHARS", "PORTFOLIO_ANALYST_FRESH_H", "PORTFOLIO_ANALYST_SHORT", "PORTFOLIO_ANALYST_AMOUNTS", "PORTFOLIO_ANALYST_SAY_MISSING", "PORTFOLIO_DESK_RESEARCH", "PORTFOLIO_RESEARCH_CHARS", "PORTFOLIO_DESK_POOL", "PORTFOLIO_POOL_CHARS", "PORTFOLIO_DESK_WATCH", "PORTFOLIO_EXPORT", "PORTFOLIO_EXPORT_DIR", "ALERTS_ON", "ALERTS_CHANNEL_ID", "ALERTS_READ_FOR", "ALERTS_HOURS_NY", "ALERTS_DAYS", "ALERTS_HOURS_LOCAL", "ALERTS_READ_MAX_DAY", "ALERTS_NAME_QUIET_MIN", "ALERTS_LATE_MIN", "ALERTS_EYE_CHARS", "ALERTS_PAGE_CHARS", "ALERTS_TURN_STEPS", "ALERTS_RESEARCH_DAYS", "ALERTS_POOL_DAYS", "ALERTS_KIND_WORDS", "ALERTS_EXCHANGES", "ALERTS_GUEST_SCRUB", "ALERTS_COPY_READINGS", "ALERTS_HOLD_KINDS", "ALERTS_HOLD_UNTIL", "ALERTS_NIGHT", "ALERTS_MORNING_LINE", "SIZE_ON", "SIZE_ACCOUNT", "SIZE_PRICES_DIR", "SIZE_RISK_PCT", "SIZE_ATR_MULT", "SIZE_ATR_DAYS", "SIZE_NAME_PCT", "SIZE_MAX_POSITIONS", "SIZE_SHORT_DAYS", "SIZE_CORE", "SIZE_SHOW_FRIEND", "PORTFOLIO_INDICES", "PORTFOLIO_BRIEF_MOVE", "PORTFOLIO_BRIEF_NEWS", "PORTFOLIO_BRIEF_NEWS_MAX", "PORTFOLIO_BRIEF_NEWS_CACHE_H", "PORTFOLIO_BRIEF_NEWS_SKIP",
                    "PORTFOLIO_WATCH", "PORTFOLIO_WATCH_MAX", "PORTFOLIO_LEDGER_CHARS", "PORTFOLIO_CONDENSE_AT", "PORTFOLIO_WATCH_MOVE",
                    "PRACTICE_ON", "PRACTICE_WEIGHT_UNIT", "PRACTICE_WEIGH_DAY", "PRACTICE_WEIGH_AT", "PRACTICE_LOOK",
                    "PRACTICE_FOLD_DAYS", "PRACTICE_FOLD_WEEKS", "PRACTICE_FOLD_MONTHS", "PRACTICE_FOLD_QUARTERS",
@@ -491,6 +491,25 @@ _HELP = {
     "ALERTS_MORNING_LINE": "With the night above set: at its end, one post with sound in the channel saying what came in "
                            "the night — each alert's time, name, price, kinds and what the desk did, nothing of the book. "
                            "Nothing came: no post. Once a night, up to six hours late if the house was away.",
+    "SIZE_ON": "The stop-and-size block: after each reading on an alert (and after /read NAME [price] on the phone), "
+               "one message of the house's own — the stop at the ATR multiple under the price, and the most shares your "
+               "own risk rules allow in the account below. Arithmetic from your settings and the book, an upper limit, "
+               "not advice. Needs the book, a price store (below) and, for /read, the alert desk.",
+    "SIZE_ACCOUNT": "The account the sums are made for, by its name in the book (\"first\" with one account). Empty: each "
+                    "block says no account is named.",
+    "SIZE_PRICES_DIR": "Your own daily price store (full path): index.csv (symbol, source_symbol, file, currency, status) "
+                       "and daily/<FILE>.csv (date, open, high, low, close, volume). The engine reads it, never fills it. "
+                       "Empty: each block says there is no store.",
+    "SIZE_RISK_PCT": "The most of the account one trade may lose at its stop, in percent (0.1 to 5).",
+    "SIZE_ATR_MULT": "The stop's distance under the price, in ATRs (e.g. 3).",
+    "SIZE_ATR_DAYS": "The ATR's length in days (Wilder's; e.g. 14). Fewer days than this in the store: no block.",
+    "SIZE_NAME_PCT": "The most of the account in one name, in percent, counting what is held of it already.",
+    "SIZE_MAX_POSITIONS": "With this many other names held in the account: no share count for a new one.",
+    "SIZE_SHORT_DAYS": "A store with fewer days than this for the name: the block says how many the ATR rests on.",
+    "SIZE_CORE": "Names that never get a block, e.g. (\"ABCD\",). /core on the phone changes the list; once it has, "
+                 "the phone's list wins.",
+    "SIZE_SHOW_FRIEND": "The block also stands in the friend's bell before the reading, marked as the house's arithmetic and "
+                        "not theirs to redo. Off: only you see it.",
     "PORTFOLIO_EXPORT": "Plain-text copies of the book (records without prices, the last Book, the watch list, each desk "
                         "morning, the friend's notes and ledgers) into the export folder, for another program or person "
                         "you choose. One way: nothing is read back.",

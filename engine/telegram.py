@@ -233,6 +233,11 @@ if getattr(config, "PORTFOLIO_ON", False):
             _alerts_chan = 0
         if _alerts_chan:
             HELP_PHONE += "/alerts — the alert desk: what came in today; /alerts off, /alerts on\n"
+            if getattr(config, "SIZE_ON", False):  # the stop-and-size block (booksize.py): /read needs the alert desk
+                HELP_PHONE += ("/read NAME [price] — " + chat.friend_name() + "'s reading on a name now, then the house's "
+                               "stop and size worked out from your own rules\n")
+    if getattr(config, "SIZE_ON", False):  # the stop-and-size block (booksize.py) — the line only with the knob
+        HELP_PHONE += "/core — the names you hold as core, which get no stop or size; /core NAME adds one, /core -NAME takes it off\n"
     if str(getattr(config, "PORTFOLIO_DESK_WAKE", "") or "").strip():  # the desk (bookdesk.py), when its times are real
         try:
             import bookdesk as _bd
@@ -548,6 +553,11 @@ def _alerts_can_run() -> bool:
         return not isinstance(v, bool) and int(v or 0) != 0
     except (TypeError, ValueError):
         return False
+
+
+def _size_can_run() -> bool:
+    """SIZE_ON: the stop-and-size block can run — the knob and the book on; /read and /core only then."""
+    return bool(getattr(config, "SIZE_ON", False)) and bool(getattr(config, "PORTFOLIO_ON", False))
 
 
 def _pp_turn(guest: str | None) -> None:
@@ -978,6 +988,8 @@ class Bridge:
             wait_s = int(min(wait_s, max(1, math.ceil(_trip_next_part_s() - (time.time() - float(self._trip_part["t"]))))))
         if getattr(config, "ALERTS_ON", False) and getattr(self, "_alert_wait", None):
             wait_s = int(min(wait_s, 2))  # alerts wait for their turn: the next poll soon
+        if getattr(config, "SIZE_ON", False) and self.__dict__.get("_read_job"):
+            wait_s = int(min(wait_s, 2))  # a /read waits for the friend's turn: the next poll soon
         with self._updates_guard():  # TURN_STOP: never at once with the /stop watcher
             self._asked_offset = max(self._asked_offset, int(self.offset or 0))  # what Telegram now holds confirmed
             updates = list(self.api("getUpdates", patience=wait_s + 15, offset=self.offset,
@@ -2905,6 +2917,12 @@ class Bridge:
                 self.alerts_take(text)
             except Exception as e:  # noqa: BLE001
                 _say(f"alerts: {type(e).__name__}: {e}")
+            return
+        if getattr(config, "SIZE_ON", False) and not edited and self._size_cmd(text) and _size_can_run():
+            try:  # /read, /core — the stop-and-size block: the engine's; (the /read's turn is the friend's, later)
+                self.size_take(text)
+            except Exception as e:  # noqa: BLE001
+                _say(f"size: {type(e).__name__}: {e}")
             return
         if getattr(config, "PORTFOLIO_ON", False) and not edited:
             try:  # /trade, /book, and a reply to the book's own prompt: the engine's, never the friend's
@@ -7007,6 +7025,12 @@ class Bridge:
         else:
             self._alert_say(job["cid"], job["mid"], bookalert.channel_line("", a["test"]), aid, day)
             text = bookalert.bell(a, words, job["posted"], now_t)
+        pre = None
+        if getattr(config, "SIZE_ON", False):  # SIZE_SHOW_FRIEND: the block in the friend's bell too, only when chosen
+            pre = self._size_pre(job)
+            if pre is not None:
+                import booksize
+                text = booksize.with_block(text, pre)
         steps = bookalert._int_knob("ALERTS_TURN_STEPS", 3, 1)
         got: list = []
         had = "_send_spark" in self.__dict__
@@ -7018,6 +7042,8 @@ class Bridge:
             job["sent"] = True
             return _road(reply)
         self._send_spark = _caught
+        if getattr(config, "SIZE_ON", False):  # an alert turn ran this poll: a /read waits for the next
+            self._alert_turns_n = self.__dict__.get("_alert_turns_n", 0) + 1
         _say(f"an alert: a turn of theirs ({a['sym']})")
         tools.SPARK_TICK = True
         try:
@@ -7069,6 +7095,8 @@ class Bridge:
                 bookalert.note("said", aid, day, where="phone", text=str(reply), **x)
             except Exception as e:  # noqa: BLE001
                 _say(f"(the alert desk: the journal tripped after the reading — {type(e).__name__}: {e})")
+            if getattr(config, "SIZE_ON", False):  # the stop-and-size block, after the reading and its figures line
+                self._size_after(job, ticker, day, x, pre)
         self._checkpoint()
         return "ran"
 
@@ -7134,6 +7162,385 @@ class Bridge:
         except Exception as e:  # noqa: BLE001
             _say(f"(the alert desk: the resume — {type(e).__name__}: {e})")
             return 0
+
+    # ---- SIZE_ON: the stop-and-size block (booksize.py) — after the friend's reading on an alert, and /read ----------
+    # The block is the house's message to the keeper's chat — never the friend's words, never in their history or in
+    # what their brain is shown (unless SIZE_SHOW_FRIEND: then it stands in the bell too, under its own engine bracket).
+    # A fault in the sums never touches the reading: one console line, and the refusal line. Nothing of it with a guest.
+    def _size_alert_work(self, job: dict) -> dict:
+        """The block for an alert at its price (px as the alert wrote it); a held one says its price is the alert's, from
+        when it came."""
+        import bookalert
+        import booksize
+        a = job["a"]
+        book = bookalert.book_symbol(a["sym"])
+        name = (bookalert.resolve(book) if book else "") or a["sym"].partition(":")[2]
+        line = ""
+        if job.get("held"):
+            came = float(job.get("posted") or 0) or float(job.get("taken") or time.time())
+            line = booksize.PRICE_HELD.format(came=bookalert.hm_said(came, bookalert.now().date()))
+        entry = booksize._dec(a.get("px_said")) if isinstance(a.get("px_said"), str) else None
+        if entry is None and isinstance(a.get("px"), (int, float)) and not isinstance(a.get("px"), bool):
+            entry = booksize._dec(repr(float(a["px"])))
+        forms = booksize._forms(name) | booksize._forms(a["sym"].partition(":")[2])
+        return booksize.work(name, entry, forms=forms, tv=a["sym"], price_line=line, test=bool(a.get("test")))
+
+    def _size_pre(self, job: dict) -> dict | None:
+        """(SIZE_SHOW_FRIEND) The block worked out before the friend's turn, to stand in the bell — None unless that is
+        chosen (and not for a core name, nor with a guest seated)."""
+        try:
+            import booksize
+            if not booksize.on() or not booksize.show_friend() or self._alert_guest():
+                return None
+            got = self._size_alert_work(job)
+            return got if got.get("text") else None
+        except Exception as e:  # noqa: BLE001
+            _say(f"(the house's stop and size: the bell's part tripped — {type(e).__name__}: {e})")
+            return None
+
+    def _size_after(self, job: dict, ticker: str, day: str, x: dict, pre: dict | None = None) -> None:
+        """The reading on an alert went (and its figures line): the house's block to the keeper's chat as its own
+        message, journalled as a "size" line (went or refused, the reason word, the stop's inputs — no amount of the
+        account). A core name: nothing at all. Never raises."""
+        import bookalert
+        test = bool((job.get("a") or {}).get("test"))
+        try:
+            import booksize
+            if not booksize.on():
+                return
+            if self._alert_guest():
+                _say("(the house's stop and size: a guest is seated — not sent)")
+                return
+            got = pre if pre is not None else self._size_alert_work(job)
+        except Exception as e:  # noqa: BLE001
+            _say(f"(the house's stop and size tripped — {type(e).__name__}: {e})")
+            try:
+                import booksize
+                got = booksize.refusal(ticker, "tripped", test)
+            except Exception:  # noqa: BLE001
+                return
+        if not got.get("text"):
+            return  # a core name: nothing at all
+        self._try_send(got["text"], markdown=False)
+        try:
+            import booksize
+            bookalert.note("size", job["aid"], day, book=got.get("name") or ticker, test=test,
+                           **booksize.journal_fields(got), **(x or {}))
+        except Exception as e:  # noqa: BLE001
+            _say(f"(the house's stop and size: the journal tripped — {type(e).__name__}: {e})")
+
+    @staticmethod
+    def _size_cmd(text: str) -> bool:
+        words = str(text or "").strip().lower().split()
+        return bool(words) and words[0].split("@", 1)[0] in ("/read", "/core")
+
+    CORE_HELP = "(/core shows the core names; /core NAME marks one core, /core -NAME takes it off)"
+
+    @staticmethod
+    def _read_help() -> str:
+        return (f"(/read NAME — {chat.friend_name()}'s reading on a name, then the house's stop and size; a price may "
+                "follow: /read ABCD 12.50)")
+
+    def size_take(self, text: str) -> bool:
+        """/read NAME [price], /core [NAME | -NAME | NAME off] — the keeper's own chat only: with a guest seated, the
+        book's closed line and nothing else. Always answered here; never raises."""
+        if not self._size_cmd(text):
+            return False
+        try:
+            words = str(text or "").strip().split()
+            cmd = words[0].lower().split("@", 1)[0]
+            if self._tr_guest():
+                self._tr_send(self._tr_closed())
+                return True
+            import booksize
+            booksize.core_list()  # a damaged core list is set aside here, and said once, first
+            notice = booksize.take_notice()
+            if notice:
+                self._tr_send(notice)
+            if cmd == "/core":
+                self.core_take(words[1:])
+            else:
+                self.read_take(words[1:])
+        except Exception as e:  # noqa: BLE001
+            _say(f"(size: {type(e).__name__}: {e})")
+            try:
+                self._tr_send("(the house tripped on it — try again in a moment)")
+            except Exception:  # noqa: BLE001
+                pass
+        return True
+
+    def core_take(self, args: list) -> None:
+        """/core — the list; /core NAME adds, /core -NAME (or /core NAME off) takes it off."""
+        import booksize
+        if not args:
+            names = booksize.core_list()
+            self._tr_send(f"Core names — no stop or size for them: {', '.join(names)}." if names else
+                          "No name is marked core: every name gets the house's stop and size.")
+            return
+        off = args[0].startswith("-") or (len(args) == 2 and args[1].lower() == "off")
+        if len(args) > 2 or (len(args) == 2 and args[1].lower() != "off"):
+            self._tr_send(self.CORE_HELP)
+            return
+        sym = booksize.plain_symbol(args[0][1:] if args[0].startswith("-") else args[0])
+        if not sym:
+            self._tr_send(self.CORE_HELP)
+            return
+        ok, said, changed = booksize.set_core(sym, not off)
+        pre = f"({said})\n" if said else ""
+        if not ok:
+            self._tr_send(pre + "(the book is busy — nothing changed, try again)")
+        elif off:
+            self._tr_send(pre + (f"{sym} is no longer marked core: it gets the house's stop and size." if changed else
+                                 f"{sym} is not marked core."))
+        else:
+            self._tr_send(pre + (f"{sym} is marked core now: no stop or size for it." if changed else
+                                 f"{sym} is marked core already."))
+
+    def read_take(self, args: list) -> None:
+        """/read NAME [price]: the name found (the book, the watch list, the price store), journalled as asked, put at the
+        front of the analyst's research queue, and the friend's turn queued (read_tick). One at a time."""
+        import bookalert
+        import booksize
+        if not bookalert.on() or not _alerts_can_run():
+            self._tr_send("(/read needs the alert desk on — ALERTS_ON, with its channel)")
+            return
+        if not args or len(args) > 2:
+            self._tr_send(self._read_help())
+            return
+        price = None
+        if len(args) == 2:
+            price = booksize.price_arg(args[1])
+            if price is None:
+                self._tr_send(f"(the price must be a number above zero — /read {args[0][:20]} 12.50)")
+                return
+        job = self.__dict__.get("_read_job")
+        if job:
+            self._tr_send(f"One reading at a time — {job.get('name')} is still with {chat.friend_name()}.")
+            return
+        kind = booksize.share_kind(booksize.plain_symbol(args[0]))
+        r = booksize.resolve(args[0])
+        kind = kind or (r or {}).get("kind") or ""
+        if kind:  # an index, a future, a currency: not a share — no reading, no block
+            self._tr_send(booksize.NOT_SHARE.format(name=(r or {}).get("name") or args[0][:24].upper(),
+                                                    what=booksize.NOT_SHARE_WHAT[kind]))
+            return
+        if r is None:
+            self._tr_send(f"I don't know {args[0][:24].upper()} — it is not in the book, on the watch list or in the "
+                          "price store.")
+            return
+        rid = booksize.new_id()
+        day = bookalert.now().date().isoformat()
+        if not bookalert.note("asked", rid, day, book=r["name"], how=r["how"], price="given" if price is not None else "last"):
+            self._tr_send("(the book is busy — nothing was asked, try again)")
+            return
+        if not booksize.note_ask(r["research"]):
+            _say("(size: the research queue could not be written — the reading goes on)")
+        self._read_job = {"id": rid, "name": r["name"], "r": r, "price": price, "asked_t": time.time(), "day": day}
+        _say(f"/read: {r['name']} ({r['how']}) — the friend's turn at the next poll")
+
+    def read_tick(self) -> None:
+        """The keeper's /read at its turn: run, or wait (a wake, a turn of the keeper's in flight); once it is done, the
+        next may be asked. Never raises."""
+        job = self.__dict__.get("_read_job")
+        if not job:
+            return
+        try:
+            got = self._read_turn(job)
+        except Exception as e:  # noqa: BLE001
+            got = "done"
+            _say(f"(/read tripped — {type(e).__name__}: {e})")
+            try:
+                self._tr_send(f"(the house tripped on your /read of {job.get('name')} — ask again in a moment)")
+                import bookalert
+                bookalert.note("failed", job.get("id") or "", job.get("day") or "", why="tripped")
+            except Exception:  # noqa: BLE001
+                pass
+        if got != "wait":
+            self._read_job = None
+
+    def _read_told_wait(self, job: dict) -> None:
+        """A /read that has to wait — behind a wake, a turn of the keeper's or a call's, or an alert's turn — says so to
+        the keeper once, promising no reading. Never raises."""
+        try:
+            if not isinstance(job, dict) or job.get("told_wait"):
+                return
+            job["told_wait"] = True
+            import bookalert
+            import booksize
+            late = bookalert._int_knob("ALERTS_LATE_MIN", 10, 0)
+            self._tr_send(booksize.read_wait(job.get("name") or "", booksize.minutes_said(late)))
+        except Exception as e:  # noqa: BLE001
+            _say(f"(/read: the wait's line tripped — {type(e).__name__}: {e})")
+
+    def _read_lost_check(self) -> None:
+        """Once a bridge: a /read asked in the last 24 hours with nothing after it in the journal (the bridge restarted
+        while it waited or ran) — one line to the keeper, and a "failed" line ("lost") so it is said once and the day's
+        copy says so. Never while a guest is seated: looked at again at the first poll after they have gone. Never
+        raises."""
+        try:
+            if self._tr_guest() or self._alert_guest():
+                return
+        except Exception:  # noqa: BLE001
+            return
+        self._read_lost_done = True
+        try:
+            import bookalert
+            import booksize
+            if not bookalert.on():
+                return
+            for a in booksize.lost_reads(booksize.journal_for_lost(), time.time()):
+                if self.__dict__.get("_read_job") and self._read_job.get("id") == a.get("id"):
+                    continue
+                bookalert.note("failed", a["id"], str(a.get("day") or ""), why="lost")
+                self._tr_send(booksize.read_lost(a.get("book") or "the name"))
+        except Exception as e:  # noqa: BLE001
+            _say(f"(/read: the restart's look tripped — {type(e).__name__}: {e})")
+
+    def _read_work(self, job: dict) -> dict:
+        """The block for a /read: the keeper's price, else the last the house has — the block says which."""
+        import booksize
+        r = job["r"]
+        if job.get("price") is not None:
+            e = job["price"]
+            line = booksize.PRICE_YOURS.format(px=booksize.price_said(e))
+            return booksize.work(job["name"], e, forms=r["forms"], tv=r.get("tv") or "", price_line=line, read=True)
+        e, line, old = booksize.last_price(r)
+        return booksize.work(job["name"], e, forms=r["forms"], tv=r.get("tv") or "", price_line=line, read=True,
+                             entry_old=old)
+
+    def _read_block(self, job: dict, pre: dict | None = None) -> None:
+        """The house's block after a /read (the reading, or the line that there was none): to the keeper's chat,
+        journalled. Never with a guest seated. Never raises."""
+        import bookalert
+        name = job.get("name") or ""
+        try:
+            import booksize
+            if self._alert_guest():
+                _say("(the house's stop and size: a guest is seated — not sent)")
+                return
+            got = pre if pre is not None else self._read_work(job)
+        except Exception as e:  # noqa: BLE001
+            _say(f"(the house's stop and size tripped — {type(e).__name__}: {e})")
+            try:
+                import booksize
+                got = booksize.refusal(name, "tripped")
+            except Exception:  # noqa: BLE001
+                return
+        if got.get("text"):
+            self._try_send(got["text"], markdown=False)
+        try:
+            import booksize
+            bookalert.note("size", job["id"], job["day"], book=name, **booksize.journal_fields(got))
+        except Exception as e:  # noqa: BLE001
+            _say(f"(the house's stop and size: the journal tripped — {type(e).__name__}: {e})")
+
+    def _read_turn(self, job: dict) -> str:
+        """A /read at its turn, built as an alert's turn is (_alert_turn): an engine turn in the open visit — spark=True,
+        as_keeper, tools.SPARK_TICK, the line marked the engine's, ALERTS_TURN_STEPS tool steps at most — the reply to
+        the keeper's phone by the spark's road, the figures line after it, then the house's block. Not counted among the
+        day's readings; no reading-hours gate (the keeper asked). A guest seated: the closed line, nothing else. A wake or
+        a turn of the keeper's (or a call's) in flight: "wait", as an alert waits, up to ALERTS_LATE_MIN minutes — then
+        said, with the block. A game or a trip running: said, with the block. The turn ending without the friend's own
+        words: one line that there was no reading, and the block."""
+        import bookalert
+        import booksize
+        import bookdesk
+        rid, name, r, jd = job["id"], job["name"], job["r"], job["day"]
+        fn = chat.friend_name()
+        if self._alert_guest():
+            self._tr_send(self._tr_closed())
+            bookalert.note("failed", rid, jd, why="guest")
+            return "done"
+        if self._alert_waits():
+            late = bookalert._int_knob("ALERTS_LATE_MIN", 10, 0)
+            waited = time.time() - float(job.get("asked_t") or 0)
+            if waited <= late * 60:
+                self._read_told_wait(job)  # never silent: the keeper is told once that it waits
+                return "wait"
+            n = max(1, int(waited // 60))
+            self._tr_send(f"{fn} was busy for {n} minute{'s' if n != 1 else ''} — no reading on {name}; ask again later.")
+            bookalert.note("failed", rid, jd, why="busy")
+            self._read_block(job)
+            return "done"
+        _night, _hold, playing = self._alert_gates()  # the keeper asked: the night's quiet and /quiet are no gate here
+        if playing:
+            self._tr_send(f"A game or a trip is running — no reading on {name} now.")
+            bookalert.note("failed", rid, jd, why="playing")
+            self._read_block(job)
+            return "done"
+        text = booksize.read_bell(name, r["forms"])
+        pre = None
+        if booksize.show_friend():  # SIZE_SHOW_FRIEND: the block in the bell too
+            try:
+                got_pre = self._read_work(job)
+                if got_pre.get("text"):
+                    pre = got_pre
+                    text = booksize.with_block(text, pre)
+            except Exception as e:  # noqa: BLE001
+                _say(f"(the house's stop and size: the bell's part tripped — {type(e).__name__}: {e})")
+        steps = bookalert._int_knob("ALERTS_TURN_STEPS", 3, 1)
+        got: list = []
+        had = "_send_spark" in self.__dict__
+        prev = self.__dict__.get("_send_spark")
+        road = self._send_spark
+
+        def _caught(reply, _road=road):
+            got.append(reply)
+            return _road(reply)
+        self._send_spark = _caught
+        _say(f"/read: a turn of theirs ({name})")
+        tools.SPARK_TICK = True
+        try:
+            self.turn(text, as_keeper=True, spark=True, marks={"_alert": rid}, max_steps=steps)
+        finally:
+            tools.SPARK_TICK = False
+            if had:
+                self._send_spark = prev
+            else:
+                self.__dict__.pop("_send_spark", None)
+            try:  # what came after its bell is the reading's (the guest view, the carry)
+                k = next((i for i in range(len(self.history) - 1, -1, -1)
+                          if isinstance(self.history[i], dict) and self.history[i].get("_alert") == rid), None)
+                for t in (self.history[k + 1:] if k is not None else []):
+                    if isinstance(t, dict) and not t.get("_alert"):
+                        t["_alert_part"] = rid
+            except Exception:  # noqa: BLE001
+                pass
+        mine = next((t for t in reversed(self.history) if t.get("role") == "user" and t.get("_alert") == rid), None)
+        if mine is not None:  # the line is the engine's, not the keeper's
+            mine["_engine"] = mine["_spark"] = True
+        at = next((j for j in range(len(self.history) - 1, -1, -1) if self.history[j] is mine), -1)
+        ran = at >= 0 and any(t.get("role") == "assistant" for t in self.history[at + 1:])
+        if not ran:
+            if mine is not None and self.history and self.history[-1] is mine:
+                self.history.pop()
+            bookalert.note("failed", rid, jd, why="the brain was away, or something stopped the turn before an answer")
+            self._tr_send(f"{fn} gave no reading on {name}.")
+            self._read_block(job, pre)
+            self._checkpoint()
+            return "ran"
+        stopped = any(t.get("_stopped") for t in self.history[at + 1:])
+        reply = got[0] if got else None
+        if stopped or reply is None or self._alert_engine_line(reply, self.history[at + 1:]):
+            bookalert.note("failed", rid, jd, why="stopped from the phone" if stopped else
+                           "the turn ended on an engine line, not the friend's words")
+            self._tr_send(f"{fn} gave no reading on {name}.")
+        else:
+            try:
+                found = bookalert.figures(str(reply), text)
+                if found:
+                    self._try_send(f"({bookdesk.figures_line(found)})", markdown=False)
+            except Exception as e:  # noqa: BLE001 — the reading went: it stands
+                found = []
+                _say(f"(/read: the figures check tripped — {type(e).__name__}: {e})")
+            try:
+                bookalert.note("reading", rid, jd, text=str(reply), figures=found, book=name, test=False, read=True)
+                bookalert.note("said", rid, jd, where="phone", text=str(reply))
+            except Exception as e:  # noqa: BLE001
+                _say(f"(/read: the journal tripped after the reading — {type(e).__name__}: {e})")
+        self._read_block(job, pre)
+        self._checkpoint()
+        return "ran"
 
     # ---- PORTFOLIO_ON: /trade — the keeper's investment book on the phone ------------------------------------------
     # All of it the engine's: no turn of the friend's, nothing in their history or transcript, no brain call, the
@@ -10615,9 +11022,17 @@ class Bridge:
             n += 1
             if self.restart_requested:
                 return n  # nothing more this poll; the loop hands over
+        turns0 = self.__dict__.get("_alert_turns_n", 0)
         if getattr(config, "ALERTS_ON", False) and (getattr(self, "_alert_q", None) or getattr(self, "_alert_wait", None)
                                                     or self._alert_due() or self._alert_morning_due()):
             self.alerts_tick()  # the alert desk: after the keeper's messages, in the order they came; one turn a poll
+        if getattr(config, "SIZE_ON", False):
+            if not self.__dict__.get("_read_lost_done"):
+                self._read_lost_check()  # a /read the last bridge never finished: said once
+            if self.__dict__.get("_read_job") and self.__dict__.get("_alert_turns_n", 0) == turns0:
+                self.read_tick()  # the keeper's /read: the friend's turn, then the house's block — one turn a poll
+            elif self.__dict__.get("_read_job"):
+                self._read_told_wait(self._read_job)  # behind an alert's turn: the keeper is told it waits
         if getattr(self, "_trip_part", None):
             self.trip_part_due()
         self.deliver_undelivered()
