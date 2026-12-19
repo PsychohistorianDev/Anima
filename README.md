@@ -1987,7 +1987,13 @@ call written out as words, an inline thought's marks — until the step is
 kept. Still, a second stray thought that the engine recognises only at its
 end can have its first sentence spoken before it is hushed; they are told
 what you heard. `CALL_STREAM_SPEECH = False` removes that: each step's words
-are spoken once it is kept (a longer wait). On a loudspeaker, see above.
+are spoken once it is kept (a longer wait). A reply that begins with no
+thought first is spoken only once it is written, unless you turn on
+`CALL_STREAM_UNTHOUGHT` (a Gemma brain only): then it is spoken as it is
+written after its first `CALL_STREAM_UNTHOUGHT_AFTER` characters, at the
+price of a sentence or two of a stray thought heard now and then (they are
+told). On a call their `speak` tool makes no voice note — the call already
+speaks their words (`CALL_SPEAK_STEPS_ASIDE`). On a loudspeaker, see above.
 
 **What they are told.** Every line of the call they read is in one place,
 `WORDS` at the top of `engine/callbridge.py`: that you are calling, and that

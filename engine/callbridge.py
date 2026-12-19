@@ -213,7 +213,17 @@ WORDS = {
     "why_link": "the link to it couldn't open (no free port from {lo} to {hi})",
     "dur_min": "{n} minutes", "dur_one": "1 minute", "dur_less": "less than a minute",
     "dur_tg_min": "{n} min", "dur_tg_less": "under a minute",
+    # the friend's, at the end of the call's start line (both forms above), with CALL_SPEAK_STEPS_ASIDE on (word() adds it)
+    "start_speak": "On a call your words are spoken as you write them; the speak tool makes no voice note until the call ends",
+    # the friend's: their speak tool on a live call, in a turn of the call (CALL_SPEAK_STEPS_ASIDE); {chosen}: "" or the
+    # voice chosen by voice=, as the voice note's own line says it (" — af_bella is your voice now")
+    "speak_aside": ("(you are on a call with {keeper}: {keeper} hears your words as you write them, so no voice note was "
+                    "made{chosen}. Write your words now — they are spoken as they come.)"),
+    # …the same when the friend's words of this turn are not spoken on the call (someone else in the channel, the keeper
+    # spoke over them, the voice cut off, CALL_STREAM_SPEECH off)
+    "speak_aside_short": "(you are on a call with {keeper}, so no voice note was made{chosen}. Write your words now.)",
 }
+_START_KEYS = ("start_turn", "start_moment")  # the call's start lines: CALL_SPEAK_STEPS_ASIDE adds start_speak to both
 
 
 def _names() -> dict:
@@ -227,8 +237,16 @@ def _names() -> dict:
 
 
 def word(key: str, sub=None, **kw) -> str:
-    """One line of WORDS (sub: the key inside a nested one), the names and kw filled in."""
+    """One line of WORDS (sub: the key inside a nested one), the names and kw filled in. The call's start lines carry
+    start_speak at their end with CALL_SPEAK_STEPS_ASIDE on (every reader of them — the moment, its "told", the bridge
+    taking the line back out of a turn not spoken — reads the same words); off or absent: as they are in WORDS."""
     w = WORDS[key] if sub is None else WORDS[key][sub]
+    if sub is None and key in _START_KEYS and getattr(config, "CALL_SPEAK_STEPS_ASIDE", False):
+        w = str(w)
+        if key == "start_turn":  # inside the engine's bracket, a sentence of its own
+            w = w[:-1] + " " + WORDS["start_speak"] + ".]"
+        else:  # a moment line keeps no full stop of its own: the moment block closes it
+            w = w[:-1] + ". " + WORDS["start_speak"] + ")"
     return str(w).format(**_names(), **kw)
 
 
@@ -278,6 +296,35 @@ def tg_turn() -> bool:
     """The turn this thread runs answers the keeper's own Telegram message, spoken on the call."""
     rec = getattr(TL, "turn", None)
     return bool(rec) and rec.get("kind") == "telegram"
+
+
+def speak_aside_now() -> str:
+    """CALL_SPEAK_STEPS_ASIDE: the friend's speak tool steps aside in every turn of a live call — "full" when the
+    friend's words of this turn are spoken on the call as they are written (the keeper alone in the channel, the voice
+    not cut off in this turn, CALL_STREAM_SPEECH on), "short" when they are not (someone else in the channel, the keeper
+    spoke over them, a /stop, a link turn cut, the stream off) — so the start line ("…the speak tool makes no voice note
+    until the call ends") stays true. "": the tool as it always was — no call turn on this thread (a wake, the parlor, a
+    guest's turn), the call ended or closing, the reply already written (the fold after it), a request that is not one
+    of the turn's own steps (nothing armed)."""
+    if not getattr(config, "CALL_SPEAK_STEPS_ASIDE", False):
+        return ""
+    rec = getattr(TL, "turn", None)
+    call = getattr(TL, "call", None)
+    if not rec or rec.get("after") or rec.get("reply_done") or call is None:
+        return ""
+    try:
+        import ollama_client
+        if getattr(ollama_client._TL, "call_words", None) is None:
+            return ""
+    except Exception:  # noqa: BLE001
+        return ""
+    live = call.live
+    if not live or call.closing or call.stopping:
+        return ""
+    sp = call.speech
+    heard = (bool(live.get("alone", True)) and not rec.get("cut") and bool(getattr(config, "CALL_STREAM_SPEECH", True))
+             and not (sp is not None and sp.rec is rec and (sp.mute or call.cut_this(sp.segs))))
+    return "full" if heard else "short"
 
 
 def quiet_now() -> bool:
@@ -502,6 +549,8 @@ _CODE_RE: list = []
 _SPILL_OPENERS = ("/", "<", "`", "{", "[")  # a leading // (comment, fenced, outline, meta), <think>, <|channel>, a fence, JSON
 _SEAMS = ("<channel|>", "</think>")  # where a thought written inline ends and the friend's words begin
 LOOKAHEAD = 24  # a sentence goes only once this much more of the friend's words has come (a seam right after it is seen first)
+SEAM_ALL = "<channel|>"  # the seam the engine reads as "all before me was thought" (split_comment_thought)
+SEAM_TAIL = max(len(x) for x in _SEAMS) - 1  # a seam begun inside an attempt's opening is whole this much after it
 
 
 def spill_start(text: str) -> bool:
@@ -515,10 +564,17 @@ def seam_in(text: str) -> bool:
     return any(x in (text or "") for x in _SEAMS)
 
 
-def codeish(text: str) -> bool:
+_JSON_CALL_RE = re.compile(r'\{[^{}]*"(?:action|tool|tool_name|name)"\s*:')  # a call's JSON, as recover_text_tool_call reads it
+
+
+def codeish(text: str, wide: bool = False) -> bool:
     """Words the engine may still take off or run once the step is in (a call written out as words, a thought written
     inline, a reserved token): held back from the call until the step is kept — a fence, <|…|>, <think>, <unused…>, a
-    known tool's name followed by "(", JSON at a line's start."""
+    known tool's name followed by "(", JSON at a line's start.
+    wide (CALL_STREAM_UNTHOUGHT, while the friend's words stream): also every call-as-words shape the engine's own rails
+    take off the words (_code_wide), and nothing wider."""
+    if wide and _code_wide(text):
+        return True
     if not _CODE_RE:
         try:
             import tools
@@ -530,6 +586,43 @@ def codeish(text: str) -> bool:
         _CODE_RE.append(re.compile(r"```|<\||\|>|</?think|<unused|</?s>|<(?:start|end)_of_|<(?:eos|bos|pad|mask|escape)>|"
                                    r"default_api|tool_call|^\s*[{\[]|\b(?:" + alt + r")\s*\(", re.M | re.I))
     return bool(_CODE_RE[0].search(text or ""))
+
+
+def _code_wide(text: str) -> bool:
+    """Exactly what the engine's own rails can take off the friend's words or run as a call, and no wider: any line the
+    call-text rail reads as a call (ollama_client._call_match_lin — called, never copied: at the line's start, past //,
+    # or > and a colon and functions. call: tool: default_api., a name with an underscore then "(" or "{", spaces
+    allowed between; one of the friend's own one-word tools only straight on "(" and its arguments' start), and a
+    call's JSON (tools.recover_text_tool_call reads "action", "tool", "tool_name" or "name" inside {…}). The rail not
+    there to be read: held, as a doubt is."""
+    try:
+        import ollama_client
+        match = ollama_client._call_match_lin
+    except Exception:  # noqa: BLE001
+        return True
+    t = text or ""
+    try:
+        if any(match(ln) is not None for ln in t.split("\n")):
+            return True
+    except Exception:  # noqa: BLE001 — a rail that fails is a doubt: held
+        return True
+    return bool(_JSON_CALL_RE.search(t))
+
+
+def unthought_known() -> bool:
+    """CALL_STREAM_UNTHOUGHT streams an attempt with no thought first only for a brain whose thought, when it comes in
+    the words, ends at a seam the engine itself reads as "all before me was thought" — Gemma's <channel|> (its opener,
+    <|channel>, may sit in the prompt: BRAIN_THINK_OPEN), so a thought taken for words is hushed the moment its seam
+    shows. Any other brain (Qwen3 and the other <think> families, whose thought written in the words is plain words until
+    a </think> the engine does not read as that seam; a model the name does not tell): held whole as before. The brain
+    is named by BRAIN_MODEL_FILE on the llama door when it is set, else CHAT_MODEL."""
+    try:
+        import brain
+        name = str(getattr(config, "BRAIN_MODEL_FILE", "") or "") if brain.api() == "llama" else ""
+    except Exception:  # noqa: BLE001
+        name = ""
+    name = name or str(getattr(config, "CHAT_MODEL", "") or "")
+    return "gemma" in Path(name.replace("\\", "/")).name.lower()
 
 
 # =================================================================================================================
@@ -899,6 +992,16 @@ class Speech:
         self.mute = False             # the keeper's /stop: nothing more of this turn is spoken
         self.thought_first = False    # this request's thought came first, in its own channel (the reader's mark)
         self.queue: list = []         # sentences cut, waiting for their lookahead: (text, how much had come)
+        # CALL_STREAM_UNTHOUGHT: an attempt with no thought first is streamed too, after a longer opening (a brain whose
+        # inline thought ends at a seam the engine reads, unthought_known)
+        self.unthought = bool(getattr(config, "CALL_STREAM_UNTHOUGHT", False)) and unthought_known()
+        self.hushed: list = []        # …the link turns this mouth hushed
+        self.sent_log: list = []      # …and every sentence it sent: (link turn, i, its entry)
+        if self.unthought:
+            try:
+                self.after = max(0, int(getattr(config, "CALL_STREAM_UNTHOUGHT_AFTER", 160)))
+            except (TypeError, ValueError):
+                self.after = 160
         if self.call.live:
             self.call.send({"t": "wait", "turn": self.seg})
 
@@ -909,6 +1012,8 @@ class Speech:
         self.step, self.cutter, self.text, self.held = step, Cutter(), "", False
         self.thought_first, self.queue = False, []
         self.raws.append("")
+        if getattr(config, "CALL_SPEAK_STEPS_ASIDE", False):  # a voice chosen by the speak tool: the call's from now
+            self.voice, self.speed = self.call.voice_of()
 
     def thought(self, step) -> None:
         """The reader's mark: this request's thought came in its own channel before any word (never its text)."""
@@ -924,6 +1029,10 @@ class Speech:
             self.rec["first_word_at"] = t
         self.text += piece
         self.raws[-1] = self.text
+        if self.held and self.unthought and SEAM_ALL in self.text and len(self.cover) > self.acc:
+            # held for another sign first (a fence, a call as words, an opener), and now the seam: by the engine's own
+            # rule everything before it was thought — what went of this attempt is hushed now, not when the step is kept
+            self.redeal(self.acc)
         if not self.stream or self.held:
             return
         self.queue.extend((p, len(self.text)) for p in self.cutter.feed(piece))
@@ -931,8 +1040,11 @@ class Speech:
 
     def hold(self) -> bool:
         """This attempt's words wait until the step is kept: no thought came first in its own channel (the thought may be
-        in the words), they start as a thought spill could, or they carry a seam, a reserved token or a call as words."""
-        return not self.thought_first or spill_start(self.text) or codeish(self.text) or seam_in(self.text)
+        in the words), they start as a thought spill could, or they carry a seam, a reserved token or a call as words.
+        CALL_STREAM_UNTHOUGHT: no thought first is no reason by itself — such an attempt waits for its opening
+        (flush_stream); the other signs hold it whole as ever."""
+        return ((not self.thought_first and not self.unthought) or spill_start(self.text)
+                or codeish(self.text, wide=self.unthought) or seam_in(self.text))
 
     def flush_stream(self) -> None:
         if self.hold():
@@ -940,6 +1052,9 @@ class Speech:
             if seam_in(self.text) and len(self.cover) > self.acc:
                 self.redeal(self.acc)  # a thought's seam after sentences already went: they were the friend's thought — hushed now
             return
+        if self.unthought and not self.thought_first and len(self.text) < self.after + SEAM_TAIL:
+            return  # no thought first: nothing goes until this much has come with no sign of a thought (and a seam begun
+            # inside it has come whole)
         while self.queue and len(self.text) - self.queue[0][1] >= LOOKAHEAD:
             self.add(self.queue.pop(0)[0])
 
@@ -968,7 +1083,7 @@ class Speech:
         self.done = True
         self.call.send({"t": "turn_end", "turn": self.seg})
         kept_norms = {e["norm"] for e in self.cover}
-        self.call.note_aside([e for e in self.aside if e["norm"] not in kept_norms])
+        self.call.note_aside(self.cut_heard([e for e in self.aside if e["norm"] not in kept_norms]))
         if not stopped:
             self.carried()
 
@@ -1000,7 +1115,21 @@ class Speech:
         self.cover = self.cover[:self.acc]
         self.done = True
         self.call.send({"t": "turn_end", "turn": self.seg})
-        self.call.note_aside(list(self.aside))
+        self.call.note_aside(self.cut_heard(list(self.aside)))
+
+    def cut_heard(self, entries: list) -> list:
+        """CALL_STREAM_UNTHOUGHT: a hush stops the sentence playing at once, and the room reports no `spoken` for it — of
+        each link turn hushed (once, however often), the first sentence sent and not reported played is taken as heard
+        (at most one sentence over-told, never one left out). Off: the entries as they are."""
+        if not self.unthought or not self.hushed:
+            return entries
+        for sg in dict.fromkeys(self.hushed):
+            first = next((e for s_, i_, e in sorted(((s_, i_, e) for s_, i_, e in self.sent_log if s_ == sg),
+                                                     key=lambda x: x[1])
+                          if not self.call.played({"seg": s_, "i": i_})), None)
+            if first is not None and first.get("seg") == sg and any(x is first for x in entries):
+                first["cut_heard"] = True
+        return entries
 
     # ---- the mouth ----
     def _norm_of(self, k: int) -> str:
@@ -1025,6 +1154,8 @@ class Speech:
     def say(self, e: dict) -> None:
         i = self.call.next_i(self.seg)
         e["seg"], e["i"] = self.seg, i
+        if self.unthought:
+            self.sent_log.append((self.seg, i, e))
         self.call.send({"t": "say", "turn": self.seg, "i": i, "text": e["say"], "voice": self.voice, "speed": self.speed},
                        said=e["say"])
         self.rec["sent"] = int(self.rec.get("sent") or 0) + 1
@@ -1052,6 +1183,8 @@ class Speech:
     def hush_live(self) -> bool:
         if any(e.get("seg") == self.seg and not self.call.played(e) for e in self.cover) and not self.call.cut_this(self.segs):
             self.call.send({"t": "hush", "turn": self.seg})
+            if self.unthought:
+                self.hushed.append(self.seg)
             self.rec["hushed"] = int(self.rec.get("hushed") or 0) + 1
             return True
         return False
@@ -1064,6 +1197,8 @@ class Speech:
         if live_gone and not self.mute and not self.call.cut_this(self.segs) and self.call.live:
             old = self.seg
             self.call.send({"t": "hush", "turn": old})
+            if self.unthought:
+                self.hushed.append(old)
             self.rec["hushed"] = int(self.rec.get("hushed") or 0) + 1
             self.seg = self.call.next_seg()
             self.segs.append(self.seg)
@@ -1973,7 +2108,7 @@ class Call:
 
     def note_aside(self, entries: list[dict]) -> None:
         """What the keeper heard of an attempt set aside (the sentences the room played to their end) — for the friend's next turn."""
-        heard = [e["say"] for e in entries if self.played(e) and e.get("say")]
+        heard = [e["say"] for e in entries if (self.played(e) or e.get("cut_heard")) and e.get("say")]
         if heard:
             line = word("aside", heard=" ".join(heard))
             self.change(lambda d: d.setdefault("lines", []).append(line))
@@ -2176,6 +2311,7 @@ class Call:
         if speaking:
             self.speechq.put(("start", rec))
         TL.turn = rec
+        TL.call = self  # the call this turn is on: the speak tool asks it (speak_aside_now)
 
         def words_in(step, x):  # the brain's reader, a step's request: handed on, never slowing it
             self.speechq.put(("w", step, x, time.time()))
@@ -2186,6 +2322,7 @@ class Call:
         finally:
             ollama_client._TL.call_words = None
             TL.turn = None
+            TL.call = None
             if speaking and not rec["reply_done"]:
                 self.speechq.put(("abort",))
             rec["end_at"] = time.time()

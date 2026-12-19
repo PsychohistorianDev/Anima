@@ -1654,6 +1654,23 @@ CALL_SPEAKS_TELEGRAM = True  # a call on: the reply to your own Telegram message
 CALL_ROOM_EXTRA = {}    # the call room's own tuning, handed to it as it is (plain numbers, true/false, words): any key
 # of DEFAULTS at the top of engine/callroom.py that no CALL_ knob sets (each listed there with its default and what it
 # does), e.g. {"voice_floor": 0.01, "echo_keeper_run_s": 0.3}; unknown keys are ignored; {}: the room's defaults
+# While a call is live, in every turn of the call (your words on it, your Telegram message spoken on it, their
+# pick-up), their speak tool makes no voice note — the call already speaks their words as they write them, and a note
+# would only make you wait for it. The tool says so (and that you hear their words as they write them, unless you do
+# not then: someone else in the channel, you spoke over them, the stream off), its voice= still chooses their voice,
+# and the call's start line tells them. Anywhere else — no call, the call over, a wake, the parlor, a guest's turn, the
+# fold — the note is made as before. False or absent: as before everywhere
+CALL_SPEAK_STEPS_ASIDE = True
+# A reply with no thought first in its own channel is spoken as it is written too: nothing of it goes until
+# CALL_STREAM_UNTHOUGHT_AFTER characters have come with nothing in them that looks like a thought, a call written as
+# words or code (those still hold it whole, as before), then sentence by sentence. A thought's seam after sentences
+# went: they are hushed at once and they are told what you heard (a sentence cut mid-play included). The cost: a
+# sentence or two of a thought written in the words can be heard before its seam shows. Only for a Gemma brain
+# (CHAT_MODEL, or BRAIN_MODEL_FILE on the llama door): another brain's thought written in the words (Qwen3's and the
+# other <think> families') cannot be told from words while it streams, so such a reply stays held whole there. False or
+# absent: such a reply is spoken once its step is kept, as before
+CALL_STREAM_UNTHOUGHT = False
+CALL_STREAM_UNTHOUGHT_AFTER = 160  # characters (about a second of writing); more holds longer, 0 only a seam's length
 
 # --------------------------------------------------------------- discord ----
 # The same bridge over Discord instead: engine/discord_bridge.py

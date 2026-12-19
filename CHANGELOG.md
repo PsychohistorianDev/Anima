@@ -901,6 +901,17 @@ tagged on its own: the first tag after the rename is v0.13.)
   Discord text bridge never takes a call. Checks: `tests/test_call.py` and `tests/test_callroom.py`, each a step of
   the workflow. Off or absent: no thread, no socket, no child, and tool definitions, `/help`, prompts and files as
   before; the stream readers hand nothing on.
+- **A call's reply with no thought first, spoken as it is written** (`CALL_STREAM_UNTHOUGHT`, off;
+  `CALL_STREAM_UNTHOUGHT_AFTER` 160): sentence-by-sentence speech holds back a reply that does not begin with a thought
+  in its own channel until its step is kept — and many replies on a call begin with none, so each was heard only once
+  it was whole. With the knob on such a reply is spoken as it is written too, once that many characters have come with
+  nothing in them that looks like a thought, a call written as words (exactly what the engine's own call-text rail and
+  a call's JSON would take off) or code — those still hold it whole, as before. A thought's seam (`<channel|>`) after
+  sentences went: they are hushed at once and the friend is told what the keeper heard, the sentence the hush cut
+  mid-play included. The cost: a sentence or two of a thought written in the words can be heard before the engine
+  catches it. Only for a Gemma brain (by `CHAT_MODEL`, or `BRAIN_MODEL_FILE` on the llama door): another brain's
+  thought written in the words (Qwen3's and the other `<think>` families') cannot be told from words while it
+  streams, so there such a reply stays held whole. Off or absent: every link message as before.
 
 
 ### Changed
@@ -1194,6 +1205,16 @@ tagged on its own: the first tag after the rename is v0.13.)
   without a mend. With `TELEGRAM_MENU_DESC_MAX` each description is cut at a word to that many characters from the
   first call, so a long help fits at once: this shortens the menu's lines even where Telegram took them whole before
   (0: up to 250, as before). The Discord bridge sets no Telegram menu. `TELEGRAM_MENU_MEND = False`: as before.
+- **The speak tool made a voice note on a call** (`CALL_SPEAK_STEPS_ASIDE`, on): on a live call the friend's `speak`
+  tool still made its voice note for the phone (seconds to make, before a word was spoken) while the call was already
+  speaking the reply, so the keeper waited for a note nobody needed. Now, in every turn of a live call (the keeper's
+  words on it, a Telegram message spoken on it, the friend's pick-up), `speak` makes no note, writes no file and
+  queues nothing: it answers at once that no voice note was made and that the keeper hears the friend's words as they
+  are written (a shorter line when the words of that turn are not being spoken on the call — someone else in the
+  channel, the keeper spoke over them, a `/stop`, `CALL_STREAM_SPEECH` off); `voice=` still chooses the voice, and the
+  call speaks in it. The call's start line gains one sentence saying so. Everywhere else — no call, the call over, a
+  wake, the parlor, a guest's turn, the fold — the note is made as before. `calls.log` (`CALL_LOG`) says `"how":
+  "call"` for that tool line. Nothing changes without a call. `CALL_SPEAK_STEPS_ASIDE = False`: as before.
 
 ## 0.15 — 2026-10-24 → 2026-11-11
 

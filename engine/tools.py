@@ -5011,6 +5011,19 @@ def speak(text: str, voice: str = "") -> str:
             names = ", ".join(_voice.VOICES)
             return f"(no voice called {v!r} — the voices are: {names}; a blend is 'af_bella,af_sky')"
         _voice.choose(v)
+    if getattr(config, "CALL_SPEAK_STEPS_ASIDE", False):
+        # a live call, a turn of the call: the friend's words are spoken as they are written, so no note is made — no
+        # file, nothing queued; a voice chosen above is still chosen, and the call speaks in it. The call's own module
+        # is asked only if the bridge loaded it (CALL_ON): never imported from here
+        cb = sys.modules.get("callbridge")
+        try:
+            aside = cb.speak_aside_now() if cb is not None else ""
+        except Exception:  # noqa: BLE001 — a doubt is no call: the note is made, as always
+            aside = ""
+        if aside:
+            _CL.speak_how = "call"  # calls.log: the line says it stepped aside (_dispatch_logged)
+            return cb.word("speak_aside" if aside == "full" else "speak_aside_short",
+                           chosen=f" — {v} is your voice now" if v else "")
     try:
         data, ext, secs = _voice.speak(text, v or None)
     except _voice.VoiceUnavailable as e:
@@ -9276,11 +9289,13 @@ def _dispatch_logged(name, arguments) -> str:
     ctx = getattr(_CL, "ctx", None)
     _CL.ctx = None
     _CL.depth = 1
+    _CL.__dict__.pop("speak_how", None)  # set by speak when it stepped aside for a call; never left over
     t0 = _time.perf_counter()
     try:
         result = dispatch(name, arguments)
     except BaseException:
         _CL.depth = 0
+        _CL.__dict__.pop("speak_how", None)
         try:
             _cl_line(name, arguments, None, dispatch_ran(), "error", ms=int((_time.perf_counter() - t0) * 1000))
         except Exception:  # noqa: BLE001
@@ -9289,7 +9304,8 @@ def _dispatch_logged(name, arguments) -> str:
     _CL.depth = 0
     try:
         ran = dispatch_ran()
-        _cl_line(name, arguments, result, ran, _cl_how(result, ran), ms=int((_time.perf_counter() - t0) * 1000),
+        how = _CL.__dict__.pop("speak_how", None) or _cl_how(result, ran)  # "call": speak stepped aside, no note made
+        _cl_line(name, arguments, result, ran, how, ms=int((_time.perf_counter() - t0) * 1000),
                  row=_cl_row(ctx, arguments))
     except Exception:  # noqa: BLE001
         pass

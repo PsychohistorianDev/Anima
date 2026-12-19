@@ -1144,6 +1144,517 @@ b, ph = bridge()
 b.call_stop()
 check("call (0.16): call_stop with no call — nothing", getattr(b, "_vcall_obj", None) is None)
 
+# ================================ the speak tool on a call, and words spoken as written with no thought first ------
+# CALL_SPEAK_STEPS_ASIDE (ships on) and CALL_STREAM_UNTHOUGHT (ships off, with CALL_STREAM_UNTHOUGHT_AFTER 160). The
+# speech's own checks run on the stand-in call (FakeCall: no clock, no socket); the live ones on the fake room, every
+# wait a wait FOR a condition (turns_done) — none of them depends on how fast the runner is.
+import tools  # noqa: E402
+
+REPLY_U = ("Hello there, friend, I can hear you clearly now. The rain stopped an hour ago and the street is shining. "
+           "I kept the window open so the air could come in. There is a small bird on the wire outside the window. "
+           "It has been singing to itself for ages. Tell me about your day, every corner of it. "
+           "I want to hear all of it, slowly.")
+_TH_U = ["Qzt they sound tired tonight and want warmth.", "Qzt keep the answer soft and short.",
+         "Qzt no lists and no questions in a row.", "Qzt mention the rain only if it fits."]
+AFTER_U = "I'm right here with you, friend. The moon is up over the roofs now."
+
+
+def _thought_of(n):
+    out, k = "", 0
+    while len(out) < n:
+        out += _TH_U[k % len(_TH_U)] + " "
+        k += 1
+    return out[:n]
+
+
+def _seamed(n):
+    return _thought_of(n) + cb.SEAM_ALL + AFTER_U
+
+
+def _pieces(text, chunk):
+    return _toks(text) if chunk == "tokens" else [text[i:i + chunk] for i in range(0, len(text), chunk)]
+
+
+def _line(text, chunk=12, thought=False, played_upto=None, kept=None):
+    """One attempt fed to a Speech on the stand-in call: [(characters fed when it was sent, or "final"), message]."""
+    fc = FakeCall()
+    if played_upto is not None:  # the room reports only the first played_upto sentences of each link turn played
+        fc.send = (lambda m, said="", fc=fc: (fc.sent.append(m), m.get("t") == "say" and m["i"] < played_upto
+                                               and fc.spoken.add((m["turn"], m["i"]))))
+    sp = cb.Speech(fc, {})
+    sp.begin(1)
+    if thought:
+        sp.thought(1)
+    if kept is None:
+        kept = ollama_client._parse({"message": {"content": text}})["content"]
+    tl, fed = [], 0
+    for p in _pieces(text, chunk):
+        sp.words(1, p, 0.0)
+        fed += len(p)
+        tl.extend((fed, m) for m in fc.sent[len(tl):])
+    sp.final(kept, False)
+    tl.extend(("final", m) for m in fc.sent[len(tl):])
+    return tl, fc, sp
+
+
+def _said(tl, before_final=False):
+    return [m["text"] for a, m in tl if m["t"] == "say" and (not before_final or a != "final")]
+
+
+def _knobs(**kw):
+    """Set (a value) or take away (None) call knobs; returns what to put back."""
+    old = {k: config.__dict__.get(k, _MISSING_U) for k in kw}
+    for k, v in kw.items():
+        if v is None:
+            config.__dict__.pop(k, None)
+        else:
+            setattr(config, k, v)
+    return old
+
+
+def _restore(old):
+    for k, v in old.items():
+        if v is _MISSING_U:
+            config.__dict__.pop(k, None)
+        else:
+            setattr(config, k, v)
+
+
+_MISSING_U = object()
+check("call (0.16): the speak tool steps aside on a call by default, the unthought stream ships off (160 characters)",
+      config.CALL_SPEAK_STEPS_ASIDE is True and config.CALL_STREAM_UNTHOUGHT is False
+      and config.CALL_STREAM_UNTHOUGHT_AFTER == 160)
+
+# ---- the start lines: one sentence more with the knob, none without (absent as off) ----
+_sl = {}
+for _mode in (True, False, None):
+    _o = _knobs(CALL_SPEAK_STEPS_ASIDE=_mode)
+    _sl[_mode] = (W("start_moment"), W("start_turn"))
+    _restore(_o)
+check("call (0.16): the start line in the moment carries the speak tool's sentence at its end, no full stop of its own",
+      _sl[True][0] == ("(Robin is calling you — a live voice call, Robin has just joined. Robin hears your reply in your "
+                       "own voice, sentence by sentence as you write it, and is not reading. On a call your words are "
+                       "spoken as you write them; the speak tool makes no voice note until the call ends)"), _sl[True][0])
+check("call (0.16): …the pick-up's start turn too, inside the engine's bracket",
+      _sl[True][1] == ("[engine, not a person: Robin is calling you — a live voice call, Robin has just joined. Robin hears "
+                       "your reply in your own voice, sentence by sentence as you write it, and is not reading. What you "
+                       "say now is the first thing Robin hears. On a call your words are spoken as you write them; the "
+                       "speak tool makes no voice note until the call ends.]"), _sl[True][1])
+check("call (0.16): CALL_SPEAK_STEPS_ASIDE off or absent — both start lines exactly as WORDS holds them",
+      _sl[False] == _sl[None] == (cb.WORDS["start_moment"].format(keeper="Robin"),
+                                  cb.WORDS["start_turn"].format(keeper="Robin")), _sl[False])
+
+
+# ---- when the speak tool steps aside: the thread's marks and the call's state ----
+class _FC:
+    def __init__(self, live=None, closing=False, stopping=False, speech=None, cut=()):
+        self.live = {"alone": True} if live is None else live
+        self.closing, self.stopping, self.speech, self.cut = closing, stopping, speech, set(cut)
+
+    def cut_this(self, segs):
+        return any(s in self.cut for s in segs)
+
+
+def _aside(rec, call, armed=True):
+    cb.TL.turn, cb.TL.call = rec, call
+    ollama_client._TL.call_words = (lambda *a: None) if armed else None
+    try:
+        return cb.speak_aside_now()
+    finally:
+        cb.TL.turn = cb.TL.call = None
+        ollama_client._TL.call_words = None
+
+
+_rec = {"kind": "turn"}
+_sp_m = types.SimpleNamespace(rec=_rec, mute=True, segs=[3])
+_sp_c = types.SimpleNamespace(rec=_rec, mute=False, segs=[3])
+_sp_other = types.SimpleNamespace(rec={"kind": "turn"}, mute=True, segs=[3])
+_cases_a = [
+    ("a call turn, the keeper alone, the stream on", {"kind": "turn"}, _FC(), True, "full"),
+    ("the keeper's Telegram message spoken on the call", {"kind": "telegram"}, _FC(), True, "full"),
+    ("the pick-up", {"kind": "pickup"}, _FC(), True, "full"),
+    ("someone else in the voice channel", {"kind": "turn"}, _FC(live={"alone": False}), True, "short"),
+    ("the keeper spoke over the friend in this turn", {"kind": "turn", "cut": True}, _FC(), True, "short"),
+    ("a /stop in this turn", _rec, _FC(speech=_sp_m), True, "short"),
+    ("this turn's link turn cut", _rec, _FC(speech=_sp_c, cut=[3]), True, "short"),
+    ("another turn's speech muted (not this one)", {"kind": "turn"}, _FC(speech=_sp_other), True, "full"),
+    ("no call turn on this thread (a wake, the parlor, a guest's turn)", None, None, True, ""),
+    ("the turn after the call ended (text only)", {"kind": "after", "after": True}, _FC(), True, ""),
+    ("the fold after the reply", {"kind": "turn", "reply_done": True}, _FC(), True, ""),
+    ("a request that is not one of the turn's steps (nothing armed)", {"kind": "turn"}, _FC(), False, ""),
+    ("the call over", {"kind": "turn"}, _FC(live={}), True, ""),
+    ("the bridge closing", {"kind": "turn"}, _FC(closing=True), True, ""),
+    ("the call stopping", {"kind": "turn"}, _FC(stopping=True), True, ""),
+]
+_ga = {n_: _aside(r_, c_, a_) for n_, r_, c_, a_, _ in _cases_a}
+check("call (0.16): the speak tool steps aside in every turn of a live call — 'full' when the words are spoken as "
+      "written, 'short' when they are not, '' (the note as always) everywhere else",
+      all(_ga[n_] == w_ for n_, _, _, _, w_ in _cases_a), {n_: (_ga[n_], w_) for n_, _, _, _, w_ in _cases_a})
+_o = _knobs(CALL_STREAM_SPEECH=False)
+_g_ns = _aside({"kind": "turn"}, _FC())
+_restore(_o)
+_o = _knobs(CALL_SPEAK_STEPS_ASIDE=False)
+_g_off = _aside({"kind": "turn"}, _FC())
+_restore(_o)
+_o = _knobs(CALL_SPEAK_STEPS_ASIDE=None)
+_g_abs = _aside({"kind": "turn"}, _FC())
+_restore(_o)
+check("call (0.16): …CALL_STREAM_SPEECH off — 'short'; CALL_SPEAK_STEPS_ASIDE off or absent — '' in a call turn too",
+      _g_ns == "short" and _g_off == "" and _g_abs == "", (_g_ns, _g_off, _g_abs))
+
+# ---- the tool itself, in each state: the line and no note, or today's note ----
+_letters = Path(config.VOICE_DIR)
+_vfile = Path(voice._VOICE_FILE)
+_v0 = _vfile.read_bytes() if _vfile.exists() else None
+
+
+def _notes():
+    return sorted(p.name for p in _letters.glob("*")) if _letters.exists() else []
+
+
+def _speak_in(rec, call, armed=True, **kw):
+    """tools.speak with this thread marked as rec's turn on call: (its line, notes made, queued, synthesised)."""
+    n0, q0, s0 = _notes(), len(tools._pending_voice), len(SPOKEN_COPIES)
+    cb.TL.turn, cb.TL.call = rec, call
+    ollama_client._TL.call_words = (lambda *a: None) if armed else None
+    try:
+        got = tools.speak("QZXNOTE a goodnight for the phone", **kw)
+    finally:
+        cb.TL.turn = cb.TL.call = None
+        ollama_client._TL.call_words = None
+    made = [x for x in _notes() if x not in n0]
+    return got, made, len(tools._pending_voice) - q0, len(SPOKEN_COPIES) - s0
+
+
+_FULL = W("speak_aside", chosen="")
+_SHORT = W("speak_aside_short", chosen="")
+_t_full = _speak_in({"kind": "turn"}, _FC())
+_t_voice = _speak_in({"kind": "turn"}, _FC(), voice="af_bella")
+_chosen_after = voice.chosen().get("voice")
+_t_short = _speak_in({"kind": "turn"}, _FC(live={"alone": False}))
+_t_short_v = _speak_in({"kind": "turn", "cut": True}, _FC(), voice="af_sky")
+check("call (0.16): speak in a call turn — no voice made, no file, nothing queued; the full line, exactly",
+      _t_full == (_FULL, [], 0, 0) and _FULL == ("(you are on a call with Robin: Robin hears your words as you write "
+                                                  "them, so no voice note was made. Write your words now — they are "
+                                                  "spoken as they come.)"), _t_full)
+check("call (0.16): …with voice=: the voice still chosen, and said as the voice note's own line says it",
+      _t_voice == (W("speak_aside", chosen=" — af_bella is your voice now"), [], 0, 0) and _chosen_after == "af_bella"
+      and " — af_bella is your voice now." in _t_voice[0], (_t_voice, _chosen_after))
+check("call (0.16): …the words not spoken on the call (someone else there; spoken over, with a voice) — the short line, "
+      "still no note", _t_short == (_SHORT, [], 0, 0)
+      and _t_short_v == (W("speak_aside_short", chosen=" — af_sky is your voice now"), [], 0, 0)
+      and _SHORT == "(you are on a call with Robin, so no voice note was made. Write your words now.)",
+      (_t_short, _t_short_v))
+_today = {}
+for _n, _r, _c, _a in [("no call turn (a wake, the parlor, a guest's turn)", None, None, True),
+                       ("after the call ended", {"kind": "after", "after": True}, _FC(), True),
+                       ("the fold after the reply", {"kind": "turn", "reply_done": True}, _FC(), True),
+                       ("not the turn's own step", {"kind": "turn"}, _FC(), False),
+                       ("the call over", {"kind": "turn"}, _FC(live={}), True)]:
+    _today[_n] = _speak_in(_r, _c, _a)
+_o = _knobs(CALL_SPEAK_STEPS_ASIDE=False)
+_today["the knob off, in a call turn"] = _speak_in({"kind": "turn"}, _FC())
+_restore(_o)
+_vo = Path(config.MEMORY_DIR) / "voice_out.json"
+_vo0 = _vo.read_bytes() if _vo.exists() else None
+tools.DOOR, _door0 = "a wake", tools.DOOR
+try:
+    _today["a wake"] = _speak_in(None, None)
+finally:
+    tools.DOOR = _door0
+    if _vo0 is None:
+        _vo.unlink(missing_ok=True)
+    else:
+        _vo.write_bytes(_vo0)
+check("call (0.16): speak everywhere else — today's note: one file, synthesised once, its line",
+      all(len(v_[1]) == 1 and v_[3] == 1 and v_[0].startswith("(spoken: 1s in ") for v_ in _today.values()),
+      {k_: (v_[0][:60], v_[1:]) for k_, v_ in _today.items()})
+# a second thread during a call turn: the marks are this thread's, the other speaks as ever
+_other = []
+cb.TL.turn, cb.TL.call = {"kind": "turn"}, _FC()
+ollama_client._TL.call_words = lambda *a: None
+try:
+    _in_turn = cb.speak_aside_now()
+    _th = threading.Thread(target=lambda: _other.append((cb.speak_aside_now(), tools.speak("QZXNOTE from elsewhere"))))
+    _th.start()
+    _th.join(60)
+finally:
+    cb.TL.turn = cb.TL.call = None
+    ollama_client._TL.call_words = None
+check("call (0.16): a second thread during a call turn — its speak makes today's note",
+      _in_turn == "full" and _other and _other[0][0] == "" and _other[0][1].startswith("(spoken: 1s in "), (_in_turn, _other))
+# calls.log: the tool's line says it stepped aside, no words of it
+_cl_path = Path(config.MEMORY_DIR) / "calls.log"
+_cl_n0 = len(_cl_path.read_text(encoding="utf-8").splitlines()) if _cl_path.exists() else 0
+cb.TL.turn, cb.TL.call = {"kind": "turn"}, _FC()
+ollama_client._TL.call_words = lambda *a: None
+try:
+    _d1 = tools.dispatch("speak", {"text": "QZXNOTE logged words"})
+finally:
+    cb.TL.turn = cb.TL.call = None
+    ollama_client._TL.call_words = None
+_d2 = tools.dispatch("speak", {"text": "QZXNOTE logged words"})
+_cl_new = [json.loads(x) for x in _cl_path.read_text(encoding="utf-8").splitlines()[_cl_n0:]]
+_cl_sp = [r_ for r_ in _cl_new if r_.get("tool") == "speak"]
+check("call (0.16): calls.log — the speak line on a call says how: 'call'; the next one, off the call, as before; no "
+      "words in either", _d1 == _FULL and len(_cl_sp) == 2 and _cl_sp[0]["how"] == "call" and _cl_sp[1]["how"] != "call"
+      and "QZXNOTE" not in json.dumps(_cl_new), _cl_sp)
+if _v0 is None:
+    _vfile.unlink(missing_ok=True)
+else:
+    _vfile.write_bytes(_v0)
+tools._pending_voice.clear()
+
+# ---- live: a call turn whose step calls speak — the line, no note, the chosen voice on the call ----
+b, ph = bridge()
+c, room = call_up(b)
+SPOKEN_COPIES.clear()
+_n0f, _ph0 = _notes(), len(ph.log)
+SCRIPTS[:] = [S("Let me say it aloud for you.",
+                calls=[{"function": {"name": "speak", "arguments": {"text": "QZXNOTE goodnight", "voice": "af_bella"}}}]),
+              S("Goodnight, friend. Sleep well tonight.")]
+_r0 = len(REQS)
+room.heard("say goodnight to me", secs=1.0)
+turns_done(c, 1)
+_tool_seen = [str(m_.get("content")) for q_ in REQS[_r0:] for m_ in q_.get("messages") or []
+              if "YOUR speak tool returned" in str(m_.get("content"))]
+_after_says = [m for m in says(room) if m["text"] in ("Goodnight, friend.", "Sleep well tonight.")]
+check("call (0.16): live — speak in a call turn: the friend reads the line (the voice chosen named), no note made, "
+      "nothing synthesised, no voice note to the phone",
+      _tool_seen and W("speak_aside", chosen=" — af_bella is your voice now") in _tool_seen[-1]
+      and _notes() == _n0f and not SPOKEN_COPIES
+      and not [x for x in ph.log[_ph0:] if x["m"] in ("sendVoice", "sendAudio", "sendDocument")], (_tool_seen, SPOKEN_COPIES))
+check("call (0.16): …the words after it are spoken on the call in the voice chosen; the note's words never sent",
+      [m["text"] for m in _after_says] == ["Goodnight, friend.", "Sleep well tonight."]
+      and all(m["voice"] == "af_bella" for m in _after_says) and "QZXNOTE" not in json.dumps(room.got), _after_says)
+check("call (0.16): …the start line that turn read carries the speak tool's sentence",
+      W("start_moment") in (user_turns(b)[-1].get("_moment") or "")
+      and "the speak tool makes no voice note until the call ends" in (user_turns(b)[-1].get("_moment") or ""))
+_alive = call_down(b, c, room)
+check("call (0.16): (that call stopped clean)", not _alive, _alive)
+if _v0 is None:
+    _vfile.unlink(missing_ok=True)
+else:
+    _vfile.write_bytes(_v0)
+
+# ---- the unthought stream (CALL_STREAM_UNTHOUGHT on, a Gemma brain as this house's) ----
+_O_U = _knobs(CALL_STREAM_UNTHOUGHT=True, CALL_STREAM_UNTHOUGHT_AFTER=160)
+_AFT = 160 + cb.SEAM_TAIL
+_whole = cb.cut_text(REPLY_U)
+for _ch in (12, 1, "tokens"):
+    _tl, _fc, _sp = _line(REPLY_U, _ch)
+    _first = next((a for a, m in _tl if m["t"] == "say"), None)
+    _before = _said(_tl, before_final=True)
+    check(f"call (0.16): unthought ({_ch}) — nothing before {_AFT} characters, the first sentence soon after, the "
+          "rest sentence by sentence as written, all once in order",
+          _first != "final" and _first is not None and _AFT <= _first < _AFT + 40 and len(_before) >= 4
+          and _before == _whole[:len(_before)] and _said(_tl) == _whole, (_first, _before))
+_o = _knobs(CALL_STREAM_UNTHOUGHT=False)
+_tl_off, _, _ = _line(REPLY_U, 12)
+_restore(_o)
+_o = _knobs(CALL_STREAM_UNTHOUGHT=None, CALL_STREAM_UNTHOUGHT_AFTER=None)
+_tl_abs, _, _ = _line(REPLY_U, 12)
+_restore(_o)
+check("call (0.16): unthought off or absent — nothing while written, all at the step's end, the same messages",
+      not _said(_tl_off, True) and _said(_tl_off) == _whole and _tl_off == _tl_abs, _said(_tl_off, True))
+_tl, _, _ = _line("Hi friend. I'm here.", 1)
+check("call (0.16): unthought — a short reply under the opening is spoken whole at the step's end",
+      not _said(_tl, True) and _said(_tl) == ["Hi friend. I'm here."], _tl)
+for _val, _lo in ((0, 0), (400, 400), ("nonsense", 160)):
+    _o = _knobs(CALL_STREAM_UNTHOUGHT_AFTER=_val)
+    _tl, _, _ = _line(REPLY_U + " " + REPLY_U, 12, kept=REPLY_U + " " + REPLY_U)
+    _restore(_o)
+    _first = next((a for a, m in _tl if m["t"] == "say"), None)
+    check(f"call (0.16): unthought — CALL_STREAM_UNTHOUGHT_AFTER {_val!r}: the first sentence at {_lo} + a seam's length "
+          "or later, and soon after", _first not in (None, "final") and _lo + cb.SEAM_TAIL <= _first < _lo + cb.SEAM_TAIL + 120,
+          _first)
+# a seam at several places, with and without a thought first
+_res = {}
+for _P in (80, 150, 165, 175, 400):
+    _text = _seamed(_P)
+    _seam_at = _text.index(cb.SEAM_ALL)
+    for _th in (False, True):
+        for _ch in (12, 1, "tokens"):
+            _tl, _fc, _sp = _line(_text, _ch, thought=_th)
+            _sent_th = [x for x in _said(_tl, True) if "Qzt" in x]
+            _hush = [a for a, m in _tl if m["t"] == "hush"]
+            _later = [m["text"] for a, m in _tl if m["t"] == "say" and m["turn"] != 1]
+            _told = [e.get("say") for es in _fc.asides for e in es if _fc.played(e)]
+            _ok = (not [x for x in _said(_tl) if "Qzt" in x and x not in _sent_th]  # nothing of the thought after the seam
+                   and all(_text.find(x) + len(x) <= _seam_at - (cb.LOOKAHEAD - len(cb.SEAM_ALL)) for x in _sent_th))
+            if _sent_th:  # what went is hushed at the seam (not at the step's end), told, and the words said anew
+                _ok = (_ok and _hush and _hush[0] != "final" and _hush[0] <= _seam_at + len(cb.SEAM_ALL) + 12
+                       and _told == _sent_th and _later == cb.cut_text(AFTER_U))
+            else:
+                _ok = _ok and not _hush and _said(_tl) == cb.cut_text(AFTER_U)
+            if not _th and _P < 160:
+                _ok = _ok and not _sent_th  # under the opening: nothing of a thought with no thought first
+            _res[(_P, _th, _ch)] = (_ok, _sent_th, _hush, _told)
+for _P in (80, 150, 165, 175, 400):
+    for _th in (False, True):
+        _bad = {k_: v_ for k_, v_ in _res.items() if k_[0] == _P and k_[1] == _th and not v_[0]}
+        _n_sent = max(len(v_[1]) for k_, v_ in _res.items() if k_[0] == _P and k_[1] == _th)
+        check(f"call (0.16): unthought — a seam at {_P} characters, {'a thought first' if _th else 'no thought first'}: "
+              f"{'nothing of the thought sent' if not _n_sent else 'what went hushed at the seam, the friend told it, the words after said anew'}",
+              not _bad, _bad)
+check("call (0.16): unthought — the cost, as shipped: a seam past the opening lets the thought's first sentences go "
+      "before the hush (no thought first: none under 160)",
+      not _res[(80, False, 12)][1] and not _res[(150, False, 12)][1] and _res[(400, False, 12)][1],
+      {k_: v_[1] for k_, v_ in _res.items() if k_[2] == 12})
+# the seam after a hold for another sign: hushed at the seam, never at the step's end
+for _name, _text in {"an opener mid-way": _thought_of(300) + " <|channel>thought " + _thought_of(150) + cb.SEAM_ALL + AFTER_U,
+                     "a fence mid-way": _thought_of(300) + " ``` " + _thought_of(100) + cb.SEAM_ALL + AFTER_U,
+                     "a call as words mid-way": _thought_of(300) + "\nlook_up_price(symbol='x') " + _thought_of(100)
+                     + cb.SEAM_ALL + AFTER_U}.items():
+    _seam_at = _text.index(cb.SEAM_ALL) + len(cb.SEAM_ALL)
+    _ok = True
+    for _ch in (12, 1):
+        _tl, _fc, _ = _line(_text, _ch)
+        _hush = [a for a, m in _tl if m["t"] == "hush"]
+        _late = [m for a, m in _tl if m["t"] == "say" and "Qzt" in m["text"] and (a == "final" or a > _seam_at - 10)]
+        _ok = _ok and _hush and _hush[0] != "final" and _hush[0] <= _seam_at + 12 and not _late
+    check(f"call (0.16): unthought — held for another sign ({_name}), then the seam: the hush lands at the seam", _ok)
+# a sentence cut mid-play by the hush is told too; a turn hushed twice counts once; two link turns hushed
+for _th in (False, True):
+    _tl, _fc, _ = _line(_seamed(400), 12, thought=_th, played_upto=2)
+    _sent1 = [m["text"] for a, m in _tl if m["t"] == "say" and m["turn"] == 1]
+    _told = [e.get("say") for es in _fc.asides for e in es if _fc.played(e) or e.get("cut_heard")]
+    check(f"call (0.16): unthought ({'a thought first' if _th else 'no thought first'}) — the two sentences played AND "
+          "the one the hush cut mid-play are told, no more", len(_sent1) >= 3 and _told == _sent1[:3], (_told, _sent1))
+_o = _knobs(CALL_STREAM_UNTHOUGHT=False)
+_tl, _fc, _ = _line(_seamed(400), 12, thought=True, played_upto=2)
+_restore(_o)
+_sent1 = [m["text"] for a, m in _tl if m["t"] == "say" and m["turn"] == 1]
+check("call (0.16): unthought off (a thought first) — told only what the room reported played, as before",
+      [e.get("say") for es in _fc.asides for e in es if _fc.played(e) or e.get("cut_heard")] == _sent1[:2]
+      and not any(e.get("cut_heard") for es in _fc.asides for e in es), _sent1)
+_fc = FakeCall()
+_fc.send = (lambda m, said="", fc=_fc: (fc.sent.append(m), m.get("t") == "say" and m["i"] < 1
+                                        and fc.spoken.add((m["turn"], m["i"]))))
+_s = cb.Speech(_fc, {})
+_s.begin(1)
+_s.thought(1)
+for _t in _toks(REPLY_U):
+    _s.words(1, _t, 0.0)
+_h1, _h2 = _s.hush_live(), _s.hush_live()
+_s.abort()
+_flagged = [e for es in _fc.asides for e in es if e.get("cut_heard")]
+_told = [e.get("say") for es in _fc.asides for e in es if _fc.played(e) or e.get("cut_heard")]
+check("call (0.16): unthought — a link turn hushed twice counts once: one sentence over its played ones is told",
+      _h1 and _h2 and _s.hushed.count(1) >= 2 and len(_flagged) == 1 and _told == _whole[:2], (_s.hushed, _told))
+_fc = FakeCall()
+_fc.send = (lambda m, said="", fc=_fc: (fc.sent.append(m), m.get("t") == "say" and m["i"] < 1
+                                        and fc.spoken.add((m["turn"], m["i"]))))
+_s = cb.Speech(_fc, {})
+for _txt in (_seamed(400), _seamed(420)):  # the rails ask again: each attempt hushed at its seam, a link turn each
+    _s.begin(1)
+    for _p in _pieces(_txt, 12):
+        _s.words(1, _p, 0.0)
+_s.final(AFTER_U, False)
+_segs_h = sorted({m["turn"] for m in _fc.sent if m["t"] == "hush"})
+_told = [e.get("say") for es in _fc.asides for e in es if _fc.played(e) or e.get("cut_heard")]
+_per = {sg_: [m["text"] for m in _fc.sent if m["t"] == "say" and m["turn"] == sg_] for sg_ in _segs_h}
+check("call (0.16): unthought — two link turns hushed: of each, what was played and the one sentence cut are told",
+      len(_segs_h) == 2 and _told == sum((v_[:2] for v_ in _per.values()), []), (_per, _told))
+# the wide check: the engine's own call-text rail, called, no wider
+_rail = ollama_client._call_match_lin
+_grid, _missed, _wider = 0, [], []
+for _mark in ("", "//", "# ", "> ", ":", "// :", "  "):
+    for _pre in ("", "functions.", "call:", "call: ", "tool:", "default_api."):
+        for _callw in ("write_journal(text='a')", "write_journal (text='a')", "write_journal{text: a}",
+                       "look_up_price(symbol=1)", "x_x (that face)", "speak(text='a')", "speak('a')", "speak()",
+                       "speak (text='a')", "remember(text='a')", "maybe (tomorrow)", "patience (lots of it)", "warm}"):
+            for _where in ("", "Hello friend, here it is.\n"):
+                _ln = _where + _mark + _pre + _callw
+                _grid += 1
+                _took = any(_rail(x) is not None for x in _ln.split("\n"))
+                _held = cb.codeish(_ln, wide=True)
+                if _took and not _held:
+                    _missed.append(_ln)
+                if _held and not _took and not cb.codeish(_ln) and not cb._JSON_CALL_RE.search(_ln):
+                    _wider.append(_ln)
+check(f"call (0.16): unthought — every line the engine's call-text rail takes as a call is held ({_grid} shapes, marks "
+      "and prefixes), and the wide check holds nothing more", not _missed and not _wider and _grid > 1000,
+      (_missed[:5], _wider[:5]))
+_free = ["Give me a call: maybe (tomorrow)", "call: maybe (tomorrow)", "I feel {warm}.", "my whole world {sigh}",
+         "I think well_being (really) matters.", "We talked about well_being and the walk.", "I'd love that (truly)."]
+check("call (0.16): unthought — ordinary lines stream ('call: maybe (tomorrow)', 'I feel {warm}', 'well_being (really)' "
+      "mid-line)", not [x for x in _free if cb.codeish(x, wide=True)], [x for x in _free if cb.codeish(x, wide=True)])
+_txt = REPLY_U[:200] + "\ncall: maybe (tomorrow), I feel {warm}, I think well_being (really) matters. " + REPLY_U[200:]
+_tl, _, _ = _line(_txt, 12, kept=_txt)
+check("call (0.16): …a reply holding them is spoken as it is written, all of it", _said(_tl, True)
+      and _said(_tl) == [cb.speakable(x) for x in cb.cut_text(_txt)], _said(_tl, True))
+_json = REPLY_U[:200] + ' Here: {"text": "QZXARG", "action": "write_journal"} ' + REPLY_U[200:]
+_tl, _, _ = _line(_json, 12, kept=_json)
+check("call (0.16): unthought — a call's JSON (its name not first) holds the words from there on while written",
+      not [x for x in _said(_tl, True) if "QZXARG" in x or "{" in x], _said(_tl, True))
+for _name, _txt in {"a call as words mid-way": REPLY_U[:250] + "\nwrite_journal(text='QZXARG for the page')\n" + REPLY_U[250:],
+                    "a fence first": "Here it is. ```python\nprint('QZXARG')\n``` " + REPLY_U,
+                    "a // thought first": "// Thought Process: Qzt keep it soft.\n// Qzt be warm.\n" + REPLY_U,
+                    "<think> first": "<think>Qzt they want comfort.</think>" + REPLY_U}.items():
+    _tl, _, _ = _line(_txt, 12)
+    check(f"call (0.16): unthought — {_name}: nothing of it sent while written",
+          not [x for x in _said(_tl, True) if "QZXARG" in x or "Qzt" in x or "```" in x], _said(_tl, True))
+# the rail not there to be read: held
+_rail0 = ollama_client._call_match_lin
+del ollama_client._call_match_lin
+try:
+    _held_norail = cb.codeish("Hello friend, here I am.", wide=True)
+    _tl, _, _ = _line(REPLY_U, 12, kept=REPLY_U)
+finally:
+    ollama_client._call_match_lin = _rail0
+check("call (0.16): unthought — the call-text rail cannot be loaded: held (nothing while written, all at the end)",
+      _held_norail is True and not _said(_tl, True) and _said(_tl) == _whole, _said(_tl, True))
+# the brain's family: only a Gemma's inline thought ends at a seam the engine reads; any other brain stays held
+_fam = {}
+for _label, _kn in [("Gemma on Ollama", dict(BRAIN_API="ollama", CHAT_MODEL="gemma4:12b-it-qat")),
+                    ("Qwen3 on Ollama", dict(BRAIN_API="ollama", CHAT_MODEL="qwen3:14b")),
+                    ("a Gemma file on the llama door", dict(BRAIN_API="llama", CHAT_MODEL="qwen3:14b",
+                                                             BRAIN_MODEL_FILE=r"C:\models\gemma-4-12b-it-Q4_K_M.gguf")),
+                    ("a Qwen file on the llama door", dict(BRAIN_API="llama", CHAT_MODEL="gemma4:12b-it-qat",
+                                                            BRAIN_MODEL_FILE="/models/Qwen3-14B-Q4_K_M.gguf")),
+                    ("the llama door with no file named", dict(BRAIN_API="llama", CHAT_MODEL="gemma4:12b-it-qat",
+                                                               BRAIN_MODEL_FILE=""))]:
+    _o = _knobs(**_kn)
+    _tl, _, _sp = _line(REPLY_U, 12)
+    _restore(_o)
+    _fam[_label] = (_sp.unthought, bool(_said(_tl, True)))
+check("call (0.16): unthought — streamed for a Gemma brain only (by CHAT_MODEL, or BRAIN_MODEL_FILE on the llama door); "
+      "a Qwen3 (a <think> family) stays held whole", _fam == {
+          "Gemma on Ollama": (True, True), "Qwen3 on Ollama": (False, False), "a Gemma file on the llama door": (True, True),
+          "a Qwen file on the llama door": (False, False), "the llama door with no file named": (True, True)}, _fam)
+# a thought first and nothing wide in it: the same messages with the knob on as off
+_same_tf = []
+for _txt in (REPLY_U, _seamed(400), _seamed(80), "Hi friend.", _THOUGHTS["a channel seam"]):
+    for _ch in (12, 1, "tokens"):
+        _a, _, _ = _line(_txt, _ch, thought=True)
+        _o = _knobs(CALL_STREAM_UNTHOUGHT=False)
+        _b2, _, _ = _line(_txt, _ch, thought=True)
+        _restore(_o)
+        _a = [(x, {k_: v_ for k_, v_ in m.items()}) for x, m in _a]
+        _same_tf.append(_a == _b2)
+check("call (0.16): unthought — a reply with its thought first: the same link messages, at the same moments, as with "
+      "the knob off", all(_same_tf), _same_tf)
+_restore(_O_U)
+
+# ---- live: a reply with no thought first spoken while it is still written (the fake room) ----
+_O_U = _knobs(CALL_STREAM_UNTHOUGHT=True)
+b, ph = bridge()
+c, room = call_up(b)
+SCRIPTS[:] = [S(REPLY_U, think="", gate=(40, "ntmid"))]  # held at 280 characters
+room.heard("tell me about tonight", secs=1.2)
+check("call (0.16): live, unthought — the brain held mid-reply", wait_for(lambda: "ntmid" in REACHED))
+_early = room.wait(lambda m: m.get("t") == "say")
+check("call (0.16): …its first sentences went to the call BEFORE the reply was finished",
+      _early and _early["text"] == _whole[0] and not room.of("turn_end"), room.got[-5:])
+release("ntmid")
+turns_done(c, 1)
+check("call (0.16): …then the rest in order, then turn_end", [m["text"] for m in says(room)] == _whole
+      and room.of("turn_end"), says(room))
+_alive = call_down(b, c, room)
+check("call (0.16): (that call stopped clean)", not _alive, _alive)
+_restore(_O_U)
+
 # ======================================================================================== the key never read ------
 _opened: list = []
 _open0 = open

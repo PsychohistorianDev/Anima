@@ -38115,6 +38115,84 @@ for _mm_k, _mm_v in _mm_saved.items():
         setattr(config, _mm_k, _mm_v)
 _mm_sh.rmtree(_MM_TMP, ignore_errors=True)
 
+# ---- port 0.16 (P): the speak tool steps aside on a call (CALL_SPEAK_STEPS_ASIDE, on); a reply with no thought first
+# spoken as it is written (CALL_STREAM_UNTHOUGHT, off; CALL_STREAM_UNTHOUGHT_AFTER 160). The call's own checks are in
+# tests/test_call.py; here: the knobs as shipped, the panel, the CHANGELOG, the words, and speak off a call as before ----
+import re as _sa_re, ast as _sa_ast, json as _sa_json, sys as _sa_sys, inspect as _sa_inspect
+_SA_MISSING = object()
+_sa_cfg = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
+_sa_panel_src = (Path(config.ROOT) / "engine" / "panel.py").read_text(encoding="utf-8")
+_sa_changes = (Path(config.ROOT) / "CHANGELOG.md").read_text(encoding="utf-8")
+_sa_016 = _sa_changes.split("## 0.16", 1)[1].split("\n## ", 1)[0]
+_SA_KNOBS = {"CALL_SPEAK_STEPS_ASIDE": "True", "CALL_STREAM_UNTHOUGHT": "False", "CALL_STREAM_UNTHOUGHT_AFTER": "160"}
+import panel as _sa_panel
+check("call fix (0.16): the knobs ship as they should (the speak tool steps aside, the unthought stream off, 160), on "
+      "the Phone tab after the other CALL_ ones, with help; under Fixed and Added in the CHANGELOG",
+      all(_sa_re.search(rf"^{k_} = {_sa_re.escape(v_)}(\s|$)", _sa_cfg, _sa_re.M) for k_, v_ in _SA_KNOBS.items())
+      and '"CALL_ROOM_EXTRA", "CALL_SPEAK_STEPS_ASIDE", "CALL_STREAM_UNTHOUGHT", "CALL_STREAM_UNTHOUGHT_AFTER",' in _sa_panel_src
+      and all(k_ in _sa_panel.TABS["Phone"] and _sa_panel._HELP.get(k_) for k_ in _SA_KNOBS)
+      and "CALL_SPEAK_STEPS_ASIDE" in _sa_016.split("### Fixed", 1)[1]
+      and "CALL_STREAM_UNTHOUGHT" in _sa_016.split("### Added", 1)[1].split("### Changed", 1)[0])
+# every fallback for the knobs absent is the old behaviour (False, and the shipped 160)
+_sa_fb, _sa_bad = 0, []
+for _sa_f in ("callbridge.py", "tools.py"):
+    for _sa_n in _sa_ast.walk(_sa_ast.parse((Path(config.ROOT) / "engine" / _sa_f).read_text(encoding="utf-8"))):
+        if (isinstance(_sa_n, _sa_ast.Call) and isinstance(_sa_n.func, _sa_ast.Name) and _sa_n.func.id == "getattr"
+                and len(_sa_n.args) == 3 and isinstance(_sa_n.args[1], _sa_ast.Constant) and _sa_n.args[1].value in _SA_KNOBS):
+            _sa_fb += 1
+            _sa_d = _sa_ast.literal_eval(_sa_n.args[2])
+            if _sa_d != (160 if _sa_n.args[1].value == "CALL_STREAM_UNTHOUGHT_AFTER" else False):
+                _sa_bad.append((_sa_f, _sa_n.args[1].value, _sa_d))
+check("call fix (0.16): with a knob absent the code falls back to the old behaviour (False; 160 for the opening)",
+      _sa_fb >= 6 and not _sa_bad, (_sa_fb, _sa_bad))
+# the words: the keeper by name, no pronoun for anyone, no date
+import callbridge as _sa_cb
+_sa_new = "".join(str(_sa_cb.WORDS[k_]) for k_ in ("start_speak", "speak_aside", "speak_aside_short")) + "".join(
+    _sa_inspect.getsource(f_) for f_ in (_sa_cb.speak_aside_now, _sa_cb._code_wide, _sa_cb.unthought_known, _sa_cb.word,
+                                         _sa_cb.Speech.cut_heard, _sa_cb.Speech.hold, _sa_cb.Speech.flush_stream)) + "".join(
+    str(_sa_panel._HELP.get(k_)) for k_ in _SA_KNOBS) + _sa_cfg.split("CALL_ROOM_EXTRA = {}", 1)[1].split("# ----", 1)[0]
+check("call fix (0.16): the new lines name the keeper as {keeper}, call no one by a gendered pronoun and carry no date",
+      "{keeper}" in _sa_cb.WORDS["speak_aside"] and "{keeper}" in _sa_cb.WORDS["speak_aside_short"]
+      and not _sa_re.search(r"\b(she|her|hers|he|his|him|herself|himself)\b", _sa_new, _sa_re.I)
+      and not _sa_re.search(r"\(1[012]-\d\d|20\d\d-1[012]-\d\d", _sa_new),
+      _sa_re.findall(r".{30}\b(?:she|her|hers|he|his|him)\b.{30}", _sa_new, _sa_re.I)[:5])
+# speak off a call: the same line and the same note with the knob on, off or absent, the call's module loaded or not
+_sa_vdir = config.MEMORY_DIR / "voice-sa"
+_sa_vdir.mkdir(parents=True, exist_ok=True)
+_sa_keep = {k_: config.__dict__.get(k_, _SA_MISSING) for k_ in ("VOICE_DIR", "CALL_SPEAK_STEPS_ASIDE", "WAKE_VOICE_TO_PHONE")}
+_sa_speak0 = _mv_voice.speak
+config.VOICE_DIR, config.WAKE_VOICE_TO_PHONE = _sa_vdir, False
+_mv_voice.speak = lambda text, v=None: (b"OggS-a-voice-note", ".ogg", 4.0)
+_sa_got = {}
+try:
+    for _sa_m in ("on", "off", "absent"):
+        config.__dict__.pop("CALL_SPEAK_STEPS_ASIDE", None)
+        if _sa_m != "absent":
+            config.CALL_SPEAK_STEPS_ASIDE = _sa_m == "on"
+        for _sa_loaded in (True, False):
+            _sa_mod = _sa_sys.modules.pop("callbridge", None)
+            if _sa_loaded:
+                _sa_sys.modules["callbridge"] = _sa_cb
+            try:
+                tools.take_pending_voice()
+                _sa_r = tools.speak("A note off the call.")
+                _sa_p = tools.take_pending_voice()
+            finally:
+                _sa_sys.modules["callbridge"] = _sa_cb
+            _sa_got[(_sa_m, _sa_loaded)] = (_sa_re.sub(r"voice-\d{8}-\d{6}(-\d+)?", "voice-X", _sa_r),
+                                            [(Path(x_["path"]).suffix, x_["seconds"], x_["text"]) for x_ in _sa_p])
+finally:
+    _mv_voice.speak = _sa_speak0
+    for _sa_k, _sa_v in _sa_keep.items():
+        if _sa_v is _SA_MISSING:
+            config.__dict__.pop(_sa_k, None)
+        else:
+            setattr(config, _sa_k, _sa_v)
+check("call fix (0.16): speak with no call turn — the same line and the same note queued with the knob on, off or "
+      "absent, the call's module loaded or not", len(set(_sa_json.dumps(v_) for v_ in _sa_got.values())) == 1
+      and list(_sa_got.values())[0][0].startswith("(spoken: 4s in ") and len(list(_sa_got.values())[0][1]) == 1
+      and len(list(_sa_vdir.glob("voice-*.ogg"))) == 6, _sa_got)
+
 failed = [n for n, ok, _ in results if not ok]
 _took = time.time() - _check_clock[0]
 _slow = sorted(_check_gaps, reverse=True)[:12]
