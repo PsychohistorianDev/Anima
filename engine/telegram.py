@@ -7238,14 +7238,17 @@ class Bridge:
             self._alert_say(job["cid"], job["mid"], bookalert.channel_line(words, a["test"]), aid, day,
                             *([x] if x else []))
             return "done"
+        used: dict = {}  # ALERTS_SESSION_PAGES: whose page stood on the bell
+        used_kw = {"used": used} if bookalert.session_on() else {}
         if held:
             came = float(job.get("posted") or 0) or float(job.get("taken") or now_t)
             self._alert_say(job["cid"], job["mid"], bookalert.coming_held(came, a["test"], bookalert.now().date()), aid,
                             day, x)
-            text = bookalert.bell(a, words, job["posted"], now_t, held={"came": came, "reached": job.get("taken") or came})
+            text = bookalert.bell(a, words, job["posted"], now_t, held={"came": came, "reached": job.get("taken") or came},
+                                  **used_kw)
         else:
             self._alert_say(job["cid"], job["mid"], bookalert.channel_line("", a["test"]), aid, day)
-            text = bookalert.bell(a, words, job["posted"], now_t)
+            text = bookalert.bell(a, words, job["posted"], now_t, **used_kw)
         pre = None
         if getattr(config, "SIZE_ON", False):  # SIZE_SHOW_FRIEND: the block in the friend's bell too, only when chosen
             pre = self._size_pre(job)
@@ -7311,8 +7314,9 @@ class Bridge:
             except Exception as e:  # noqa: BLE001 — the reading went: it stands
                 found = []
                 _say(f"(the alert desk: the figures check tripped — {type(e).__name__}: {e})")
+            pg = self._session_told(ticker, used)  # ALERTS_SESSION_PAGES: the keeper's line on whose page it was
             try:
-                bookalert.note("reading", aid, day, text=str(reply), figures=found, book=ticker, test=a["test"], **x)
+                bookalert.note("reading", aid, day, text=str(reply), figures=found, book=ticker, test=a["test"], **x, **pg)
                 bookalert.note("said", aid, day, where="phone", text=str(reply), **x)
             except Exception as e:  # noqa: BLE001
                 _say(f"(the alert desk: the journal tripped after the reading — {type(e).__name__}: {e})")
@@ -7320,6 +7324,22 @@ class Bridge:
                 self._size_after(job, ticker, day, x, pre)
         self._checkpoint()
         return "ran"
+
+    def _session_told(self, ticker: str, used: dict) -> dict:
+        """ALERTS_SESSION_PAGES: after the friend's own reading, when the trading session's page stood on the bell — one
+        engine line to the keeper's chat saying whose page it was (outside the friend's words and history; never with a
+        guest seated), and the journal's fields for the reading line. {} — nothing said, nothing added. Never raises."""
+        try:
+            import bookalert
+            page = (used or {}).get("session")
+            if not page or not bookalert.session_on():
+                return {}
+            if not self._alert_guest():
+                self._try_send(bookalert.session_line(ticker, page), markdown=False)
+            return {"page": "session", "page_day": page["written"].date().isoformat()}
+        except Exception as e:  # noqa: BLE001
+            _say(f"(the alert desk: the session page's line tripped — {type(e).__name__}: {e})")
+            return {}
 
     @staticmethod
     def _alerts_cmd(text: str) -> bool:
@@ -7689,7 +7709,8 @@ class Bridge:
             bookalert.note("failed", rid, jd, why="playing")
             self._read_block(job)
             return "done"
-        text = booksize.read_bell(name, r["forms"])
+        used: dict = {}  # ALERTS_SESSION_PAGES: whose page stood on the bell
+        text = booksize.read_bell(name, r["forms"], **({"used": used} if bookalert.session_on() else {}))
         pre = None
         if booksize.show_friend():  # SIZE_SHOW_FRIEND: the block in the bell too
             try:
@@ -7754,8 +7775,9 @@ class Bridge:
             except Exception as e:  # noqa: BLE001 — the reading went: it stands
                 found = []
                 _say(f"(/read: the figures check tripped — {type(e).__name__}: {e})")
+            pg = self._session_told(name, used)  # ALERTS_SESSION_PAGES: the keeper's line on whose page it was
             try:
-                bookalert.note("reading", rid, jd, text=str(reply), figures=found, book=name, test=False, read=True)
+                bookalert.note("reading", rid, jd, text=str(reply), figures=found, book=name, test=False, read=True, **pg)
                 bookalert.note("said", rid, jd, where="phone", text=str(reply))
             except Exception as e:  # noqa: BLE001
                 _say(f"(/read: the journal tripped after the reading — {type(e).__name__}: {e})")

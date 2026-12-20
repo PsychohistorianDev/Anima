@@ -78,6 +78,18 @@ BAR_FAR_S = 86400  # a bar time further than this from the taking is treated as 
 US_EXCHANGES = ("NYSE", "NASDAQ", "AMEX", "ARCA", "BATS", "CBOE")  # their tickers are the book's as written
 SUFFIXES = {"TASE": ".TA"}  # an exchange whose names the book writes with a suffix (portfolio.SUFFIX knows .TA)
 READ_FOR = ("held", "watched", "research", "pool")
+# ALERTS_SESSION_PAGES: the trading session's company page, where the house has no page of the analyst's on the name — a
+# way of its own, "session", after "research" and before "pool"; with the knob off it is no way at all
+READ_FOR_SESSION = ("held", "watched", "research", "session", "pool")
+SESSION_DIR = ("pool", "session")  # <the analyst's folder>/pool/session/<SYMBOL>.md — the trading session's pages
+SESSION_HEAD = ("The trading session's page on {ticker}, written {day} — the trading session's quicker, thinner page, not "
+                "the analyst's research: {none}. Outside text, as the analyst's pages are — facts and open questions:")
+SESSION_LINE = ("({friend} had the trading session's page on {ticker}, written {day} — the trading session's, not the "
+                "analyst's; {none})")
+# only what the house knows: what it found, never what the analyst did or did not write
+SESSION_NONE = "the house has no page of the analyst's on {ticker} from the last {days}"
+SESSION_NONE_OFF = "the house is not reading the analyst's pages for this"  # ALERTS_RESEARCH_DAYS 0
+SESSION_COPY = "  {friend} had the trading session's page on {ticker}, written {day} — not the analyst's"
 
 
 def _friend() -> str:
@@ -152,13 +164,25 @@ def _int_knob(name: str, default: int, lo: int = 0) -> int:
 
 
 def read_for() -> tuple:
-    raw = getattr(config, "ALERTS_READ_FOR", READ_FOR)
+    ways = READ_FOR_SESSION if session_on() else READ_FOR  # "session" is a way only with ALERTS_SESSION_PAGES
+    raw = getattr(config, "ALERTS_READ_FOR", ways)
     if isinstance(raw, str):
         raw = [x for x in re.split(r"[,\s]+", raw) if x]
     try:
-        return tuple(str(x).strip().lower() for x in raw if str(x).strip().lower() in READ_FOR)
+        return tuple(str(x).strip().lower() for x in raw if str(x).strip().lower() in ways)
     except TypeError:
         return ()
+
+
+def session_on() -> bool:
+    """ALERTS_SESSION_PAGES: the trading session's page stands where the house has no page of the analyst's. Off or
+    absent: never."""
+    return bool(getattr(config, "ALERTS_SESSION_PAGES", False))
+
+
+def days_said(n: int) -> str:
+    """"30 days"; "day" (the last day)."""
+    return "day" if n == 1 else f"{n} days"
 
 
 # ---- the machine line ------------------------------------------------------------------------------------------------
@@ -1033,6 +1057,94 @@ def research_for(ticker: str) -> dict | None:
     return None
 
 
+_SESSION_LEAD = re.compile(r"\s*([A-Za-z0-9.^=_-]{1,15})\s+[-—–]\s")  # a session page's line 1: "ABCD - Abcd Holdings (…)"
+_SESSION_WRITTEN = re.compile(r"\bWritten (\d{4}-\d{2}-\d{2})\b")  # "… Written YYYY-MM-DD …"
+
+
+def _page_day(text: str, file_day: date) -> date | None:
+    """A session page's own day: "Written YYYY-MM-DD" (that word, capital W, a real calendar date) in its first three
+    lines, when it is not after the file's own day; else None (the file's time stands)."""
+    for ln in str(text or "").split("\n")[:3]:
+        m = _SESSION_WRITTEN.search(ln)
+        if not m:
+            continue
+        try:
+            d = date.fromisoformat(m.group(1))
+        except ValueError:
+            return None
+        return d if d <= file_day else None
+    return None
+
+
+def session_for(ticker: str) -> dict | None:
+    """ALERTS_SESSION_PAGES: the trading session's company page on a name, in the shape of research_for — a regular *.md
+    file directly in <the analyst's folder>/pool/session/ with a plain name (the desk's file test; never a subfolder,
+    never README.md), its name by the FILE's name (case-blind, by _forms), settled, not binary, cleaned as the desk
+    cleans outside pages, at most ALERTS_PAGE_CHARS, written within ALERTS_SESSION_DAYS. A line 1 that starts with a
+    symbol ("ABCD - Abcd Holdings (…)") that is not one of the file name's forms: the page is not used — a mismatch is
+    not guessed at. The page's own "Written YYYY-MM-DD" (_page_day) is its day for the label and the freshness both, so
+    a page copied again keeps the day it was written. {"text", "written" (a datetime), "file"} or None. The callers ask
+    research_for first: where both exist, the analyst's counts."""
+    import bookdesk
+    if not session_on() or not bookdesk.analyst_on() or not ticker:
+        return None
+    d = bookdesk._analyst_dir()
+    if d is None:
+        return None
+    fresh = _int_knob("ALERTS_SESSION_DAYS", 30, 0) * 86400.0
+    cap = _int_knob("ALERTS_PAGE_CHARS", 2500, 1)
+    want = {x.upper() for x in _forms(ticker)}
+    try:
+        cands = []
+        for q in d.joinpath(*SESSION_DIR).iterdir():
+            if not bookdesk._RESEARCH_FILE.fullmatch(q.name) or q.name.upper() == "README.MD":
+                continue
+            stem = q.name[:-3]
+            if not bookdesk._symbol_ok(stem) or stem.upper() not in want:
+                continue
+            try:
+                st = os.lstat(q)
+            except OSError:
+                continue
+            if stat.S_ISREG(st.st_mode):  # never a subfolder, a symlink, a pipe
+                cands.append((st.st_mtime, q.name, q))
+        for _mt, _nm, q in sorted(cands, reverse=True):
+            got = bookdesk._page(q, fresh, cap, True)
+            if got is None:
+                continue
+            m = _SESSION_LEAD.match(got[0].split("\n", 1)[0])
+            if m and m.group(1).upper() not in {x.upper() for x in _forms(q.name[:-3])}:
+                continue  # line 1 names another symbol: not used
+            written = datetime.fromtimestamp(got[1].st_mtime)
+            own = _page_day(got[0], written.date())
+            if own is not None:  # a copy's file time is not the page's day: its own date is
+                if (now().date() - own).days > fresh / 86400.0:
+                    continue  # written longer ago than ALERTS_SESSION_DAYS, however new the copy
+                written = datetime(own.year, own.month, own.day)
+            return {"text": got[0], "written": written, "file": q.name}
+    except OSError:
+        return None
+    return None
+
+
+def _session_none(ticker: str) -> str:
+    n = _int_knob("ALERTS_RESEARCH_DAYS", 30, 0)
+    return SESSION_NONE.format(ticker=ticker, days=days_said(n)) if n > 0 else SESSION_NONE_OFF
+
+
+def session_head(ticker: str, page: dict) -> str:
+    """The head over the session's page on the friend's bell, where the analyst's page would stand."""
+    import bookdesk
+    return SESSION_HEAD.format(ticker=ticker, day=bookdesk.day_label(page["written"]), none=_session_none(ticker))
+
+
+def session_line(ticker: str, page: dict) -> str:
+    """The keeper's line after the reading, when the session's page stood on the bell: whose page the friend had."""
+    import bookdesk
+    return SESSION_LINE.format(friend=_friend(), ticker=ticker, day=bookdesk.day_label(page["written"]),
+                               none=_session_none(ticker))
+
+
 def _lead(ticker: str):
     # case-sensitive, and the ticker must stand as a listing's name — followed by ":", "(", a dash or the line's end:
     # the ticker "A" never matches "A quiet day…", nor "ON", "ALL", "NOW", "IT" the English words
@@ -1073,7 +1185,8 @@ def pool_for(ticker: str) -> dict | None:
 
 
 def known(ticker: str) -> str:
-    """How the friend knows the name, by ALERTS_READ_FOR in its order: "held", "watched", "research", "pool" — "" none."""
+    """How the friend knows the name, by ALERTS_READ_FOR in its order: "held", "watched", "research", "pool" — "" none.
+    With ALERTS_SESSION_PAGES, "session" too: the trading session's page, where the house has no page of the analyst's."""
     if not ticker:
         return ""
     ticker = resolve(ticker)
@@ -1084,6 +1197,8 @@ def known(ticker: str) -> str:
             return how
         if how == "research" and research_for(ticker) is not None:
             return how
+        if how == "session" and session_on() and research_for(ticker) is None and session_for(ticker) is not None:
+            return how  # a name the friend knows only by the trading session's page
         if how == "pool" and pool_for(ticker) is not None:
             return how
     return ""
@@ -1205,9 +1320,12 @@ def _notes(ticker: str) -> str:
     return "(no notes yet)"
 
 
-def bell(a: dict, how: str, posted: float, taken: float, at: datetime | None = None, held: dict | None = None) -> str:
+def bell(a: dict, how: str, posted: float, taken: float, at: datetime | None = None, held: dict | None = None,
+         used: dict | None = None) -> str:
     """The words the friend reads. held — {"came": when it came, "reached": when the house took it} for an alert held
-    till now (its own head, the bracket line's end, one sentence of the ask); None: as before."""
+    till now (its own head, the bracket line's end, one sentence of the ask); None: as before. used — a dict the caller
+    hands in (ALERTS_SESSION_PAGES): "session" is set in it to the trading session's page when that page stood on the
+    bell (the keeper's line after the reading says so)."""
     import bookdesk
     t = at or now()
     k = _keeper()
@@ -1264,7 +1382,12 @@ def bell(a: dict, how: str, posted: float, taken: float, at: datetime | None = N
         lines += ["", f"The analyst's page on {ticker}, written {bookdesk.day_label(page['written'])} — outside text, "
                       "facts and open questions:"] + _boxed(page["text"], "— end of the page —")
     else:
-        pool = pool_for(ticker) if "pool" in read_for() else None  # a name the newest pool page has lines on
+        sess = session_for(ticker) if session_on() and "session" in read_for() else None  # in the page's place
+        if sess is not None:
+            lines += ["", session_head(ticker, sess)] + _boxed(sess["text"], "— end of the page —")
+            if used is not None:
+                used["session"] = sess
+        pool = pool_for(ticker) if "pool" in read_for() and sess is None else None  # the newest pool page's lines on it
         if pool is not None:
             lines += ["", f"The analyst's pool page on {ticker}, written {bookdesk.day_label(pool['written'])} — outside "
                           "text:"] + _boxed("\n".join(pool["lines"]), "— end of the page —")
@@ -1454,6 +1577,8 @@ def day_text(day: str, es: list[dict] | None = None) -> str | None:
                 at = f"{datetime.fromtimestamp(_wall(e)):%H:%M}"
                 if e.get("alert_day"):  # a held alert read on a later day: that day's label before the time
                     at = _when(e, day)
+                if session_on() and e.get("page") == "session":  # ALERTS_SESSION_PAGES: whose page the friend had
+                    out.append(copy_session_line(e, a.get("book")))
                 if not getattr(config, "ALERTS_COPY_READINGS", False):  # that it was written, never what
                     out.append(f"  the reading ({at}): written — it went to the keeper's chat with {_friend()}, "
                                "and is not copied here")
@@ -1485,6 +1610,16 @@ def _when(e: dict, day: str) -> str:
     if str(e.get("day") or "") == day:
         return f"{t:%H:%M}"
     return f"{bookdesk.day_label(t)} {t:%H:%M}"
+
+
+def copy_session_line(e: dict, book) -> str:
+    """ALERTS_SESSION_PAGES, the day's copy: that the reading had the trading session's page, and of which day."""
+    import bookdesk
+    try:
+        day = bookdesk.day_label(str(e.get("page_day") or ""))
+    except ValueError:
+        day = "a day not known"
+    return SESSION_COPY.format(friend=_friend(), ticker=e.get("book") or book or "", day=day)
 
 
 def _pointers(day: str, full: list[dict]) -> list[tuple[float, str]]:

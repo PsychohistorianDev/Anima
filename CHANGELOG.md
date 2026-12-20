@@ -912,6 +912,24 @@ tagged on its own: the first tag after the rename is v0.13.)
   catches it. Only for a Gemma brain (by `CHAT_MODEL`, or `BRAIN_MODEL_FILE` on the llama door): another brain's
   thought written in the words (Qwen3's and the other `<think>` families') cannot be told from words while it
   streams, so there such a reply stays held whole. Off or absent: every link message as before.
+- **The trading session's page where the house has no page of the analyst's** (`ALERTS_SESSION_PAGES`, off;
+  `ALERTS_SESSION_DAYS` 30): a second outside session beside the analyst may keep quicker, thinner company pages in
+  `pool/session/<SYMBOL>.md` of the analyst's folder (found by the desk's own file tests, named by the file's name in
+  the book's spelling or its dot/dash form, never README.md; a line 1 "SYMBOL - …" that names another symbol: not
+  used). On an alert's bell and a `/read`'s, where the house has no page of the analyst's on the name from the last
+  `ALERTS_RESEARCH_DAYS`, that page stands in the analyst's page's place — under its own head ("The trading session's
+  page on ABCD, written Tue Jan 13 — the trading session's quicker, thinner page, not the analyst's research: the house
+  has no page of the analyst's on ABCD from the last 30 days. Outside text, …"), boxed, cleaned and capped as the
+  analyst's, the pool page's lines then not beside it; `/read`'s "nothing on this name" line names the trading
+  session's pages too. Its day is its own "Written YYYY-MM-DD" in its first three lines (not after the file's day),
+  else the file's time — for the label and for `ALERTS_SESSION_DAYS` both, so a page copied again keeps its day. A
+  way of its own in `ALERTS_READ_FOR`, "session" (after "research"; the shipped tuple leaves it out — add it so that
+  an alert on a name known only that way is read; without it an alert's bell carries no session page, `/read` still
+  does). After the reading the keeper's chat gets one engine line saying whose page the friend had (never with a guest
+  seated; nothing of it in the friend's words, history or any request); the reading's journal line carries `page` and
+  `page_day`, and the day's copy and the export's README say so. The analyst's research queue (`research_next`) never
+  counts a session page. The Discord bridge is untouched (the alert desk is Telegram's). Off or absent: every bell,
+  request, phone message, journal line, copy and README as before ("session" in `ALERTS_READ_FOR` ignored).
 
 
 ### Changed

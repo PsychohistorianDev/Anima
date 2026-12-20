@@ -2597,6 +2597,14 @@ source also leave a research page on one name (`research/<NAME>.md`) and a
 pool page of names from a screen you ran (`pool/YYYY-MM-DD.md`): the friend
 reads them on the bell after the note, as outside text, and is asked for a
 fourth part on what the research changes — they never come to your phone.
+A second session of yours beside the analyst — a trading session — may keep
+quicker, thinner company pages in `pool/session/<SYMBOL>.md` there: the file
+named by the symbol as the book writes it, line 1 `SYMBOL - Company name
+(Exchange)`, and a `Written YYYY-MM-DD` line in its first three lines (else the
+file's time is its day). With `ALERTS_SESSION_PAGES` (off by default) such a
+page stands on an alert's or a `/read`'s bell where the house has no page of
+the analyst's on the name, marked as the trading session's, for
+`ALERTS_SESSION_DAYS` (30) days.
 `PORTFOLIO_DESK_WATCH` (off by default) keeps the desk going while the book
 holds no share: the morning comes for the watched names instead, each with
 its line. `PORTFOLIO_EXPORT` with `PORTFOLIO_EXPORT_DIR` (off by default)

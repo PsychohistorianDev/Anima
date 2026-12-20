@@ -2443,6 +2443,24 @@ ALERTS_HOLD_KINDS = ()
 ALERTS_HOLD_UNTIL = "06:00"
 ALERTS_NIGHT = ""
 ALERTS_MORNING_LINE = False
+# ALERTS_SESSION_PAGES — the trading session's company pages: an outside session beside the analyst (a trading session)
+# may keep quicker, thinner company pages of its own in <PORTFOLIO_ANALYST_DIR>/pool/session/, one a name: <SYMBOL>.md
+# (the name by the file's name, as the book writes it or with its dot or dash form; README.md and any other name are
+# never taken), line 1 the symbol, a dash, the company's name — a line 1 that names another symbol: the page is not used.
+# Where the house has no page of the analyst's on the name written within ALERTS_RESEARCH_DAYS, the session's page
+# stands in its place on an alert's bell and a /read's, under its own head saying whose it is and that it is not the
+# analyst's (outside text, boxed and capped at ALERTS_PAGE_CHARS as the analyst's; the pool page's lines then
+# not, as beside a research page), and your chat gets one engine line after the reading saying whose page the friend
+# had (never with a guest seated; nothing of it in the friend's words or history). With PORTFOLIO_EXPORT the day's copy
+# says so too. ALERTS_SESSION_DAYS: a page written longer ago than this is not read. Its day: a "Written YYYY-MM-DD" in
+# its first three lines (that word, capital W; a real date not after the file's own day), else the file's time — so a
+# page copied again keeps the day it was written. "session" in ALERTS_READ_FOR (after "research", before "pool", as in
+# ("held", "watched", "research", "session", "pool")) lets an alert on a name the friend knows only by such a page get a
+# reading: add it there when you turn this on; without it an alert's bell carries no session page, while /read still
+# shows it. Needs PORTFOLIO_ANALYST. Turn it on when such a session writes pages there and you would rather the friend
+# read those than nothing. False or absent: as before ("session" in ALERTS_READ_FOR is then ignored).
+ALERTS_SESSION_PAGES = False
+ALERTS_SESSION_DAYS = 30
 # SIZE_ON — the stop-and-size block (engine/booksize.py): after the friend's reading on an alert, and after a reading you
 # ask for with /read NAME [price] on the phone, the house sends you one message of its own — your own rules worked out
 # from the book, an upper limit and not a suggestion; the friend never works the sums out. The stop: SIZE_ATR_MULT × the

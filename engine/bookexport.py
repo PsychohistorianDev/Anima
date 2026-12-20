@@ -1010,6 +1010,10 @@ README_ALERTS_NO = ("  alerts/YYYY-MM-DD.txt  the alert desk's day: each alert f
                     "                         decided and why, and when the friend wrote a reading (its words are not\n"
                     "                         copied here).\n")
 
+# ALERTS_SESSION_PAGES: the copy's line on whose page the friend had — named in the README only with the knob on
+README_ALERTS_SESSION = ("                         When the friend had the trading session's page on the name and not\n"
+                         "                         the analyst's, the day's copy says so.\n")
+
 
 def _readme_text() -> str:
     """README, with the alert desk's folder named when ALERTS_ON is on (as before when it is off or absent)."""
@@ -1017,6 +1021,8 @@ def _readme_text() -> str:
         return README
     k = README.find("  names/index.txt")
     ra = README_ALERTS if getattr(config, "ALERTS_COPY_READINGS", False) else README_ALERTS_NO
+    if getattr(config, "ALERTS_SESSION_PAGES", False):  # the copy's line on whose page the friend had
+        ra += README_ALERTS_SESSION
     return README[:k] + ra + README[k:] if k >= 0 else README
 
 

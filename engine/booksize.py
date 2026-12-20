@@ -1025,6 +1025,11 @@ READ_ALERTS = "The alerts on {name} in the last five days, from the alert desk:"
 READ_NO_ALERTS = "(no alert on it in the last five days)"
 READ_NOTHING = ("The house has nothing on {name} beyond what is above: no ledger or notes of yours, no page of the "
                 "analyst's, no alert lately. Say so plainly — that you have not read up on it — rather than guess.")
+# ALERTS_SESSION_PAGES: the same line, true with the trading session's pages read too
+READ_NOTHING_SESSION = ("The house has nothing on {name} beyond what is above: no ledger or notes of yours, no page of the "
+                        "analyst's or of the trading session's, no alert lately. Say so plainly — that you have not read "
+                        "up on it — rather than guess.")
+READ_COPY_SESSION = " ({friend} had the trading session's page, not the analyst's)"  # the day's copy, a /read
 
 
 def read_head(name: str, t: datetime) -> str:
@@ -1044,10 +1049,12 @@ def read_ask() -> str:
             f"reading — not yours to work out. The decision is {k}'s.")
 
 
-def read_bell(name: str, forms: set, at: datetime | None = None) -> str:
+def read_bell(name: str, forms: set, at: datetime | None = None, used: dict | None = None) -> str:
     """The words the friend reads for a /read: the head, then what the house has on the name — the same pieces as an
     alert's bell (the book's look, the ledger and notes, the analyst's research page, else the pool page's lines on it —
-    boxed and capped as there), the alerts on it lately — and the ask."""
+    boxed and capped as there), the alerts on it lately — and the ask. With ALERTS_SESSION_PAGES, where there is no
+    research page, the trading session's page stands in its place (the pool's lines then not, as beside a research
+    page); used: "session" set in it when it stood there."""
     import bookalert
     import bookdesk
     t = at or now()
@@ -1061,10 +1068,17 @@ def read_bell(name: str, forms: set, at: datetime | None = None) -> str:
     lines += ["", f"Your last notes on {name}:", notes]
     page = bookalert.research_for(name)
     pool = None
+    sess = None
     if page is not None:
         lines += ["", f"The analyst's page on {name}, written {bookdesk.day_label(page['written'])} — outside text, "
                       "facts and open questions:"] + bookalert._boxed(page["text"], "— end of the page —")
     else:
+        sess = bookalert.session_for(name) if bookalert.session_on() else None  # in the page's place
+        if sess is not None:
+            lines += ["", bookalert.session_head(name, sess)] + bookalert._boxed(sess["text"], "— end of the page —")
+            if used is not None:
+                used["session"] = sess
+    if page is None and sess is None:
         pool = bookalert.pool_for(name)
         if pool is not None:
             lines += ["", f"The analyst's pool page on {name}, written {bookdesk.day_label(pool['written'])} — outside "
@@ -1075,8 +1089,8 @@ def read_bell(name: str, forms: set, at: datetime | None = None) -> str:
     watched = bookalert._watched(name)
     nothing = (not held and not watched and led == "(you have no ledger on it yet)" and notes == "(no notes yet)"
                and page is None and pool is None and not al)
-    if nothing:
-        lines += ["", READ_NOTHING.format(name=name)]
+    if nothing and sess is None:
+        lines += ["", (READ_NOTHING_SESSION if bookalert.session_on() else READ_NOTHING).format(name=name)]
     lines += ["", read_ask()]
     return "\n".join(lines)
 
@@ -1199,6 +1213,8 @@ def read_copy_lines(day: str, full: list[dict]) -> list[tuple[float, str, list[s
             line = f"{head}; {said}; the house's block went"
         else:
             line = f"{head}; {said}; the house's block was not worked out: {sz.get('why')}"
+        if rd is not None and rd.get("page") == "session" and bookalert.session_on():  # whose page the friend had
+            line += READ_COPY_SESSION.format(friend=_friend())
         words: list[str] = []
         if rd is not None and getattr(config, "ALERTS_COPY_READINGS", False):
             words = [f"    {x}" for x in str(rd.get("text") or "").split("\n")]
