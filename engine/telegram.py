@@ -7430,7 +7430,7 @@ class Bridge:
         if entry is None and isinstance(a.get("px"), (int, float)) and not isinstance(a.get("px"), bool):
             entry = booksize._dec(repr(float(a["px"])))
         forms = booksize._forms(name) | booksize._forms(a["sym"].partition(":")[2])
-        return booksize.work(name, entry, forms=forms, tv=a["sym"], price_line=line, test=bool(a.get("test")))
+        return booksize.work(name, entry, forms=forms, quote=name, price_line=line, test=bool(a.get("test")))
 
     def _size_pre(self, job: dict) -> dict | None:
         """(SIZE_SHOW_FRIEND) The block worked out before the friend's turn, to stand in the bell — None unless that is
@@ -7544,7 +7544,7 @@ class Bridge:
                                  f"{sym} is marked core already."))
 
     def read_take(self, args: list) -> None:
-        """/read NAME [price]: the name found (the book, the watch list, the price store), journalled as asked, put at the
+        """/read NAME [price]: the name found (the book, the watch list, the price feed), journalled as asked, put at the
         front of the analyst's research queue, and the friend's turn queued (read_tick). One at a time."""
         import bookalert
         import booksize
@@ -7572,8 +7572,8 @@ class Bridge:
                                                     what=booksize.NOT_SHARE_WHAT[kind]))
             return
         if r is None:
-            self._tr_send(f"I don't know {args[0][:24].upper()} — it is not in the book, on the watch list or in the "
-                          "price store.")
+            self._tr_send(f"I don't know {args[0][:24].upper()} — it is not in the book or on the watch list, and the "
+                          "price feed has nothing on it.")
             return
         rid = booksize.new_id()
         day = bookalert.now().date().isoformat()
@@ -7650,9 +7650,10 @@ class Bridge:
         if job.get("price") is not None:
             e = job["price"]
             line = booksize.PRICE_YOURS.format(px=booksize.price_said(e))
-            return booksize.work(job["name"], e, forms=r["forms"], tv=r.get("tv") or "", price_line=line, read=True)
+            return booksize.work(job["name"], e, forms=r["forms"], quote=r.get("quote") or "", price_line=line,
+                                 read=True)
         e, line, old = booksize.last_price(r)
-        return booksize.work(job["name"], e, forms=r["forms"], tv=r.get("tv") or "", price_line=line, read=True,
+        return booksize.work(job["name"], e, forms=r["forms"], quote=r.get("quote") or "", price_line=line, read=True,
                              entry_old=old)
 
     def _read_block(self, job: dict, pre: dict | None = None) -> None:

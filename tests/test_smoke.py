@@ -33031,50 +33031,25 @@ else:
     config.SINCE_LINE = _an_since
 
 # 15. SIZE_ON — the stop-and-size block: after the friend's reading on an alert, and after /read NAME [price], the house
-# sends the keeper its own arithmetic from the keeper's settings and the book (booksize.py). The suite's clock as above
-# (_AH_CLOCK, on a fixed past day); the price store is made up in a folder of its own; the book is written as the book
-# keeps it; prices and rates come from the book's own cache (fresh by the real clock) or from the suite's feed.
+# sends the keeper its own arithmetic from the keeper's settings and the book (booksize.py): the stop SIZE_STOP_PCT%
+# under the price. The suite's clock as above (_AH_CLOCK, on a fixed past day); the book is written as the book keeps
+# it; prices, a share's currency and rates come from the book's own cache (fresh by the real clock) or from the suite's
+# feed.
 import booksize as _sz_bs
 from decimal import Decimal as _SzD
 from fractions import Fraction as _SzF
-_SZ_KEYS = ("SIZE_ON", "SIZE_ACCOUNT", "SIZE_PRICES_DIR", "SIZE_RISK_PCT", "SIZE_ATR_MULT", "SIZE_ATR_DAYS",
-            "SIZE_NAME_PCT", "SIZE_MAX_POSITIONS", "SIZE_SHORT_DAYS", "SIZE_CORE", "SIZE_SHOW_FRIEND")
+_SZ_KEYS = ("SIZE_ON", "SIZE_ACCOUNT", "SIZE_RISK_PCT", "SIZE_STOP_PCT", "SIZE_NAME_PCT", "SIZE_MAX_POSITIONS",
+            "SIZE_CORE", "SIZE_SHOW_FRIEND")
+# the knobs a keeper's older settings may still carry: no longer read by anything
+_SZ_GONE = ("SIZE_PRICES_DIR", "SIZE_ATR_MULT", "SIZE_ATR_DAYS", "SIZE_SHORT_DAYS")
 _SZ_DEFAULTS = {k_: getattr(config, k_, _AL_MISSING) for k_ in _SZ_KEYS}
-_sz_saved = {k_: getattr(config, k_, _AL_MISSING) for k_ in _SZ_KEYS + (
+_sz_saved = {k_: getattr(config, k_, _AL_MISSING) for k_ in _SZ_KEYS + _SZ_GONE + (
     "PORTFOLIO_ACCOUNTS", "PORTFOLIO_MONEY", "PORTFOLIO_ANALYST", "PORTFOLIO_ANALYST_DIR", "SINCE_LINE")}
 _sz_real_log = list(_AH_LOG)
 _SZ_TMP = Path(_al_tmp.mkdtemp(prefix="sz-"))
-_SZ_STORE = _SZ_TMP / "store"
 _SZ_DAY0 = _AH_DAY0
-_SZ_L = _SZ_DAY0 - _al_td(days=1)  # the store's last day: the day before the suite's day
+_SZ_L = _SZ_DAY0 - _al_td(days=1)  # the last close the book has: the day before the suite's day
 _SZ_LS = f"{_SZ_L:%b} {_SZ_L.day}"
-
-
-def _sz_rows(n, last, close, tr):
-    """n calendar days ending on `last`, each with the same close and high − low = tr around it: every true range is
-    tr, so the ATR is tr exactly (by hand)."""
-    c_, t_ = _SzD(close), _SzD(tr)
-    return [((last - _al_td(days=n - 1 - i_)).isoformat(), str(c_ + t_ / 2), str(c_ - t_ / 2), str(c_)) for i_ in range(n)]
-
-
-def _sz_store(names, extra=(), where=None):
-    """names: {SYMBOL: (exchange, rows[, currency[, source symbol]])} — the index and a daily file each."""
-    d_ = where or _SZ_STORE
-    _al_sh.rmtree(d_, ignore_errors=True)
-    (d_ / "daily").mkdir(parents=True)
-    idx_ = ["symbol,source_symbol,file,currency,status"]
-    for s_, spec_ in names.items():
-        ex_, rows_ = spec_[0], spec_[1]
-        cur_ = spec_[2] if len(spec_) > 2 else "USD"
-        src_ = spec_[3] if len(spec_) > 3 else s_.replace(".", "-")
-        fn_ = s_.replace(".", "-").replace("^", "_")
-        lines_ = ["date,open,high,low,close,volume"] + [f"{r_[0]},{r_[3]},{r_[1]},{r_[2]},{r_[3]},1000" for r_ in rows_]
-        (d_ / "daily" / f"{fn_}.csv").write_bytes(("\n".join(lines_) + "\n").encode("utf-8"))
-        idx_.append(f"{ex_}:{s_},{src_},daily/{fn_}.csv,{cur_},ok")
-    idx_ += list(extra)
-    (d_ / "index.csv").write_bytes(("\n".join(idx_) + "\n").encode("utf-8"))
-    _sz_bs._INDEX.update(sig=None, rows=None, path=None)
-    config.SIZE_PRICES_DIR = str(d_)
 
 
 def _sz_book(recs, name="Broker", hidden=False, bank=False):
@@ -33108,14 +33083,20 @@ def _sz_buy(s_, qty, price, cur="USD"):
     return {"kind": "buy", "symbol": s_, "qty": float(qty), "price": float(price), "currency": cur}
 
 
-def _sz_cache(prices, rates=None, old=()):
-    """The book's own price cache: each name's close on its day ({SYMBOL: (price, day)}), the rates ({CCY: (units of
-    the home currency per one, its day)}). Fresh by the real clock — except the names in `old`, fetched an hour ago, so
-    the book asks the feed again, which does not answer: the cache's then, marked stale."""
+def _sz_cache(prices, rates=None, old=(), add=False):
+    """The book's own price cache: each name's close on its day ({SYMBOL: (price, day[, currency[, minor unit]])}), the
+    rates ({CCY: (units of the home currency per one, its day)}). Fresh by the real clock — except the names in `old`,
+    fetched an hour ago, so the book asks the feed again, which does not answer: the cache's then, marked stale. add:
+    into the cache as it is (else the cache is these alone)."""
     far_, past_ = _al_time.time() + 30 * 86400, _al_time.time() - 3600
     c_ = {}
-    for s_, (px_, day_) in prices.items():
-        c_[s_] = {"symbol": s_, "asked": s_, "currency": "USD", "minor": "", "major": "", "source": "Yahoo",
+    if add and (_al_pf.folder() / "prices.json").exists():
+        c_ = _al_json.loads((_al_pf.folder() / "prices.json").read_bytes().decode("utf-8"))
+    for s_, spec_ in prices.items():
+        px_, day_ = spec_[0], spec_[1]
+        cur_ = spec_[2] if len(spec_) > 2 else "USD"
+        minor_ = spec_[3] if len(spec_) > 3 else ""
+        c_[s_] = {"symbol": s_, "asked": s_, "currency": cur_, "minor": minor_, "major": "", "source": "Yahoo",
                   "fetched_at": past_ if s_ in old else far_, "name": f"{s_} Co", "exchange": "X", "close": px_,
                   "close_date": day_.isoformat(), "close_end": int(_al_dt.combine(day_, _al_dt.min.time()).timestamp()) + 16 * 3600,
                   "splits": [], "dividends": [], "asked_at": far_}
@@ -33124,8 +33105,9 @@ def _sz_cache(prices, rates=None, old=()):
                                    "fetched_at": past_ if cur_ in old else far_, "steady": True}
     _al_pf.folder().mkdir(parents=True, exist_ok=True)
     (_al_pf.folder() / "prices.json").write_bytes(_al_json.dumps(c_).encode("utf-8"))
-    _al_pf._FEED.clear()
-    _al_pf._FEED["down_until"] = 0.0
+    if not add:
+        _al_pf._FEED.clear()
+        _al_pf._FEED["down_until"] = 0.0
 
 
 def _sz_w(name, entry, **k):
@@ -33137,9 +33119,11 @@ def _sz_no(name, why):
 
 
 def _sz_knobs(**kw):
-    d_ = dict(SIZE_ON=True, SIZE_ACCOUNT="Broker", SIZE_RISK_PCT=2.0, SIZE_ATR_MULT=3, SIZE_ATR_DAYS=14, SIZE_NAME_PCT=20,
-              SIZE_MAX_POSITIONS=5, SIZE_SHORT_DAYS=60, SIZE_CORE=(), SIZE_SHOW_FRIEND=False)
+    d_ = dict(SIZE_ON=True, SIZE_ACCOUNT="Broker", SIZE_RISK_PCT=2.0, SIZE_STOP_PCT=15, SIZE_NAME_PCT=20,
+              SIZE_MAX_POSITIONS=5, SIZE_CORE=(), SIZE_SHOW_FRIEND=False)
     d_.update(kw)
+    for k_ in _SZ_GONE:
+        config.__dict__.pop(k_, None)
     for k_, v_ in d_.items():
         setattr(config, k_, v_)
 
@@ -33147,70 +33131,80 @@ def _sz_knobs(**kw):
 _SZ_HEAD = "The house's arithmetic for {n} — your own rules worked out; an upper limit, not a suggestion."
 _SZ_LAST = "A stop can be filled worse than its price."
 
-# the sums, worked by hand on a made-up store and book
+# the sums, worked by hand on a made-up book: the stop SIZE_STOP_PCT% under the price
 _ah_setup(ALERTS_HOLD_KINDS=())
 _ah_at(12, 0)
 _sz_knobs()
-_SZ_NAMES = {"ABCD": ("NASDAQ", _sz_rows(80, _SZ_L, "50", "1.5")), "WXYZ": ("NYSE", _sz_rows(80, _SZ_L, "100", "10")),
-             "EURS": ("XETRA", _sz_rows(80, _SZ_L, "20", "0.5"), "EUR", "EURS.DE"),
-             "NEWB": ("NYSE", _sz_rows(18, _SZ_L, "50", "2")), "FEWR": ("NYSE", _sz_rows(10, _SZ_L, "50", "2")),
-             "OLDS": ("NYSE", _sz_rows(80, _SZ_DAY0 - _al_td(days=9), "50", "2")),
-             "EDGE": ("NYSE", _sz_rows(80, _SZ_DAY0 - _al_td(days=7), "50", "2")),
-             "FUTR": ("NYSE", _sz_rows(80, _SZ_DAY0 + _al_td(days=1), "50", "2")),
-             "HUGE": ("NYSE", _sz_rows(80, _SZ_L, "100", "50")), "PENN": ("LSE", _sz_rows(80, _SZ_L, "900", "20"), "GBp"),
-             "TINY": ("NYSE", _sz_rows(80, _SZ_L, "0.5123", "0.0347")),
-             "QRST.B": ("NYSE", _sz_rows(80, _SZ_L, "400", "6"))}
-_sz_store(_SZ_NAMES, ["NYSE:FAIL,FAIL,daily/FAIL.csv,USD,failed: no prices"])
-_SZ_P = {"ABCD": (50.0, _SZ_L), "EFGH": (140.0, _SZ_L)}
+_SZ_P = {"ABCD": (50.0, _SZ_L), "EFGH": (140.0, _SZ_L), "WXYZ": (100.0, _SZ_L), "EURS.DE": (20.0, _SZ_L, "EUR"),
+         "TINY": (0.5123, _SZ_L), "PENN.L": (9.0, _SZ_L, "GBP", "pence"), "ODDC": (5.0, _SZ_L, "?"),
+         "QRST-B": (400.0, _SZ_L)}
 _sz_cache(_SZ_P)
 _sz = {}
 _sz_book([_sz_dep(20000)])
-_sz["name"] = _sz_w("ABCD", "50")
+_sz["15"] = _sz_w("ABCD", "50")
+config.SIZE_STOP_PCT = 1
+_sz["1"] = _sz_w("ABCD", "50")
+config.SIZE_STOP_PCT = 50
+_sz["50"] = _sz_w("ABCD", "50")
+config.SIZE_STOP_PCT = 15
 _sz_book([_sz_dep(10000, "EUR")])
 _sz_cache(_SZ_P, {"EUR": (1.125, _SZ_L)})
 _sz["rule"] = _sz_w("WXYZ", "100")
 _sz_book([_sz_dep(11250)])
-_sz["eur share"] = _sz_w("EURS", "20")
+_sz["eur share"] = _sz_w("EURS", "20", quote="EURS.DE")
 _sz_cache(_SZ_P)
 _sz_book([_sz_dep(15000), _sz_buy("EFGH", 100, 140)])
 _sz["cash"] = _sz_w("ABCD", "50")
+config.SIZE_STOP_PCT = 1
 _sz_book([_sz_dep(20000), _sz_buy("ABCD", 30, 50)])
 _sz["holding"] = _sz_w("ABCD", "50")
 _sz_book([_sz_dep(20000), _sz_buy("ABCD", 100, 50)])
 _sz["holding past"] = _sz_w("ABCD", "50")
-check("stop and size (0.16): the sums by hand — $20,000 at 2%: the stop 50 − 3 × 1.50 = 45.50 (9.0% under); by the rule "
-      "400 / 4.50 = 88, the 20% a name 4,000 / 50 = 80, the cash 400 → 80, the 20% decided; the block word for word",
-      _sz["name"]["text"] == "\n".join([
-          _SZ_HEAD.format(n="ABCD"),
-          f"Stop: 45.50 — 3 × the 14-day ATR (1.50, as of the close of {_SZ_LS}) under 50.00; 9.0% under.",
-          "Shares: 80 at most — about $4,000, 20.0% of the Broker account. The 20% a name decided it; lost at the stop: "
-          "1.8% of the account.", _SZ_LAST])
-      and _sz["name"]["figures"]["by_rule"] == 88 and _sz["name"]["figures"]["room"] == 80
-      and _sz["name"]["figures"]["by_cash"] == 400 and _sz["name"]["figures"]["atr"] == _SzD("1.5")
-      and _sz["name"]["figures"]["value"] == _SzD(20000) and _sz["name"]["figures"]["loss_allowed"] == _SzD(400),
-      _sz["name"])
-check("stop and size (0.16): the 2% decides — a euro account and a dollar share: €10,000 at the book's 1.125 is "
-      "$11,250; 225 / 30 = 7 (the room 22, the cash 112); the stop 100 − 30 = 70.00, 30.0% under",
+config.SIZE_STOP_PCT = 15
+check("stop and size (0.16): the sums by hand — $20,000 at 2%, the stop 15% under 50: 42.50; by the rule 400 / 7.50 = "
+      "53, the 20% a name 4,000 / 50 = 80, the cash 400 → 53, the 2% decided; the block word for word",
+      _sz["15"]["text"] == "\n".join([
+          _SZ_HEAD.format(n="ABCD"), "Stop: 42.50 — 15% under 50.00.",
+          "Shares: 53 at most — about $2,650, 13.3% of the Broker account. The 2% decided it; lost at the stop: 2.0% of "
+          "the account.", _SZ_LAST])
+      and _sz["15"]["figures"]["by_rule"] == 53 and _sz["15"]["figures"]["room"] == 80
+      and _sz["15"]["figures"]["by_cash"] == 400 and _sz["15"]["figures"]["stop"] == _SzD("42.5")
+      and _sz["15"]["figures"]["stop_pct"] == _SzD(15) and _sz["15"]["figures"]["value"] == _SzD(20000)
+      and _sz["15"]["figures"]["loss_allowed"] == _SzD(400), _sz["15"])
+check("stop and size (0.16): the stop at 1% — 49.50, the rule 400 / 0.50 = 800, the 20% a name decides (80); at 50% — "
+      "25.00, the rule 400 / 25 = 16 decides",
+      _sz["1"]["lines"][1:3] == ["Stop: 49.50 — 1% under 50.00.",
+                                 "Shares: 80 at most — about $4,000, 20.0% of the Broker account. The 20% a name decided "
+                                 "it; lost at the stop: 0.2% of the account."]
+      and _sz["1"]["figures"]["by_rule"] == 800 and _sz["1"]["figures"]["stop"] == _SzD("49.5")
+      and _sz["50"]["lines"][1:3] == ["Stop: 25.00 — 50% under 50.00.",
+                                      "Shares: 16 at most — about $800, 4.0% of the Broker account. The 2% decided it; "
+                                      "lost at the stop: 2.0% of the account."]
+      and _sz["50"]["figures"]["stop"] == _SzD(25), (_sz["1"]["lines"], _sz["50"]["lines"]))
+check("stop and size (0.16): a euro account and a dollar share — €10,000 at the book's 1.125 is $11,250; 225 / 15 = 15 "
+      "(the room 22, the cash 112); the stop 100 − 15 = 85.00",
       _sz["rule"]["lines"][1:3] == [
-          f"Stop: 70.00 — 3 × the 14-day ATR (10.00, as of the close of {_SZ_LS}) under 100.00; 30.0% under.",
-          "Shares: 7 at most — about $700, 6.2% of the Broker account. The 2% decided it; lost at the stop: 1.9% of the "
+          "Stop: 85.00 — 15% under 100.00.",
+          "Shares: 15 at most — about $1,500, 13.3% of the Broker account. The 2% decided it; lost at the stop: 2.0% of the "
           "account."] and _sz["rule"]["figures"]["value"] == _SzD(11250) and _sz["rule"]["figures"]["room"] == 22
       and _sz["rule"]["figures"]["by_cash"] == 112, _sz["rule"])
-check("stop and size (0.16): a dollar account and a share in euros — $11,250 at 1.125 is €10,000; the amounts in the "
-      "share's currency (the 20% decided: 2,000 / 20 = 100)",
-      _sz["eur share"]["lines"][2] == "Shares: 100 at most — about €2,000, 20.0% of the Broker account. The 20% a name "
-      "decided it; lost at the stop: 1.5% of the account." and _sz["eur share"]["figures"]["value"] == _SzD(10000)
-      and _sz["eur share"]["figures"]["currency"] == "EUR", _sz["eur share"])
+check("stop and size (0.16): a dollar account and a share the book's quote gives in euros — $11,250 at 1.125 is "
+      "€10,000; the amounts in the share's currency (200 / 3 = 66, the room 100, the cash 500)",
+      _sz["eur share"]["lines"][1:3] == ["Stop: 17.00 — 15% under 20.00.",
+                                         "Shares: 66 at most — about €1,320, 13.2% of the Broker account. The 2% decided "
+                                         "it; lost at the stop: 2.0% of the account."]
+      and _sz["eur share"]["figures"]["value"] == _SzD(10000) and _sz["eur share"]["figures"]["currency"] == "EUR",
+      _sz["eur share"])
 check("stop and size (0.16): the cash decides — $1,000 cash and 100 EFGH at the book's last price 140 ($15,000): the "
-      "rule 66, the room 60, the cash 1,000 / 50 = 20",
+      "rule 300 / 7.50 = 40, the room 60, the cash 1,000 / 50 = 20",
       _sz["cash"]["lines"][2] == "Shares: 20 at most — about $1,000, 6.7% of the Broker account. The cash decided it; "
-      "lost at the stop: 0.6% of the account." and _sz["cash"]["figures"]["value"] == _SzD(15000)
-      and _sz["cash"]["figures"]["cash"] == _SzD(1000), _sz["cash"])
-check("stop and size (0.16): already holding 30 ABCD — the room is (4,000 − 30 × 50) / 50 = 50 and the hold line says "
-      "so; holding 100 — no share fits, and no room is left",
+      "lost at the stop: 1.0% of the account." and _sz["cash"]["figures"]["value"] == _SzD(15000)
+      and _sz["cash"]["figures"]["cash"] == _SzD(1000) and _sz["cash"]["figures"]["by_rule"] == 40, _sz["cash"])
+check("stop and size (0.16): already holding 30 ABCD (the stop at 1%) — the room is (4,000 − 30 × 50) / 50 = 50 and the "
+      "hold line says so; holding 100 — no share fits, and no room is left",
       _sz["holding"]["lines"][2:4] == [
           "Shares: 50 at most — about $2,500, 12.5% of the Broker account. The 20% a name decided it; lost at the stop: "
-          "1.1% of the account.", "You hold 30 ABCD there already; the 20% leaves room for 50 more."]
+          "0.1% of the account.", "You hold 30 ABCD there already; the 20% leaves room for 50 more."]
       and _sz["holding past"]["lines"][2:4] == [
           "No share fits: the 20% a name leaves room for less than one share.",
           "You hold 100 ABCD there already; the 20% leaves no room for more."], (_sz["holding"], _sz["holding past"]))
@@ -33232,7 +33226,7 @@ _sz_book([_sz_dep(20000)])
 config.SIZE_NAME_PCT = 0.2
 _sz["zero name"] = _sz_w("ABCD", "50")
 config.SIZE_NAME_PCT = 20
-_sz_cache({"ABCD": (50.0, _SZ_L), "EFGH": (149.8, _SZ_L)})
+_sz_cache(dict(_SZ_P, EFGH=(149.8, _SZ_L)))
 _sz_book([_sz_dep(15000), _sz_buy("EFGH", 100, 149.8)])
 _sz["zero cash"] = _sz_w("ABCD", "50")
 check("stop and size (0.16): five other names held — no number, said in words; one of the five is this name — a "
@@ -33243,7 +33237,7 @@ check("stop and size (0.16): five other names held — no number, said in words;
       and _sz["five, one of them"]["lines"][3].startswith("You hold 1 ABCD there already")
       and _sz["three"]["lines"][2] == "Three positions are held in the Broker account: no number.",
       (_sz["five"], _sz["five, one of them"], _sz["three"]))
-check("stop and size (0.16): no share fits — each cap in its words (the 2% of $200 at a 4.50 stop; the 0.2% a name; "
+check("stop and size (0.16): no share fits — each cap in its words (the 2% of $200 at a 7.50 stop; the 0.2% a name; "
       "$20 cash), the figures 0",
       _sz["zero rule"]["lines"][2] == "No share fits: the 2% allows less than one share at this stop."
       and _sz["zero rule"]["figures"]["shares"] == 0
@@ -33253,45 +33247,41 @@ check("stop and size (0.16): no share fits — each cap in its words (the 2% of 
 
 _sz_cache(_SZ_P)
 _sz_book([_sz_dep(20000)])
-_sz["short"] = _sz_w("NEWB", "50")
-_sz["few"] = _sz_w("FEWR", "50")
-_sz["stale"] = _sz_w("OLDS", "50")
-_sz["edge"] = _sz_w("EDGE", "50")
-_sz["future"] = _sz_w("FUTR", "50")
-_sz["not in"] = _sz_w("ZZZZ", "10")
-_sz["failed row"] = _sz_w("FAIL", "10")
-_sz["huge"] = _sz_w("HUGE", "100")
-_sz["pence"] = _sz_w("PENN", "900")
+_sz["no currency"] = _sz_w("ZZZZ", "10")
+_sz_cache(_SZ_P)
+_sz["odd currency"] = _sz_w("ODDC", "5")
+_sz["pence"] = _sz_w("PENN", "900", quote="PENN.L")
 _sz["index"] = _sz_w("^ABCX", "100")
 _sz["tiny"] = _sz_w("TINY", "0.5123")
 _sz["no price"] = _sz_w("ABCD", None)
 _sz["no price, read"] = _sz_w("ABCD", None, read=True)
 _sz["test"] = _sz_w("ABCD", "50", price_line=_sz_bs.PRICE_HELD.format(came="03:12"), test=True)
+_sz_cache(_SZ_P)
 _sz["test no"] = _sz_w("ZZZZ", "1", test=True)
-check("stop and size (0.16): the store's history — 18 days: a block and 'The ATR rests on 18 days.'; 80: no such line; "
-      "10: no ATR, said; the last day 9 days back: refused, named; 7 days back: a block; a day after today: refused",
-      "The ATR rests on 18 days." in _sz["short"]["lines"] and _sz["short"]["figures"]["atr"] == _SzD(2)
-      and _sz["short"]["lines"][-1] == _SZ_LAST and not any("rests on" in x_ for x_ in _sz["name"]["lines"])
-      and _sz["few"]["text"] == _sz_no("FEWR", "the price store has 10 usable days of FEWR — the 14-day ATR needs 14")
-      and _sz["stale"]["text"] == _sz_no("OLDS", f"the price store's last day for OLDS is "
-                                                 f"{(_SZ_DAY0 - _al_td(days=9)):%b} {(_SZ_DAY0 - _al_td(days=9)).day}")
-      and _sz["edge"]["ok"] is True
-      and _sz["future"]["text"] == _sz_no("FUTR", f"the price store's last day for FUTR is "
-                                                  f"{(_SZ_DAY0 + _al_td(days=1)):%b} {(_SZ_DAY0 + _al_td(days=1)).day}, after today"),
-      {k_: _sz[k_]["text"] for k_ in ("short", "few", "stale", "edge", "future")})
-check("stop and size (0.16): not in the store (and a row whose status is not ok); 3 × the ATR over the price; a share "
-      "the store gives in pence; an index — each refused in one line, never a guess",
-      _sz["not in"]["text"] == _sz_no("ZZZZ", "ZZZZ is not in the price store")
-      and _sz["failed row"]["text"] == _sz_no("FAIL", "FAIL is not in the price store")
-      and _sz["huge"]["text"] == _sz_no("HUGE", "3 × the ATR is more than the price, so the stop would be at or under zero")
-      and _sz["pence"]["text"] == _sz_no("PENN", "the price store gives PENN in GBp, and the sums work only in a "
-                                                 "currency's main unit (a three-letter code)")
-      and _sz["index"]["text"] == _sz_no("^ABCX", "it is an index, not a share") and _sz["index"]["word"] == "not a share",
-      {k_: _sz[k_]["text"] for k_ in ("not in", "failed row", "huge", "pence", "index")})
-check("stop and size (0.16): a price under 1 — the entry, the ATR and the stop to four places (0.5123 − 3 × 0.0347 = "
-      "0.4082, 20.3% under)",
-      _sz["tiny"]["lines"][1] == f"Stop: 0.4082 — 3 × the 14-day ATR (0.0347, as of the close of {_SZ_LS}) under 0.5123; "
-      "20.3% under." and _sz["tiny"]["figures"]["stop"] == _SzD("0.4082"), _sz["tiny"]["lines"])
+_sz_cache(_SZ_P)
+_sz_k0 = _sz_bs._KNOBS
+_sz_bs._KNOBS = tuple(x_ if x_[0] != "SIZE_STOP_PCT" else ("SIZE_STOP_PCT", 15, 0.5, 100, False) for x_ in _sz_k0)
+config.SIZE_STOP_PCT = 100
+_sz["stop zero"] = _sz_w("ABCD", "50")
+_sz_bs._KNOBS = _sz_k0
+config.SIZE_STOP_PCT = 15
+check("stop and size (0.16): a name the house has no quote for (the feed does not answer), a quote with no currency's "
+      "code, a share the feed prices in pence, an index — each refused in one line, never a guess; the stop at or under "
+      "zero (only with the knob's range widened past 90): refused",
+      _sz["no currency"]["text"] == _sz_no("ZZZZ", "the house does not know which currency ZZZZ trades in (the price "
+                                                   "feed has nothing on it)")
+      and _sz["no currency"]["word"] == "the currency"
+      and _sz["odd currency"]["text"] == _sz_no("ODDC", "the house does not know which currency ODDC trades in (the "
+                                                        "price feed has nothing on it)")
+      and _sz["pence"]["text"] == _sz_no("PENN", "the price feed gives PENN in pence, and the sums work only in a "
+                                                 "currency's main unit")
+      and _sz["index"]["text"] == _sz_no("^ABCX", "it is an index, not a share") and _sz["index"]["word"] == "not a share"
+      and _sz["stop zero"]["text"] == _sz_no("ABCD", "the stop would be at or under zero"),
+      {k_: _sz[k_]["text"] for k_ in ("no currency", "odd currency", "pence", "index", "stop zero")})
+check("stop and size (0.16): a price under 1 — the entry and the stop to four places (0.5123 less 15% is 0.435455, shown "
+      "0.4355); the figures exact",
+      _sz["tiny"]["lines"][1] == "Stop: 0.4355 — 15% under 0.5123." and _sz["tiny"]["figures"]["stop"] == _SzD("0.435455"),
+      _sz["tiny"]["lines"])
 check("stop and size (0.16): no price — the alert's could not be read; on /read, the house has none; a test alert's "
       "block and refusal start '(test) ', the held price's line before the last",
       _sz["no price"]["text"] == _sz_no("ABCD", "the alert's price could not be read")
@@ -33358,11 +33348,6 @@ _sz["unnamed"] = _sz_w("ABCD", "50")
 config.SIZE_ACCOUNT = 5
 _sz["account knob"] = _sz_w("ABCD", "50")
 config.SIZE_ACCOUNT = "Broker"
-config.SIZE_PRICES_DIR = ""
-_sz["no store"] = _sz_w("ABCD", "50")
-config.SIZE_PRICES_DIR = str(_SZ_TMP / "nowhere")
-_sz["store gone"] = _sz_w("ABCD", "50")
-config.SIZE_PRICES_DIR = str(_SZ_STORE)
 (_al_pf.folder() / "book.json").write_bytes(b"{not a book")
 _sz["book"] = _sz_w("ABCD", "50")
 for f_ in _al_pf.folder().glob("book.broken-*.json"):
@@ -33377,14 +33362,10 @@ check("stop and size (0.16): the account — none of that name, hidden, a bank a
       and _sz["book"]["text"] == _sz_no("ABCD", "the book could not be read") and _sz["any case"]["ok"] is True,
       {k_: _sz[k_]["text"] for k_ in ("no account", "hidden", "bank", "empty", "book", "any case")})
 check("stop and size (0.16): SIZE_ACCOUNT empty (as shipped) — the block says plainly that no account is named; not a "
-      "name — said as the settings'; SIZE_PRICES_DIR empty (as shipped) — no store, said; a folder with no store — "
-      "could not be read",
+      "name — said as the settings'",
       _sz["unnamed"]["text"] == _sz_no("ABCD", "no account is named for the sums (SIZE_ACCOUNT in the settings is empty)")
-      and _sz["account knob"]["text"] == _sz_no("ABCD", "SIZE_ACCOUNT in the settings is not an account's name")
-      and _sz["no store"]["text"] == _sz_no("ABCD", "no price store is set (SIZE_PRICES_DIR in the settings is empty)")
-      and _sz["no store"]["word"] == "no price store"
-      and _sz["store gone"]["text"] == _sz_no("ABCD", "the price store could not be read"),
-      {k_: _sz[k_]["text"] for k_ in ("unnamed", "account knob", "no store", "store gone")})
+      and _sz["account knob"]["text"] == _sz_no("ABCD", "SIZE_ACCOUNT in the settings is not an account's name"),
+      {k_: _sz[k_]["text"] for k_ in ("unnamed", "account knob")})
 _sz_n0 = len(_AH_LOG)
 _sz_edges = []
 for _sz_v, _sz_ok in ((0.1, True), (5.0, True), (5, True), (0.09, False), (5.01, False), (True, False), ("2", False),
@@ -33396,107 +33377,66 @@ for _sz_v, _sz_ok in ((0.1, True), (5.0, True), (5, True), (0.09, False), (5.01,
 config.__dict__.pop("SIZE_RISK_PCT", None)
 _sz_absent = _sz_w("ABCD", "50")
 config.SIZE_RISK_PCT = 2.0
-for _sz_k, _sz_v in (("SIZE_ATR_DAYS", 14.5), ("SIZE_ATR_DAYS", 0), ("SIZE_ATR_MULT", 0), ("SIZE_NAME_PCT", 101),
-                     ("SIZE_MAX_POSITIONS", 0), ("SIZE_SHORT_DAYS", -1)):
+_sz_n1 = len(_AH_LOG)
+_sz_stop_edges = []
+for _sz_v, _sz_ok in ((0.5, True), (90, True), (90.0, True), (15, True), (0.49, False), (90.01, False), (0, False),
+                      (100, False), (True, False), ("15", False), (None, False), (float("nan"), False),
+                      (float("inf"), False), (-15, False)):
+    config.SIZE_STOP_PCT = _sz_v
+    _sz_g = _sz_w("ABCD", "50")
+    _sz_stop_edges.append(_sz_g["ok"] is _sz_ok and (_sz_ok or _sz_g["text"] == _sz_no(
+        "ABCD", "SIZE_STOP_PCT in the settings is not a number the sums can use")))
+config.__dict__.pop("SIZE_STOP_PCT", None)
+_sz["stop absent"] = _sz_w("ABCD", "50")
+config.SIZE_STOP_PCT = 15
+for _sz_k, _sz_v in (("SIZE_NAME_PCT", 101), ("SIZE_NAME_PCT", 0), ("SIZE_MAX_POSITIONS", 0),
+                     ("SIZE_MAX_POSITIONS", 2.5)):
     _sz_old = getattr(config, _sz_k)
     setattr(config, _sz_k, _sz_v)
     _sz_edges.append(_sz_w("ABCD", "50")["text"] == _sz_no("ABCD", f"{_sz_k} in the settings is not a number the sums can use"))
     setattr(config, _sz_k, _sz_old)
-config.SIZE_ATR_DAYS, config.SIZE_ATR_MULT = 3, 2.5
+config.SIZE_STOP_PCT = 2.5
 _sz["knobs words"] = _sz_w("ABCD", "50")
-config.SIZE_ATR_DAYS, config.SIZE_ATR_MULT = 14, 3
+config.SIZE_STOP_PCT = 15
 check("stop and size (0.16): the knobs' edges — SIZE_RISK_PCT from 0.1 to 5, anything else (a flag, a word, None, nan) "
       "no block, said in the refusal and once in the book's log; absent: its default (1%, the rule then decides: 200 / "
-      "4.50 = 44); each other number knob out of its range refused by its name; the words follow the knobs",
+      "7.50 = 26); each other number knob out of its range refused by its name; the words follow the knobs",
       all(_sz_edges) and sum("SIZE_RISK_PCT isn't a number" in x_ for x_ in _AH_LOG[_sz_n0:]) == 1
-      and _sz_absent["figures"]["shares"] == 44 and _sz_absent["figures"]["decided"] == "rule"
+      and _sz_absent["figures"]["shares"] == 26 and _sz_absent["figures"]["decided"] == "rule"
       and "The 1% decided it" in _sz_absent["lines"][2]
-      and _sz["knobs words"]["lines"][1].startswith("Stop: 46.25 — 2.5 × the 3-day ATR (1.50, "),
+      and _sz["knobs words"]["lines"][1] == "Stop: 48.75 — 2.5% under 50.00.",
       (_sz_edges, _AH_LOG[_sz_n0:], _sz_absent["lines"], _sz["knobs words"]["lines"]))
+check("stop and size (0.16): SIZE_STOP_PCT from 0.5 to 90 — below, above, 0, 100, a flag, a word, None, nan, inf, a "
+      "minus: no block, said in the refusal (the knob out of its range, no number) and once in the book's log; absent: "
+      "its default, 15%, the same block as set to 15",
+      all(_sz_stop_edges) and sum("SIZE_STOP_PCT isn't a number" in x_ for x_ in _AH_LOG[_sz_n1:]) == 1
+      and "from 0.5 to 90" in next((x_ for x_ in _AH_LOG[_sz_n1:] if "SIZE_STOP_PCT" in x_), "")
+      and _sz["stop absent"]["text"] == _sz["15"]["text"], (_sz_stop_edges, _AH_LOG[_sz_n1:]))
+
+# a keeper's older settings that still set the knobs no longer read (_SZ_GONE — any value, sane or not): ignored, no
+# word in the log, the same block
+_sz_n2 = len(_AH_LOG)
+for _sz_k, _sz_v in zip(_SZ_GONE, (str(_SZ_TMP / "nowhere"), 0, "x", -1)):
+    setattr(config, _sz_k, _sz_v)
+_sz["old knobs"] = _sz_w("ABCD", "50")
+for _sz_k in _SZ_GONE:
+    config.__dict__.pop(_sz_k, None)
+check("stop and size (0.16): older settings that still set the knobs no longer read — ignored: the same block, nothing "
+      "said in the book's log",
+      _sz["old knobs"]["text"] == _sz["15"]["text"] and _AH_LOG[_sz_n2:] == [], (_sz["old knobs"], _AH_LOG[_sz_n2:]))
 
 # float dust: three deposits a float adds to 22,499.999999999996 — the records say 22,500; NAME_PCT 100 so the rule
-# decides: 2% of 22,500 = 450, / 4.50 = exactly 100 shares (never 99)
+# decides: 2% of 22,500 = 450, / 7.50 = exactly 60 shares (never 59)
 _sz_book([_sz_dep(10247.9), _sz_dep(6969.48), _sz_dep(5282.62)])
 config.SIZE_NAME_PCT = 100
 _sz_dust_cash = _al_pf.replay_accounts(_al_pf.load("real")["records"])["a2"]["cash"]["USD"]
 _sz["dust"] = _sz_w("ABCD", "50")
 config.SIZE_NAME_PCT = 20
 check("stop and size (0.16): float dust — the replay's cash is 22,499.999999999996, the sums take the 22,500 the "
-      "records say: 450 / 4.50 = 100 shares exactly",
-      _sz_dust_cash != 22500 and _sz["dust"]["figures"]["value"] == _SzD(22500) and _sz["dust"]["figures"]["shares"] == 100
-      and _sz["dust"]["lines"][2].startswith("Shares: 100 at most — about $5,000, 22.2% of the Broker account. The 2% "
+      "records say: 450 / 7.50 = 60 shares exactly",
+      _sz_dust_cash != 22500 and _sz["dust"]["figures"]["value"] == _SzD(22500) and _sz["dust"]["figures"]["shares"] == 60
+      and _sz["dust"]["lines"][2].startswith("Shares: 60 at most — about $3,000, 13.3% of the Broker account. The 2% "
                                              "decided it"), (_sz_dust_cash, _sz["dust"]))
-
-# the ATR: Wilder's by hand (N = 3, rows with an empty or unreadable price skipped), and against a second computation
-_sz_hand = [("2026-01-01", "10", "8", "9"), ("2026-01-02", "11", "9", "10"), ("2026-01-03", "", "9", "10"),
-            ("2026-01-03", "12", "9", "11"), ("2026-01-04", "11", "10", "10.5"), ("2026-01-05", "x", "1", "1"),
-            ("2026-01-05", "14", "11", "13"), ("2026-01-06", "13", "12", "12")]
-(_SZ_STORE / "daily" / "HAND.csv").write_bytes(("date,open,high,low,close,volume\n" + "\n".join(
-    f"{a_},{d_},{b_},{c_},{d_},1" for a_, b_, c_, d_ in _sz_hand) + "\n").encode("utf-8"))
-_sz_bars = _sz_bs.bars({"file": "daily/HAND.csv"})
-_sz_a3 = _sz_bs.atr(_sz_bars, 3)
-
-
-def _sz_wilder(rows, n):
-    """Wilder's ATR in plain floats, written apart from booksize: the first bar's true range high − low, the seed the
-    plain average of the first n, then each next one moved 1/n of the way to the next true range."""
-    trs_, prev_ = [], None
-    for _d, h_, l_, c_ in rows:
-        h_, l_, c_ = float(h_), float(l_), float(c_)
-        trs_.append(h_ - l_ if prev_ is None else max(h_ - l_, abs(h_ - prev_), abs(l_ - prev_)))
-        prev_ = c_
-    if len(trs_) < n:
-        return None
-    a_ = sum(trs_[:n]) / n
-    for tr_ in trs_[n:]:
-        a_ += (tr_ - a_) / n
-    return a_
-
-
-import random as _sz_rand
-_sz_rng = _sz_rand.Random(20260113)
-_sz_series, _sz_px = [], 40.0
-for i_ in range(300):
-    _sz_px = max(1.0, _sz_px * (1 + _sz_rng.uniform(-0.04, 0.04)))
-    _sz_hi, _sz_lo = _sz_px * (1 + _sz_rng.uniform(0, 0.03)), _sz_px * (1 - _sz_rng.uniform(0, 0.03))
-    _sz_op = _sz_rng.uniform(_sz_lo, _sz_hi)
-    _sz_series.append(((_SZ_DAY0 - _al_td(days=300 - i_)).isoformat(), f"{_sz_hi:.4f}", f"{_sz_lo:.4f}", f"{_sz_op:.4f}"))
-(_SZ_STORE / "daily" / "RAND.csv").write_bytes(("date,open,high,low,close,volume,adj_close\n" + "\n".join(
-    f"{a_},{d_},{b_},{c_},{d_},1,{d_}" for a_, b_, c_, d_ in _sz_series) + "\n").encode("utf-8"))
-_sz_rb = _sz_bs.bars({"file": "daily/RAND.csv"})
-_sz_cmp = [(n_, float(_sz_bs.atr(_sz_rb, n_)), _sz_wilder(_sz_series, n_)) for n_ in (1, 2, 14, 20, 250, 300)]
-check("stop and size (0.16): Wilder's ATR by hand — the rows with an empty or unreadable price skipped (6 usable); TR 2, "
-      "2, 3, 1, 3.5, 1 → (2+2+3)/3 → … → 158/81 for N = 3, 1.8125 for N = 2; fewer rows than N: none; exactly N: the "
-      "plain average",
-      len(_sz_bars) == 6 and _sz_a3 is not None and abs(_sz_a3 - _SzD(158) / _SzD(81)) < _SzD("1e-25")
-      and _sz_bs.atr(_sz_bars, 2) == _SzD("1.8125") and _sz_bs.atr(_sz_bars, 7) is None
-      and abs(_sz_bs.atr(_sz_bars, 6) - _SzD("12.5") / 6) < _SzD("1e-25"), (_sz_bars, _sz_a3))
-check("stop and size (0.16): the ATR against a second computation, written apart, on 300 made-up days (N 1, 2, 14, 20, "
-      "250, 300): the same to a billionth; 301: none",
-      all(b_ is not None and abs(a_ - b_) <= 1e-9 * max(1.0, abs(b_)) for _n, a_, b_ in _sz_cmp)
-      and _sz_bs.atr(_sz_rb, 301) is None, _sz_cmp)
-
-# the store read tolerantly: a file named out of the store's folder, an index that is not one, none at all, a daily file
-# that is not text — "could not be read", never a crash
-_sz_idx = _SZ_STORE / "index.csv"
-_sz_good = _sz_idx.read_bytes()
-_sz_bad = []
-for _sz_raw in (_sz_good.replace(b"daily/ABCD.csv", b"../../../secret.csv"), b"garbage\x00\x01", None):
-    if _sz_raw is None:
-        _sz_idx.unlink()
-    else:
-        _sz_idx.write_bytes(_sz_raw)
-    _sz_bs._INDEX.update(sig=None)
-    _sz_bad.append(_sz_w("ABCD", "50")["text"])
-_sz_idx.write_bytes(_sz_good)
-_sz_bs._INDEX.update(sig=None)
-_sz_daily = (_SZ_STORE / "daily" / "ABCD.csv").read_bytes()
-(_SZ_STORE / "daily" / "ABCD.csv").write_bytes(b"\x00\x01\x02")
-_sz_bad.append(_sz_w("ABCD", "50")["text"])
-(_SZ_STORE / "daily" / "ABCD.csv").write_bytes(_sz_daily)
-check("stop and size (0.16): the store read tolerantly — a file named out of its folder, an index that is not one, "
-      "none, a daily file that is not text: 'the price store could not be read', never raised",
-      _sz_bad == [_sz_no("ABCD", "the price store could not be read")] * 4, _sz_bad)
 
 # the journal's fields; a fault in the sums
 _sz_jf = _sz_bs.journal_fields(_sz_w("ABCD", "50"))
@@ -33510,47 +33450,50 @@ _sz_bs.account = _sz_acc0
 check("stop and size (0.16): the journal's fields — that it went and the stop's inputs, never an amount of the account "
       "(no value, cash or share count); a refusal's — the reason word; a fault in the sums — the tripped refusal and one "
       "console line, never raised",
-      _sz_jf == {"what": "went", "why": "", "entry": "50", "atr": "1.5", "atr_days": 14, "asof": _SZ_L.isoformat(),
-                 "mult": "3", "stop": "45.5"}
-      and _sz_bs.journal_fields(_sz_w("ZZZZ", "1")) == {"what": "refused", "why": "not in the price store"}
+      _sz_jf == {"what": "went", "why": "", "entry": "50", "stop_pct": "15", "stop": "42.5"}
+      and _sz_bs.journal_fields(_sz_w("ZZZZ", "1")) == {"what": "refused", "why": "the currency"}
       and _sz["fault"]["text"] == _sz_no("ABCD", "the house tripped on the sums") and _sz["fault"]["word"] == "tripped"
       and _sz_buf.getvalue().count("stop-and-size sums tripped") == 1, (_sz_jf, _sz["fault"], _sz_buf.getvalue()))
 
-# /read's names: the book, the watch list, the store; a price as typed
+# /read's names: the book, the watch list, the book's own price feed (its cache first); a price as typed
 config.PORTFOLIO_ACCOUNTS = False
+_sz_cache(_SZ_P)
 _sz_book([_sz_dep(15000), _sz_buy("EFGH", 10, 140, )])
-_sz_r = {k_: _sz_bs.resolve(k_) for k_ in ("abcd", "NASDAQ:ABCD", "qrst.b", "QRST-B", "efgh", "ZZZZ", "", "<|x|>", "A" * 40)}
-check("stop and size (0.16): /read's names — held in the book first, then the store's (as its index spells the name, "
-      "the book's symbol for the price), EXCHANGE:SYMBOL, the other spelling of a class share; nowhere — none",
+_sz_r = {k_: _sz_bs.resolve(k_) for k_ in ("abcd", "NASDAQ:ABCD", "qrst.b", "QRST-B", "efgh", "", "<|x|>", "A" * 40,
+                                            "ZZZZ")}
+check("stop and size (0.16): /read's names — held in the book first; else a name the book's price feed knows, as the "
+      "feed spells it (EXCHANGE:SYMBOL as the book writes it, the other spelling of a class share); nowhere, or the "
+      "feed not answering — none",
       _sz_r["efgh"]["how"] == "held" and _sz_r["efgh"]["name"] == "EFGH"
-      and _sz_r["abcd"]["how"] == "store" and _sz_r["abcd"]["name"] == "ABCD" and _sz_r["abcd"]["quote"] == "ABCD"
-      and _sz_r["NASDAQ:ABCD"]["tv"] == "NASDAQ:ABCD" and _sz_r["qrst.b"]["name"] == "QRST.B"
-      and _sz_r["qrst.b"]["quote"] == "QRST-B" and _sz_r["QRST-B"]["name"] == "QRST.B"
+      and _sz_r["abcd"]["how"] == "feed" and _sz_r["abcd"]["name"] == "ABCD" and _sz_r["abcd"]["quote"] == "ABCD"
+      and _sz_r["NASDAQ:ABCD"]["name"] == "ABCD" and _sz_r["qrst.b"]["name"] == "QRST-B"
+      and _sz_r["qrst.b"]["quote"] == "QRST-B" and _sz_r["QRST-B"]["name"] == "QRST-B"
+      and "QRST.B" in _sz_r["qrst.b"]["forms"]
       and all(_sz_r[k_] is None for k_ in ("ZZZZ", "", "<|x|>", "A" * 40)), _sz_r)
+_sz_cache(_SZ_P)
 _sz_pa = [(r_, _sz_bs.price_arg(r_)) for r_ in ("12.5", "$12.50", "1,250.25", "0", "-3", "abc", "nan", "inf")]
 check("stop and size (0.16): a price as typed — 12.5, $12.50, 1,250.25 read; 0, a minus, a word, nan, inf not",
       [v_ for _r, v_ in _sz_pa] == [_SzD("12.5"), _SzD("12.50"), _SzD("1250.25"), None, None, None, None, None], _sz_pa)
 
-# the alert road with the block: the reading, its figures line, then the house's message — never the friend's words
-_SZ_ROAD_STORE = _SZ_TMP / "road"
-
-
+# the alert road with the block: the reading, its figures line, then the house's message — never the friend's words.
+# ABCD and EFGH come from the suite's feed; WXYZ (neither held nor watched) only from the book's cache, fresh by the
+# real clock, added to it as the road starts
 def _sz_road(**kw):
     b_, ph_ = _an_setup(night="", morning=False, ALERTS_HOLD_KINDS=kw.pop("hold", ()))
     config.PORTFOLIO_ACCOUNTS, config.PORTFOLIO_MONEY = False, False
     _sz_knobs(**dict(dict(SIZE_ACCOUNT="first", SIZE_RISK_PCT=1.0), **kw))
-    _sz_store({"ABCD": ("NASDAQ", _sz_rows(80, _SZ_L, "12.34", "0.40")), "EFGH": ("NYSE", _sz_rows(80, _SZ_L, "52", "1")),
-               "WXYZ": ("NYSE", _sz_rows(80, _SZ_L, "20", "0.5"))}, where=_SZ_ROAD_STORE)
+    _sz_cache({"WXYZ": (20.0, _SZ_L)}, add=True)
     _sz_bs._SAID.clear()
     _ah_at(12, 0)
     return b_, ph_
 
 
-# by hand: the book holds $9,000 and 100 ABCD at the feed's 12.34 — $10,234; 1% is 102.34, / 1.20 = 85; the 20% a name
-# leaves (2,046.80 − 1,234) / 12.34 = 65; the cash 729 — 65, the 20% decided; 65 × 12.34 = 802.10 (7.8%), 78 lost (0.8%)
+# by hand: the book holds $9,000 and 100 ABCD at the feed's 12.34 — $10,234; the stop 15% under 12.34 is 10.489 (shown
+# 10.49), 1.851 under; 1% is 102.34, / 1.851 = 55; the 20% a name leaves (2,046.80 − 1,234) / 12.34 = 65; the cash 729
+# — 55, the 1% decided; 55 × 12.34 = 678.70 (6.6%), 101.805 lost (1.0%)
 _SZ_ROAD = "\n".join([
-    _SZ_HEAD.format(n="ABCD"), f"Stop: 11.14 — 3 × the 14-day ATR (0.40, as of the close of {_SZ_LS}) under 12.34; 9.7% under.",
-    "Shares: 65 at most — about $802, 7.8% of the first account. The 20% a name decided it; lost at the stop: 0.8% of the "
+    _SZ_HEAD.format(n="ABCD"), "Stop: 10.49 — 15% under 12.34.",
+    "Shares: 55 at most — about $679, 6.6% of the first account. The 1% decided it; lost at the stop: 1.0% of the "
     "account.", "You hold 100 ABCD there already; the 20% leaves room for 65 more.", _SZ_LAST])
 _SZ_FIG = "(figures in the reading that are not from the book: $41.25 — check them)"
 
@@ -33589,18 +33532,18 @@ check("stop and size (0.16): SIZE_SHOW_FRIEND off — the friend's bell, history
       and _sz_bells["show"][0].endswith("\n" + _sz_fh + "\n" + _SZ_ROAD + "\n— end of the house's arithmetic —\n\n"
                                         + _sz_bells["off"][0].rpartition("\n\n")[2])
       and "an upper limit and not advice" in _sz_fh and f"{_al_K}'s own rules" in _sz_fh
-      and any("Shares: 65 at most" in x_ for x_ in _sz_show[2].sent),
+      and any("Shares: 55 at most" in x_ for x_ in _sz_show[2].sent),
       (_sz_bells["show"][0][-900:] if _sz_bells["show"] else None))
 _sz_jl = [e_ for e_ in _al_ba.entries() if e_.get("type") == "size"]
 _sz_ct = _al_ba.day_text(_AH_D0) or ""
 _sz_jraw = (_al_dir / "alerts.jsonl").read_bytes().decode("utf-8")
 check("stop and size (0.16): the journal's size line — that the block went, the stop's inputs, no amount of the "
       "account; the day's copy says only that it went with the reading, no figure",
-      len(_sz_jl) == 1 and _sz_jl[0]["what"] == "went" and _sz_jl[0]["entry"] == "12.34" and _sz_jl[0]["stop"] == "11.14"
-      and _sz_jl[0]["atr"] == "0.4" and not any(k_ in _sz_jl[0] for k_ in ("shares", "value", "cash", "cost", "text"))
-      and "Shares" not in _sz_jraw and "$802" not in _sz_jraw and "10234" not in _sz_jraw
+      len(_sz_jl) == 1 and _sz_jl[0]["what"] == "went" and _sz_jl[0]["entry"] == "12.34" and _sz_jl[0]["stop"] == "10.489"
+      and _sz_jl[0]["stop_pct"] == "15" and not any(k_ in _sz_jl[0] for k_ in ("shares", "value", "cash", "cost", "text"))
+      and "Shares" not in _sz_jraw and "$679" not in _sz_jraw and "10234" not in _sz_jraw
       and "  12:00 — the house's stop-and-size block went with the reading on ABCD" in _sz_ct
-      and "$802" not in _sz_ct and "65" not in _sz_ct.split("block went", 1)[1][:40], (_sz_jl, _sz_ct[-600:]))
+      and "$679" not in _sz_ct and "55" not in _sz_ct.split("block went", 1)[1][:40], (_sz_jl, _sz_ct[-600:]))
 
 _sz_t = _sz_alert(kind="TEST", sym="NYSE:EFGH", test="1",
                   script=[_al_words("This is a test. For: it came. Against: nothing. My view: the road works.")])
@@ -33722,7 +33665,8 @@ _al_poll(_sz_b)
 _sz_rk = _sz_ph.to_keeper(_sz_s0)
 check("stop and size (0.16): /read of a name nowhere, an index, no name, a price that is not one — one line each, no "
       "turn; /read wxyz 20.50 — the reading, then the block at the keeper's price, saying so",
-      _sz_rk[:4] == ["I don't know ZZZZ — it is not in the book, on the watch list or in the price store.",
+      _sz_rk[:4] == ["I don't know ZZZZ — it is not in the book or on the watch list, and the price feed has nothing on "
+                     "it.",
                      "/read is for shares; ^ABCX is an index.", _al_tg.Bridge._read_help(),
                      "(the price must be a number above zero — /read wxyz 12.50)"]
       and _sz_rk[4] == "WXYZ: for, against, my view." and _sz_rk[5].split("\n")[-2] == "The price is yours: 20.50."
@@ -33887,7 +33831,7 @@ _sz_where = {"visit": _al_json.dumps([t_.get("content") for t_ in _sz_on[0].hist
              "requests": "\n".join(_sz_on[2].sent), "names": _al_json.dumps(_sz_names1, ensure_ascii=False)}
 check("stop and size (0.16): privacy — the block's amount ('" + _sz_mark + "') and its share line are in none of the "
       "friend's visit, its requests (SIZE_SHOW_FRIEND off) or names.json",
-      _sz_mark == "about $802" and all(_sz_mark not in v_ and "Shares:" not in v_ and "65 at most" not in v_
+      _sz_mark == "about $679" and all(_sz_mark not in v_ and "Shares:" not in v_ and "55 at most" not in v_
                                        for v_ in _sz_where.values()), {k_: len(v_) for k_, v_ in _sz_where.items()})
 
 # privacy: a guest's turn after a block went (shown to the friend too) — nothing of it in the guest's request
@@ -33903,8 +33847,8 @@ _sz_cp = (_al_exp / "alerts" / f"{_AH_D0}.txt")
 _sz_cpt = _sz_cp.read_bytes().decode("utf-8") if _sz_cp.exists() else ""
 check("stop and size (0.16): privacy — after a block went (and stood in the friend's bell), a guest's turn sees none of "
       "it; the export's copy and the journal carry no figure of it",
-      len(_sz_br.sent) == 1 and "Shares:" not in _sz_br.sent[0] and "$802" not in _sz_br.sent[0]
-      and "house's arithmetic" not in _sz_br.sent[0] and "Shares" not in _sz_cpt and "$802" not in _sz_cpt
+      len(_sz_br.sent) == 1 and "Shares:" not in _sz_br.sent[0] and "$679" not in _sz_br.sent[0]
+      and "house's arithmetic" not in _sz_br.sent[0] and "Shares" not in _sz_cpt and "$679" not in _sz_cpt
       and "stop-and-size block went" in _sz_cpt
       and "Shares" not in (_al_dir / "alerts.jsonl").read_bytes().decode("utf-8"), (_sz_br.sent[:1], _sz_cpt[-400:]))
 
@@ -33915,7 +33859,7 @@ def _sz_script(variant):
     b_, ph_ = _sz_road()
     ph_.mid = 93000
     config.PORTFOLIO_ANALYST, config.PORTFOLIO_ANALYST_DIR = True, str(_SZ_TMP / "analyst")
-    for k_ in _SZ_KEYS:
+    for k_ in _SZ_KEYS + _SZ_GONE:
         config.__dict__.pop(k_, None)
     variant(config)
     said0_ = len(_AL_SAID)
@@ -33951,24 +33895,39 @@ _sz_id = {}
 for _sz_lab, _sz_var in (
         ("absent", lambda c_: None), ("off", lambda c_: setattr(c_, "SIZE_ON", False)),
         ("off, the rest set", lambda c_: [setattr(c_, k_, v_) for k_, v_ in (
-            ("SIZE_ON", False), ("SIZE_ACCOUNT", "first"), ("SIZE_PRICES_DIR", str(_SZ_ROAD_STORE)), ("SIZE_RISK_PCT", 2.0),
+            ("SIZE_ON", False), ("SIZE_ACCOUNT", "first"), ("SIZE_STOP_PCT", 8), ("SIZE_RISK_PCT", 2.0),
             ("SIZE_CORE", ("ABCD",)), ("SIZE_SHOW_FRIEND", True))]),
         ("None", lambda c_: setattr(c_, "SIZE_ON", None)),
-        ("on", lambda c_: _sz_knobs(SIZE_ACCOUNT="first", SIZE_RISK_PCT=1.0, SIZE_PRICES_DIR=str(_SZ_ROAD_STORE)))):
+        ("off, older knobs set", lambda c_: [setattr(c_, k_, v_) for k_, v_ in zip(
+            ("SIZE_ON",) + _SZ_GONE, (False, str(_SZ_TMP / "nowhere"), 1, 2, 7))]),
+        ("on", lambda c_: _sz_knobs(SIZE_ACCOUNT="first", SIZE_RISK_PCT=1.0)),
+        ("on, older knobs set", lambda c_: [_sz_knobs(SIZE_ACCOUNT="first", SIZE_RISK_PCT=1.0)] + [
+            setattr(c_, k_, v_) for k_, v_ in zip(_SZ_GONE, (str(_SZ_TMP / "nowhere"), 0, "x", -1))])):
     _sz_id[_sz_lab] = _sz_script(_sz_var)
+for k_ in _SZ_GONE:
+    config.__dict__.pop(k_, None)
 if _sz_since is _AL_MISSING:
     config.__dict__.pop("SINCE_LINE", None)
 else:
     config.SINCE_LINE = _sz_since
 _sz_diff = {k_: [f_ for f_ in _sz_id["absent"] if _sz_id[k_][f_] != _sz_id["absent"][f_]] for k_ in _sz_id}
+
+
+def _sz_masked(v_):
+    """A field with the clock's long numbers (a /read's id, a time) masked: two runs of the same script made apart."""
+    return _al_re.sub(r"\d{6,}(\.\d+)?", "#", _al_json.dumps(v_, ensure_ascii=False, sort_keys=True, default=str))
+
+
+_sz_on_older = [f_ for f_ in _sz_id["on"] if _sz_masked(_sz_id["on"][f_]) != _sz_masked(_sz_id["on, older knobs set"][f_])]
 _sz_kpa = [a_["text"] for m_, a_ in _sz_id["absent"]["calls"] if m_ == "sendMessage" and a_.get("chat_id") == 777]
-check("stop and size (0.16): off, absent, off with every other knob set, None — the same scripted alerts and messages "
-      "(/read and /core go to the friend as before) give the same calls to Telegram with every argument, journal, visit, "
-      "requests, /alerts, copies, names.json, files and console, byte for byte; on, they differ",
-      all(not v_ for k_, v_ in _sz_diff.items() if k_ != "on") and _sz_diff["on"]
+check("stop and size (0.16): off, absent, off with every other knob set, None, off with the older knobs set — the same "
+      "scripted alerts and messages (/read and /core go to the friend as before) give the same calls to Telegram with "
+      "every argument, journal, visit, requests, /alerts, copies, names.json, files and console, byte for byte; on, they "
+      "differ; on with the older knobs set — the same as on without them",
+      all(not v_ for k_, v_ in _sz_diff.items() if not k_.startswith("on")) and _sz_diff["on"] and not _sz_on_older
       and len(_sz_id["absent"]["requests"]) == 7 and "Answer 1: for, against, my view." in _sz_kpa
       and "size.json" not in _sz_id["absent"]["files"] and "size-asks.json" not in _sz_id["absent"]["files"],
-      (_sz_diff, _sz_kpa))
+      (_sz_diff, _sz_on_older, _sz_kpa))
 
 
 def _sz_plain(calls):
@@ -34032,22 +33991,58 @@ _sz_new = (Path(config.ROOT) / "engine" / "booksize.py").read_text(encoding="utf
     + "\n".join(str(_al_panel._HELP.get(k_)) for k_ in _SZ_KEYS)
 _sz_readme = (Path(config.ROOT) / "README.md").read_text(encoding="utf-8")
 _sz_changes = (Path(config.ROOT) / "CHANGELOG.md").read_text(encoding="utf-8")
-check("stop and size (0.16): the knobs ship off or empty (SIZE_ON False, SIZE_ACCOUNT \"\", SIZE_PRICES_DIR \"\", "
-      "SIZE_RISK_PCT 1.0, SIZE_CORE (), SIZE_SHOW_FRIEND False), on the panel right after the ALERTS_ ones with help; "
-      "README and CHANGELOG say what it is, that it is not advice, and the store's format; the new code and words name "
-      "no one, carry no date and no gendered pronoun",
+check("stop and size (0.16): the knobs ship off or empty (SIZE_ON False, SIZE_ACCOUNT \"\", SIZE_RISK_PCT 1.0, "
+      "SIZE_STOP_PCT 15, SIZE_CORE (), SIZE_SHOW_FRIEND False), on the panel right after the ALERTS_ ones with help (the "
+      "stop's beside the risk's); none of the older knobs in the settings or on the panel; README and CHANGELOG say what "
+      "it is, that it is not advice, and the stop's knob; the new code and words name no one, carry no date and no "
+      "gendered pronoun",
       all(_SZ_DEFAULTS[k_] == v_ for k_, v_ in (
-          ("SIZE_ON", False), ("SIZE_ACCOUNT", ""), ("SIZE_PRICES_DIR", ""), ("SIZE_RISK_PCT", 1.0), ("SIZE_ATR_MULT", 3),
-          ("SIZE_ATR_DAYS", 14), ("SIZE_NAME_PCT", 20), ("SIZE_MAX_POSITIONS", 5), ("SIZE_SHORT_DAYS", 60),
-          ("SIZE_CORE", ()), ("SIZE_SHOW_FRIEND", False)))
+          ("SIZE_ON", False), ("SIZE_ACCOUNT", ""), ("SIZE_RISK_PCT", 1.0), ("SIZE_STOP_PCT", 15), ("SIZE_NAME_PCT", 20),
+          ("SIZE_MAX_POSITIONS", 5), ("SIZE_CORE", ()), ("SIZE_SHOW_FRIEND", False)))
       and _al_panel.TABS["Their days"][_al_panel.TABS["Their days"].index("ALERTS_MORNING_LINE") + 1:][:len(_SZ_KEYS)]
       == list(_SZ_KEYS) and all(_al_panel._HELP.get(k_) for k_ in _SZ_KEYS)
-      and "not advice" in _al_panel._HELP.get("SIZE_ON", "")
-      and "SIZE_PRICES_DIR" in _sz_readme and "index.csv" in _sz_readme and "/read" in _sz_readme and "/core" in _sz_readme
-      and "not advice" in _sz_readme and "SIZE_ON" in _sz_changes
+      and _al_panel.TABS["Their days"].index("SIZE_STOP_PCT") == _al_panel.TABS["Their days"].index("SIZE_RISK_PCT") + 1
+      and "15" in _al_panel._HELP["SIZE_STOP_PCT"] and "not advice" in _al_panel._HELP.get("SIZE_ON", "")
+      and not any(k_ in _al_cfg or k_ in _al_panel._HELP or k_ in str(_al_panel.TABS) for k_ in _SZ_GONE)
+      and "SIZE_STOP_PCT" in _sz_readme and "/read" in _sz_readme and "/core" in _sz_readme
+      and "not advice" in _sz_readme and "SIZE_ON" in _sz_changes and "`SIZE_STOP_PCT` 15" in _sz_changes
+      and not any(k_ in _sz_readme or k_ in _sz_changes for k_ in _SZ_GONE)
       and not _al_re.search(r"\b(she|her|hers|he|his|him)\b", _sz_new, _al_re.I)
       and not _al_re.search(r"\(1[012]-\d\d|\breview\b|\b20\d\d-\d\d-\d\d\b", _sz_new),
       _al_re.findall(r".{30}\b(?:she|her|hers|he|his|him)\b.{30}", _sz_new, _al_re.I)[:4])
+
+# the scrub: no word of any other way to set the stop — not in the engine's files, the README, the CHANGELOG or the
+# panel's help
+_sz_scrub = {p_.relative_to(Path(config.ROOT)).as_posix(): p_.read_bytes().decode("utf-8", "ignore")
+             for p_ in sorted((Path(config.ROOT) / "engine").rglob("*"))
+             if p_.is_file() and "__pycache__" not in p_.parts}
+_sz_scrub["README.md"] = _sz_readme
+_sz_scrub["CHANGELOG.md"] = _sz_changes
+_sz_scrub["the panel's help"] = "\n".join(str(v_) for v_ in _al_panel._HELP.values())
+_SZ_SCRUB_RE = _al_re.compile(r"\b(?:ATRs?|Wilder(?:'s)?|true ranges?|average daily ranges?)\b", _al_re.I)
+_sz_scrub_hits = {k_: _SZ_SCRUB_RE.findall(v_)[:3] for k_, v_ in _sz_scrub.items() if _SZ_SCRUB_RE.search(v_)}
+check("stop and size (0.16): the scrub — the words ATR, Wilder, true range, average daily range appear nowhere in "
+      "engine/, README.md, CHANGELOG.md or the panel's help",
+      len(_sz_scrub) > 50 and "engine/booksize.py" in _sz_scrub and not _sz_scrub_hits, _sz_scrub_hits)
+
+# older settings on the panel: a config.py that still sets the knobs no longer read lists them under Advanced (no help,
+# on no tab of their own), and the page's data is still made whole
+_sz_old_cfg = _al_cfg.replace("SIZE_SHOW_FRIEND = False\n", "SIZE_SHOW_FRIEND = False\n" + "".join(
+    f"{k_} = {i_}\n" for i_, k_ in enumerate(_SZ_GONE)), 1)
+import knobs as _sz_knobs_mod
+try:
+    _sz_old_tabs = _al_panel.tabs(_sz_knobs_mod.read(_sz_old_cfg))
+    _sz_old_json = _al_json.dumps(_sz_old_tabs, default=str)
+except Exception as e_:  # noqa: BLE001
+    _sz_old_tabs, _sz_old_json = {}, f"{type(e_).__name__}: {e_}"
+_sz_old_adv = [k_["name"] for k_ in _sz_old_tabs.get("Advanced", [])]
+check("stop and size (0.16): a config.py with the older knobs still in it — the panel lists them under Advanced, with "
+      "no help, on no other tab; the page's data is made whole",
+      _sz_old_cfg != _al_cfg and all(k_ in _sz_old_adv for k_ in _SZ_GONE)
+      and all(k_["help"] == "" for k_ in _sz_old_tabs.get("Advanced", []) if k_["name"] in _SZ_GONE)
+      and not any(k_["name"] in _SZ_GONE for t_, ks_ in _sz_old_tabs.items() if t_ != "Advanced" for k_ in ks_)
+      and [k_["name"] for k_ in _sz_old_tabs.get("Their days", []) if k_["name"].startswith("SIZE_")] == list(_SZ_KEYS)
+      and _sz_old_json.startswith("{"), (_sz_old_adv[-8:], _sz_old_json[:200]))
 
 # 16. ALERTS_SESSION_PAGES — the trading session's company page where the house has no page of the analyst's: it stands
 # in the analyst's page's place on an alert's bell and on a /read's, under its own head, and the keeper is told after
@@ -34633,7 +34628,6 @@ ollama_client.chat = _AlBrain([])
 _AH_WAKE[0] = False
 _sz_bs.time = _al_time
 _sz_bs._SAID.clear()
-_sz_bs._INDEX.update(sig=None, rows=None, path=None)
 _al_sh.rmtree(_SZ_TMP, ignore_errors=True)
 for k_, v_ in _sz_saved.items():
     if v_ is _AL_MISSING:

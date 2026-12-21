@@ -1,29 +1,24 @@
 """The stop-and-size block (SIZE_ON) — the keeper's own rules worked out from the book, never advice.
 
 After the friend's reading on an alert, and after a reading the keeper asks for with /read NAME [price], the house sends
-the keeper one message of its own: the stop SIZE_ATR_MULT × the SIZE_ATR_DAYS-day ATR under the price, and the shares
-that lose at most SIZE_RISK_PCT% of the SIZE_ACCOUNT account at that stop — never more than SIZE_NAME_PCT% of the
-account in one name nor more than its cash, and no number when SIZE_MAX_POSITIONS other names are held. An upper limit,
-not a suggestion: the sums are the house's, never the friend's. Names in the core list (SIZE_CORE, or the phone's /core
-list) get no block. A name asked about with /read goes to the front of the analyst's research for the coming night
-(names.json's "research_next").
+the keeper one message of its own: the stop SIZE_STOP_PCT% under the price, and the shares that lose at most
+SIZE_RISK_PCT% of the SIZE_ACCOUNT account at that stop — never more than SIZE_NAME_PCT% of the account in one name nor
+more than its cash, and no number when SIZE_MAX_POSITIONS other names are held. An upper limit, not a suggestion: the
+sums are the house's, never the friend's. Names in the core list (SIZE_CORE, or the phone's /core list) get no block. A
+name asked about with /read goes to the front of the analyst's research for the coming night (names.json's
+"research_next").
 
-The sums (work()) are pure arithmetic on what is on this computer:
-- the ATR: Wilder's (the first bar's true range its high − low, the seed the plain average of the first N true ranges,
-  then (prev × (N − 1) + TR) / N), from the keeper's own price store in SIZE_PRICES_DIR (index.csv and
-  daily/<FILE>.csv, read only, tolerant), as of the file's last row;
-- the stop: the entry less SIZE_ATR_MULT × the ATR;
+The sums (work()) are pure arithmetic on what the book has:
+- the entry: the alert's price, the price typed with /read, else the last price the book has for the name
+  (portfolio.quote and price_of, as the Book values a holding);
+- the share's currency: the book's own quote of the name (portfolio.quote; its cache first);
+- the stop: the entry less SIZE_STOP_PCT% of it — entry × (1 − SIZE_STOP_PCT / 100);
 - the account's value: its cash in every currency and its shares at the last price the book has (portfolio.quote and
   price_of, as the Book values them), in the share's currency at the book's own rates (portfolio.rate);
-- shares by the rule: floor(SIZE_RISK_PCT% of the value / (MULT × ATR)), lowered by the room SIZE_NAME_PCT% of the
-  account leaves for the name, then by the cash.
+- shares by the rule: floor(SIZE_RISK_PCT% of the value / (the entry − the stop)), lowered by the room SIZE_NAME_PCT%
+  of the account leaves for the name, then by the cash.
 Every amount is a Decimal; floors are floors; figures are rounded only where they are shown. A refusal is one line,
 never a guess. Buy side only.
-
-The price store (SIZE_PRICES_DIR; the engine never fills it):
-  index.csv          columns symbol (EXCHANGE:SYMBOL or SYMBOL), source_symbol (the symbol as the book writes it),
-                     file (daily/<FILE>.csv), currency (a three-letter code), status ("ok" — any other row is not used)
-  daily/<FILE>.csv   columns date (YYYY-MM-DD), open, high, low, close, volume[, adj_close] — one row a finished day
 
 size.json (memory/portfolio/, written under the book's lock, temp + rename): "core" — the phone's list of core names
 (once set, it wins over SIZE_CORE). size-asks.json: the names asked with /read (the research queue). A file that can't
@@ -31,8 +26,6 @@ be read is set aside as <name>.broken-<stamp>.json and said, never written over.
 """
 from __future__ import annotations
 
-import csv
-import io
 import json
 import math
 import os
@@ -42,7 +35,6 @@ import time
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from fractions import Fraction
-from pathlib import Path
 
 import config
 import portfolio as pf
@@ -50,10 +42,8 @@ import portfolio as pf
 SIZE_FILE = "size.json"       # the phone's core list
 ASKS_FILE = "size-asks.json"  # the names asked with /read: the analyst's research queue
 NOTICE_FILE = "size.notice.json"  # a damaged core list's notice, kept until it is said (across a restart)
-STORE_STALE_DAYS = 7      # the store's last day more than this many calendar days before today: no block
 ASK_DAYS = 3              # an ask stays at the front of the research queue this long, or until its page is written
 ALERT_DAYS = 5            # the alerts on the name shown in the /read bell: this many days back
-STORE_MAX_BYTES = 32 * 1024 * 1024
 ASKS_KEPT = 20
 READ_ID = "read:"         # a /read's journal id: never an alert's ("<chat>:<message>", both whole numbers)
 PRICE_OLD_DAYS = 4        # a price older than this many calendar days: no block
@@ -75,13 +65,12 @@ def _keeper() -> str:
 
 # ---- the words the keeper reads ----------------------------------------------------------------------------------------
 HEAD = "The house's arithmetic for {name} — your own rules worked out; an upper limit, not a suggestion."
-STOP = "Stop: {stop} — {mult} × the {days}-day ATR ({atr}, as of the close of {asof}) under {entry}; {pct}% under."
+STOP = "Stop: {stop} — {pct}% under {entry}."
 SHARES = "Shares: {n} at most — about {cost}, {share}% of the {acct} account. {decided}; lost at the stop: {lost}% of the account."
 DECIDED = {"rule": "The {risk}% decided it", "name": "The {name_pct}% a name decided it", "cash": "The cash decided it"}
 FILLED = "A stop can be filled worse than its price."
 HOLD = "You hold {qty} {name} there already; the {name_pct}% leaves room for {more} more."
 HOLD_NONE = "You hold {qty} {name} there already; the {name_pct}% leaves no room for more."
-SHORT = "The ATR rests on {n} days."
 FIVE = "{N} positions are held in the {acct} account: no number."
 NONE_FITS = "No share fits: {why}."
 NONE_WHY = {"rule": "the {risk}% allows less than one share at this stop",
@@ -103,20 +92,15 @@ WHY = {
     "knob": ("{knob} in the settings is not a number the sums can use", "the settings"),
     "account_knob": ("SIZE_ACCOUNT in the settings is not an account's name", "the settings"),
     "unnamed": ("no account is named for the sums (SIZE_ACCOUNT in the settings is empty)", "no account named"),
-    "no_store": ("no price store is set (SIZE_PRICES_DIR in the settings is empty)", "no price store"),
-    "store": ("{name} is not in the price store", "not in the price store"),
-    "store_bad": ("the price store could not be read", "the price store could not be read"),
-    "stale": ("the price store's last day for {name} is {last}", "old prices"),
-    "future": ("the price store's last day for {name} is {last}, after today", "the store's dates"),
     "split": ("a split of {sym} is not yet in the book — open /book once, then ask again", "a split not in the book"),
     "price_old": ("the last price of {sym} the house has is from {day}", "an old price"),
     "rate_old": ("the {rate_word} rate the house has is from {day}", "an old rate"),
     "not_share": ("it is {what}, not a share", "not a share"),
-    "few": ("the price store has {n_days} of {name} — the {days}-day ATR needs {need}", "too few days"),
-    "currency": ("the price store gives {name} in {cur}, and the sums work only in a currency's main unit (a three-letter "
-                 "code)", "the currency"),
+    "currency": ("the price feed gives {name} in {minor}, and the sums work only in a currency's main unit", "the currency"),
+    "no_currency": ("the house does not know which currency {name} trades in (the price feed has nothing on it)",
+                    "the currency"),
     "no_price": ("{what}", "no price"),
-    "stop_zero": ("{mult} × the ATR is more than the price, so the stop would be at or under zero", "the stop at zero"),
+    "stop_zero": ("the stop would be at or under zero", "the stop at zero"),
     "no_account": ("the book has no account called {acct}", "no such account"),
     "hidden": ("the {acct} account is hidden in the book", "the account is hidden"),
     "bank": ("{acct} is a bank account in the book, not a broker one", "a bank account"),
@@ -182,20 +166,18 @@ def show_friend() -> bool:
 # ---- the knobs -------------------------------------------------------------------------------------------------------
 _KNOBS = (  # name, default, lowest, highest, whole number
     ("SIZE_RISK_PCT", 1.0, 0.1, 5.0, False),
-    ("SIZE_ATR_MULT", 3, 0.1, 20, False),
-    ("SIZE_ATR_DAYS", 14, 1, 250, True),
+    ("SIZE_STOP_PCT", 15, 0.5, 90, False),
     ("SIZE_NAME_PCT", 20, 0.1, 100, False),
     ("SIZE_MAX_POSITIONS", 5, 1, 100, True),
-    ("SIZE_SHORT_DAYS", 60, 0, 100000, True),
 )
 
 
 def knobs() -> dict | str:
-    """The sums' settings as Decimals ({"risk", "mult", "days", "name_pct", "max_pos", "short", "acct"}), or the name of
+    """The sums' settings as Decimals ({"risk", "stop_pct", "name_pct", "max_pos", "acct"}), or the name of
     the first one that can't be used (said once in the book's log). An empty SIZE_ACCOUNT is "" in "acct" (no account
     named: said in the refusal, not in the log — it is how the knob ships)."""
     out: dict = {}
-    keys = ("risk", "mult", "days", "name_pct", "max_pos", "short")
+    keys = ("risk", "stop_pct", "name_pct", "max_pos")
     for (name, default, lo, hi, whole), key in zip(_KNOBS, keys):
         v = getattr(config, name, default)
         ok = isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(float(v)) and lo <= v <= hi \
@@ -451,128 +433,13 @@ def research_next() -> str | None:
         return None
 
 
-# ---- the price store -------------------------------------------------------------------------------------------------
-_PLAIN_FILE = re.compile(r"[A-Za-z0-9._^=-]{1,40}", re.ASCII)
-_INDEX: dict = {"sig": None, "rows": None, "path": None}
-
-
-class StoreBad(Exception):
-    """The price store could not be read."""
-
-
-class NoStore(StoreBad):
-    """No price store is set (SIZE_PRICES_DIR empty)."""
-
-
-def store_dir() -> Path | None:
-    raw = getattr(config, "SIZE_PRICES_DIR", "")
-    raw = str(raw or "").strip() if isinstance(raw, (str, os.PathLike)) else ""
-    return Path(raw) if raw else None
-
-
-def _read_small(p: Path, cap: int) -> str:
-    st = os.lstat(p)
-    if not stat.S_ISREG(st.st_mode):
-        raise OSError("not a regular file")
-    if st.st_size > cap:
-        raise OSError("too large")
-    with open(p, "rb") as fh:
-        data = fh.read(cap + 1)
-    if b"\x00" in data:
-        raise OSError("not text")
-    return data.decode("utf-8-sig")
-
-
-def store_index() -> list[dict]:
-    """index.csv's rows ({column: value}); NoStore with no folder set, StoreBad when it can't be read. Read again only
-    when it changed."""
-    d = store_dir()
-    if d is None:
-        raise NoStore("no folder")
-    p = d / "index.csv"
-    try:
-        st = os.lstat(p)
-        sig = (st.st_size, st.st_mtime_ns)
-        if sig == _INDEX["sig"] and str(p) == _INDEX["path"] and _INDEX["rows"] is not None:
-            return _INDEX["rows"]
-        text = _read_small(p, STORE_MAX_BYTES)
-        rows = list(csv.DictReader(io.StringIO(text)))
-    except (OSError, UnicodeDecodeError, csv.Error) as e:
-        raise StoreBad(type(e).__name__) from None
-    if not rows or not {"symbol", "source_symbol", "file", "status"} <= set(rows[0].keys()):
-        raise StoreBad("not the store's index")
-    _INDEX.update(sig=sig, rows=rows, path=str(p))
-    return rows
-
-
-def store_row(forms, tv: str = "") -> dict | None:
-    """The store's row for a name: EXCHANGE:SYMBOL against "symbol" first, then any of its forms against "source_symbol"
-    or the symbol part of "symbol", case-blind. Only a row whose status is "ok". StoreBad when unreadable."""
-    rows = store_index()
-    want = {str(f).upper() for f in forms if f}
-    hit = None
-    if tv:
-        hit = next((r for r in rows if str(r.get("symbol") or "").strip().upper() == tv.upper()), None)
-    if hit is None:
-        hit = next((r for r in rows if str(r.get("source_symbol") or "").strip().upper() in want
-                    or str(r.get("symbol") or "").strip().upper().rpartition(":")[2] in want), None)
-    if hit is None or str(hit.get("status") or "").strip() != "ok":
-        return None
-    return hit
-
-
+# ---- numbers ---------------------------------------------------------------------------------------------------------
 def _dec(s) -> Decimal | None:
     try:
         v = Decimal(str(s).strip())
     except (InvalidOperation, ValueError):
         return None
     return v if v.is_finite() and v > 0 else None
-
-
-def bars(row: dict) -> list[tuple[date, Decimal, Decimal, Decimal]]:
-    """The name's daily file as (date, high, low, close), in date order; a row with an empty or unreadable price (or
-    date) is skipped, a second row of the same day too. StoreBad when the file can't be read."""
-    d = store_dir()
-    f = str(row.get("file") or "").strip().replace("\\", "/")
-    head, _, name = f.partition("/")
-    if d is None or head != "daily" or not name.lower().endswith(".csv") or not _PLAIN_FILE.fullmatch(name[:-4]):
-        raise StoreBad("the index names no daily file")
-    try:
-        text = _read_small(d / "daily" / name, STORE_MAX_BYTES)
-        rd = csv.DictReader(io.StringIO(text))
-        out: dict = {}
-        for r in rd:
-            try:
-                day = date.fromisoformat(str(r.get("date") or "").strip())
-            except ValueError:
-                continue
-            h, lo, c = _dec(r.get("high")), _dec(r.get("low")), _dec(r.get("close"))
-            if h is None or lo is None or c is None or day in out:
-                continue
-            out[day] = (day, h, lo, c)
-    except (OSError, UnicodeDecodeError, csv.Error) as e:
-        raise StoreBad(type(e).__name__) from None
-    return [out[k] for k in sorted(out)]
-
-
-def atr(rows: list, n: int) -> Decimal | None:
-    """Wilder's average true range of n days as of the last row: the first row's true range is its high − low; every
-    later one the largest of high − low, |high − the close before|, |low − the close before|; the first value is the
-    plain average of the first n true ranges (rows 0..n−1), then (prev × (n − 1) + TR) / n. None with fewer than n
-    rows."""
-    if n < 1 or len(rows) < n:
-        return None
-    with localcontext() as ctx:
-        ctx.prec = 40
-        trs = [rows[0][1] - rows[0][2]]
-        for i in range(1, len(rows)):
-            _d, h, lo, _c = rows[i]
-            pc = rows[i - 1][3]
-            trs.append(max(h - lo, abs(h - pc), abs(lo - pc)))
-        a = sum(trs[:n], Decimal(0)) / n
-        for tr in trs[n:]:
-            a = (a * (n - 1) + tr) / n
-        return +a
 
 
 # ---- the book: the account -------------------------------------------------------------------------------------------
@@ -727,17 +594,12 @@ def _q(v: Decimal, places: str = "0.01") -> Decimal:
 
 
 def price_said(v: Decimal, entry: Decimal | None = None) -> str:
-    """A price as shown (display only): to the cent; when the entry price is under 1, to four places — the entry, the
-    ATR and the stop alike, so the block can be redone by hand."""
+    """A price as shown (display only): to the cent; when the entry price is under 1, to four places — the entry and
+    the stop alike."""
     ref = v if entry is None else entry
     if abs(ref) < 1:
         return f"{_q(v, '0.0001'):,.4f}"
     return f"{_q(v):,.2f}"
-
-
-def days_said(n: int) -> str:
-    """"1 usable day", "18 usable days"."""
-    return f"{n} usable day" + ("" if n == 1 else "s")
 
 
 def share_kind(name: str) -> str:
@@ -802,13 +664,30 @@ def price_arg(raw) -> Decimal | None:
     return d if d is not None else _dec(repr(v))
 
 
-def work(name: str, entry, *, forms=None, tv: str = "", price_line: str = "", test: bool = False,
+def share_currency(sym: str) -> tuple[str, str, dict]:
+    """The currency a name trades in, from the book's own quote of it (portfolio.quote: its cache first, then the
+    feed): (the code, "", {}) — or ("", the refusal's reason, its fields) when the house does not know it, or when the
+    feed prices it in a currency's small unit (pence, agorot: the sums work only in a main unit)."""
+    q = pf.quote(sym, until=time.time() + pf.LOOK_BUDGET_S) if sym else {"ok": False}
+    if not q.get("ok"):
+        return "", "no_currency", {}
+    if q.get("minor"):
+        return "", "currency", {"minor": str(q["minor"])}
+    cur = str(q.get("currency") or "")
+    if not _CODE.fullmatch(cur):
+        return "", "no_currency", {}
+    return cur, "", {}
+
+
+def work(name: str, entry, *, forms=None, quote: str = "", price_line: str = "", test: bool = False,
          read: bool = False, entry_old: str = "") -> dict:
-    """The block for one name at one entry price: {"ok", "why", "word", "text", "lines", "figures"}. The figures are
-    exact Decimals (the tests read them). A core name: {"ok": False, "why": "core", "text": ""} on an alert (nothing at
-    all), the core line on /read. Never raises: a fault is the "tripped" refusal."""
+    """The block for one name at one entry price: {"ok", "why", "word", "text", "lines", "figures"}. quote: the symbol
+    the book asks prices for (the name when empty) — the share's currency comes from it. The figures are exact
+    Decimals (the tests read them). A core name: {"ok": False, "why": "core", "text": ""} on an alert (nothing at all),
+    the core line on /read. Never raises: a fault is the "tripped" refusal."""
     try:
-        return _work(name, entry, forms=forms, tv=tv, price_line=price_line, test=test, read=read, entry_old=entry_old)
+        return _work(name, entry, forms=forms, quote=quote, price_line=price_line, test=test, read=read,
+                     entry_old=entry_old)
     except Exception as e:  # noqa: BLE001
         try:
             print(f"  (the house's stop-and-size sums tripped — {type(e).__name__}: {e})", flush=True)
@@ -817,7 +696,7 @@ def work(name: str, entry, *, forms=None, tv: str = "", price_line: str = "", te
         return refusal(name, "tripped", test)
 
 
-def _work(name, entry, *, forms, tv, price_line, test, read, entry_old="") -> dict:
+def _work(name, entry, *, forms, quote, price_line, test, read, entry_old="") -> dict:
     forms = {str(x).upper() for x in (forms or _forms(name))}
     if is_core(name):
         line = CORE_READ.format(name=name) if read else ""
@@ -830,33 +709,6 @@ def _work(name, entry, *, forms, tv, price_line, test, read, entry_old="") -> di
         return refusal(name, "account_knob" if k == "SIZE_ACCOUNT" else "knob", test, knob=k)
     if not k["acct"]:
         return refusal(name, "unnamed", test)
-    try:
-        row = store_row(forms, tv)
-    except NoStore:
-        return refusal(name, "no_store", test)
-    except StoreBad:
-        return refusal(name, "store_bad", test)
-    if row is None:
-        return refusal(name, "store", test)
-    raw_cur = str(row.get("currency") or "").strip()
-    cur = raw_cur.upper()
-    if raw_cur in pf.MINOR or not _CODE.fullmatch(raw_cur):  # pence, agorot, … (GBp is not GBP) or no code at all
-        return refusal(name, "currency", test, cur=raw_cur or "a currency it does not say")
-    try:
-        rows = bars(row)
-    except StoreBad:
-        return refusal(name, "store_bad", test)
-    n = int(k["days"])
-    if not rows:
-        return refusal(name, "few", test, n_days=days_said(0), days=n, need=n)
-    last = rows[-1][0]
-    if (now().date() - last).days > STORE_STALE_DAYS:
-        return refusal(name, "stale", test, last=day_said(last))
-    if last > now().date():  # a store that says it knows a day not come yet
-        return refusal(name, "future", test, last=day_said(last))
-    a = atr(rows, n)
-    if a is None:
-        return refusal(name, "few", test, n_days=days_said(len(rows)), days=n, need=n)
     if entry_old:  # the last price the house has for the name is too old to start from
         return refusal(name, "price_old", test, sym=name, day=entry_old)
     e = entry if isinstance(entry, Decimal) and entry.is_finite() and entry > 0 else _dec(entry) if entry is not None \
@@ -864,12 +716,15 @@ def _work(name, entry, *, forms, tv, price_line, test, read, entry_old="") -> di
     if e is None:
         return refusal(name, "no_price", test, what="the alert's price could not be read" if not read else
                        f"the house has no price for {name}")
+    cur, why, wf = share_currency(quote or name)
+    if why:
+        return refusal(name, why, test, **wf)
     with localcontext() as ctx:
         ctx.prec = 40
-        dist = k["mult"] * a
+        dist = e * k["stop_pct"] / 100
         stop = e - dist
-        if stop <= 0:
-            return refusal(name, "stop_zero", test, mult=knob_said(k["mult"]))
+        if stop <= 0:  # never with SIZE_STOP_PCT in its range (at most 90): a guard all the same
+            return refusal(name, "stop_zero", test)
         acc = account(k, cur, forms)
         if not acc["ok"]:
             why = acc.pop("why")
@@ -880,8 +735,9 @@ def _work(name, entry, *, forms, tv, price_line, test, read, entry_old="") -> di
             return refusal(name, "empty", test, acct=acc["acct"])
         loss = value * k["risk"] / 100
         # the floors in exact arithmetic (Fractions) on the same inputs: never a share more than exact arithmetic on the
-        # account's (rounded) cash and share counts, its prices and rates, and the ATR allows
-        value_f, e_f, dist_f = acc["value_f"], Fraction(e), Fraction(k["mult"]) * Fraction(a)
+        # account's (rounded) cash and share counts, its prices and rates, and the stop allows
+        value_f, e_f = acc["value_f"], Fraction(e)
+        dist_f = e_f * Fraction(k["stop_pct"]) / 100
         rule = max(0, math.floor(value_f * Fraction(k["risk"]) / 100 / dist_f))
         room_f = value_f * Fraction(k["name_pct"]) / 100 - Fraction(acc["held_qty"]) * e_f
         room = max(0, math.floor(room_f / e_f))
@@ -892,15 +748,13 @@ def _work(name, entry, *, forms, tv, price_line, test, read, entry_old="") -> di
         if cash_n < shares:
             shares, decided = cash_n, "cash"
         five = acc["names"] >= int(k["max_pos"]) and not acc["holds"]
-        fig = {"entry": e, "atr": a, "atr_days": n, "asof": last.isoformat(), "rows": len(rows), "mult": k["mult"],
-               "stop": stop, "stop_pct": dist / e * 100, "value": value, "cash": cash, "loss_allowed": loss,
-               "by_rule": rule, "room": room, "by_cash": cash_n, "shares": None if five else shares,
+        fig = {"entry": e, "stop_pct": k["stop_pct"], "stop": stop, "dist": dist, "value": value, "cash": cash,
+               "loss_allowed": loss, "by_rule": rule, "room": room, "by_cash": cash_n, "shares": None if five else shares,
                "decided": None if five else decided, "held_qty": acc["held_qty"], "names": acc["names"],
                "currency": cur, "five": five}
         f = {"risk": knob_said(k["risk"]), "name_pct": knob_said(k["name_pct"]), "acct": acc["acct"]}
         lines = [HEAD.format(name=name),
-                 STOP.format(stop=price_said(stop, e), mult=knob_said(k["mult"]), days=n, atr=price_said(a, e),
-                             asof=day_said(last), entry=price_said(e, e), pct=pct_said(dist / e * 100))]
+                 STOP.format(stop=price_said(stop, e), pct=knob_said(k["stop_pct"]), entry=price_said(e, e))]
         if five:
             lines.append(FIVE.format(N=NUMBER_WORDS.get(int(k["max_pos"]), str(int(k["max_pos"]))), acct=acc["acct"]))
         elif shares <= 0:
@@ -916,8 +770,6 @@ def _work(name, entry, *, forms, tv, price_line, test, read, entry_old="") -> di
             more = room
             lines.append((HOLD if more > 0 else HOLD_NONE).format(qty=qty_said(acc["held_qty"]), name=name,
                                                                    more=f"{more:,}", **f))
-        if len(rows) < int(k["short"]):
-            lines.append(SHORT.format(n=len(rows)) if len(rows) != 1 else "The ATR rests on 1 day.")
         lines += acc.get("notes") or []  # a price or a rate the feed could not refresh, named
         if price_line:
             lines.append(price_line)
@@ -938,8 +790,7 @@ def journal_fields(got: dict) -> dict:
     out = {"what": "went" if got.get("ok") else "refused", "why": got.get("word") or ""}
     fig = got.get("figures") or {}
     if got.get("ok"):
-        out.update(entry=_plain_num(fig["entry"]), atr=_plain_num(fig["atr"]), atr_days=fig["atr_days"], asof=fig["asof"],
-                   mult=_plain_num(fig["mult"]), stop=_plain_num(fig["stop"]))
+        out.update(entry=_plain_num(fig["entry"]), stop_pct=_plain_num(fig["stop_pct"]), stop=_plain_num(fig["stop"]))
     return out
 
 
@@ -967,12 +818,12 @@ def with_block(bell_text: str, got: dict | None) -> str:
 
 # ---- /read: the name, the bell ---------------------------------------------------------------------------------------
 def resolve(raw: str) -> dict | None:
-    """The name the keeper typed, found in the book (held), on the watch list, or in the price store's index: {"name" (as
-    the book or the store write it), "quote" (the symbol the book asks prices for), "tv" (EXCHANGE:SYMBOL when one was
-    typed), "research" (the symbol for the analyst's queue), "how", "forms"}; None when it is nowhere."""
+    """The name the keeper typed, found in the book (held), on the watch list, or by the book's own price feed
+    (portfolio.quote — its cache first — of the name as typed, then of its other spelling: ABCD.B ↔ ABCD-B): {"name",
+    "quote" (the symbol the book asks prices for), "research" (the symbol for the analyst's queue), "how", "forms"};
+    None when it is nowhere (the feed knows nothing of it, or does not answer)."""
     import bookalert
     t = str(raw or "").strip().upper()
-    tv = t if ":" in t else ""
     sym = plain_symbol(t)
     if not sym:
         return None
@@ -980,21 +831,16 @@ def resolve(raw: str) -> dict | None:
     held = bookalert._held()
     for f in forms_l:
         if f.upper() in held:
-            return {"name": f.upper(), "quote": f.upper(), "tv": tv, "research": f.upper(), "how": "held",
-                    "forms": _forms(f)}
+            return {"name": f.upper(), "quote": f.upper(), "research": f.upper(), "how": "held", "forms": _forms(f)}
     for f in forms_l:
         if bookalert._watched(f):
-            return {"name": f.upper(), "quote": f.upper(), "tv": tv, "research": f.upper(), "how": "watched",
-                    "forms": _forms(f)}
-    try:
-        row = store_row({x.upper() for x in forms_l}, tv)
-    except StoreBad:
-        row = None
-    if row is not None:
-        listed = str(row.get("symbol") or "").strip().upper().rpartition(":")[2] or sym
-        src = str(row.get("source_symbol") or "").strip().upper() or listed
-        return {"name": listed, "quote": src, "tv": str(row.get("symbol") or "").strip().upper(), "research": listed,
-                "how": "store", "forms": _forms(listed) | _forms(src), "kind": share_kind(listed) or share_kind(src)}
+            return {"name": f.upper(), "quote": f.upper(), "research": f.upper(), "how": "watched", "forms": _forms(f)}
+    until = time.time() + pf.LOOK_BUDGET_S
+    for f in forms_l:
+        q = pf.quote(f.upper(), until=until)
+        if q.get("ok") and pf.price_of(q) is not None:
+            return {"name": f.upper(), "quote": f.upper(), "research": f.upper(), "how": "feed", "forms": _forms(f),
+                    "kind": share_kind(f)}
     return None
 
 
