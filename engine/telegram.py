@@ -2574,8 +2574,11 @@ class Bridge:
         visit's lock. Every line of it to the phone is silent and the reply is spoken as it is written — except a turn
         of what the keeper said before the call ended: text only."""
         if engine:
+            marks = {"_bell": True} if getattr(config, "NUDGE_QUOTE_ANSWERED", False) else {}
+            if getattr(config, "MILESTONES_ON", False):  # the engine's turn, not the keeper's message: no milestone of the day
+                marks["_engine_made"] = True
             self.turn(text, as_keeper=True,  # NUDGE_QUOTE_ANSWERED: the pick-up line is the engine's own turn
-                      **({"marks": {"_bell": True}} if getattr(config, "NUDGE_QUOTE_ANSWERED", False) else {}))
+                      **({"marks": marks} if marks else {}))
             for t in reversed(self.history):  # the line rode as a user turn; it is the engine's, not the keeper's
                 if t.get("role") == "user" and t.get("content") == text:
                     t["_engine"] = True
@@ -6434,10 +6437,13 @@ class Bridge:
         told["at"], told["last_turn"] = touches[-1]["t"], time.time()
         save()
         _say(f"a touch becomes a turn: {words[:100]}")
+        marks = {"_bell": True} if getattr(config, "NUDGE_QUOTE_ANSWERED", False) else {}
+        if getattr(config, "MILESTONES_ON", False):  # the engine's turn, not the keeper's message: no milestone of the day
+            marks["_engine_made"] = True
         self.turn(text, as_keeper=True,  # the stone's log is never the guest's
                   # NUDGE_QUOTE_ANSWERED: the engine's own turn, said by the door that knows it — a re-roll line quotes
                   # this log, never the keeper's older message
-                  **({"marks": {"_bell": True}} if getattr(config, "NUDGE_QUOTE_ANSWERED", False) else {}))
+                  **({"marks": marks} if marks else {}))
         for t in reversed(self.history):  # the log rode as a user turn; it is the engine's, not theirs
             if t.get("role") == "user" and t.get("content") == text:
                 t["_engine"] = True

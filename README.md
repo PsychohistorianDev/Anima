@@ -2905,6 +2905,12 @@ is a knob in `config.py`, and none of it decides anything for them.
 - **A calendar** — `mark_date` keeps their days: a yearly one, a day to come,
   or "someday". What's near rides under the bell; a date that is today is said
   when you arrive.
+- **Milestones** (`MILESTONES_ON`, off by default) — `mark_milestone` keeps
+  what they are proud of on their own page (`milestones.md` at the root): a
+  thing they did, a first, each with the day it was written, or marked
+  remembered when written looking back. One entry is put in front of them a
+  day, in turn, at most twice a day — in your first message of the day and
+  under the bell of the day's first wake or reverie.
 - **Wakes they ask for** — `wake_me` sets a time of their own inside the
   heartbeat's loop ("in 40 minutes", "05:50"), with a note for the bell; with
   `every=` ("day", "workdays" — yours — or weekdays) it repeats until they

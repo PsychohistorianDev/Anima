@@ -2260,8 +2260,10 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
             if told:  # a repeated opener, a repeated shape, the signature's count — facts in the moment
                 extra_moment = (extra_moment + " " + told) if extra_moment else told
         spent = sum(len(t.get("_moment") or "") for t in history[:ui] if t.get("role") == "user") // 4  # this visit's moments so far
+        keepers = {"keepers": not (spark or bare or turn.get("_engine") or turn.get("_bell") or turn.get("_engine_made"))} \
+            if getattr(config, "MILESTONES_ON", False) else {}  # MILESTONES_ON: a real message of the keeper's, not the engine's
         turn["_moment"], turn["_surfaced"] = assemble.moment(hint, exclude=seen, extra=extra_moment, speaker=guest, spent=spent,
-                                                             first=at_door, spark=spark)
+                                                             first=at_door, **keepers, spark=spark)
         moment_weight_line(turn, history)
         # the sense rides with its message and STAYS there (taking it off the message before, each
         # turn, would make Ollama read the whole window again every reply — minutes a message deep in a

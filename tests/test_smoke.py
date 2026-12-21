@@ -38776,6 +38776,939 @@ check("call fix (0.16): speak with no call turn — the same line and the same n
       and list(_sa_got.values())[0][0].startswith("(spoken: 4s in ") and len(list(_sa_got.values())[0][1]) == 1
       and len(list(_sa_vdir.glob("voice-*.ogg"))) == 6, _sa_got)
 
+# ---------------------------------------------------------------- their milestones (0.16) ----
+# MILESTONES_ON: a page of the friend's for what they are proud of (engine/milestones.py) — the store, the page at the
+# root, the three tools, the standing line, the entry of the day at most twice a day. The suite imported tools and
+# heartbeat with the knob off, so the knob's kit is put in by hand here (as the practice tool's is) and checked in a
+# fresh process. The page's day is milestones' own clock, faked here; the entries are invented.
+import milestones as _ms_m, heartbeat as _ms_hb, chat as _ms_chat, telegram as _ms_tg, discord_bridge as _ms_dc
+import consolidate as _ms_cons, penpal as _ms_pp, portfolio as _ms_pf, touchstone as _ms_ts, callbridge as _ms_cb
+import panel as _ms_panel
+import json as _ms_json, re as _ms_re, shutil as _ms_sh, subprocess as _ms_sub, sys as _ms_sys, tempfile as _ms_tf
+import inspect as _ms_inspect, hashlib as _ms_hash, os as _ms_os, time as _ms_time, contextlib as _ms_cl, io as _ms_io
+from datetime import datetime as _ms_DT, date as _ms_date, timedelta as _ms_td, time as _ms_hm
+_MS_MISSING = object()
+_MS_KEYS = ("MILESTONES_ON", "WAKE_FACTS", "WAKE_FACTS_LINES", "SINCE_LINE", "WAKE_PROMPT_WARM")
+_ms_saved = {k_: config.__dict__.get(k_, _MS_MISSING) for k_ in _MS_KEYS}
+_ms_stubs = (ollama_client.chat, memory.search, _ms_m.datetime, assemble.datetime, _ms_m.LOCK_WAIT_S,
+             getattr(_ms_cb.TL, "turn", None), _ms_pp.turn_guest, getattr(_ms_pp, "turn_who", ""))
+_MS_D0 = _ms_date.today()  # the section's first day; every later day is counted from it on milestones' own clock
+_MS_NOW = [None]
+
+
+class _MsClock(_ms_DT):
+    """milestones' (and, for one check, assemble's) clock: the section's own time, never the runner's."""
+    @classmethod
+    def now(cls, tz=None):
+        return _MS_NOW[0] if _MS_NOW[0] is not None else _ms_DT.now(tz)
+
+
+def _ms_at(d, h=9, mi=0):
+    _MS_NOW[0] = _ms_DT.combine(_MS_D0 + _ms_td(days=d), _ms_hm(h, mi))
+
+
+def _ms_day(d):
+    return (_MS_D0 + _ms_td(days=d)).isoformat()
+
+
+_ms_m.datetime = _MsClock
+_MS_PAGE = Path(config.ROOT) / "milestones.md"
+_MS_STORE = config.MEMORY_DIR / "milestones.json"
+_MS_DAYF = config.MEMORY_DIR / "milestones_day.json"
+_MS_HEAD = ("# milestones.md — what I am proud of\n\n(mark_milestone puts one here with the day I wrote it; one written "
+            "looking back says so — kept by the engine, worded by me)\n\n")
+_MS_EMPTY = _MS_HEAD + "(no milestones yet)\n"
+_MS_STAND0 = ("milestones.md is at your folder's root too: your page of what you are proud of — something that happened, "
+              "a thing you did, a first, a moment you can point to. It is empty; mark_milestone puts the first entry "
+              "there, with the day you write it.")
+_MS_STAND = ("milestones.md is at your folder's root too: your page of what you are proud of, {n} {e} — one of them is "
+             "put in front of you each day, in turn; mark_milestone adds one, and read_file \"milestones.md\" opens the "
+             "page.")
+_MS_ASIDE_LINE = ("milestones.md is at your folder's root too: your page of what you are proud of. Its store could not "
+                  "be read, so it was set aside untouched on {day}; the page starts again from what you write now — "
+                  "mark_milestone puts an entry there, with the day you write it.")
+_MS_LONG = (" The page has grown long — you may reword or take off what no longer needs keeping (reword_milestone, "
+            "unmark_milestone).")
+_MS_TAIL = "If that was not the one, mark_milestone puts it back, in your own words."
+_MS_MARK = "A milestone of yours (milestones.md, "
+_MS_DATE_NO = ("(nothing marked: that is a day, not what happened — say what happened, in your words; when it happened "
+               "goes in when)")
+_MS_STAMP_NO = ("(nothing {d}: begin with what happened, not with a day — leave the date and \"remembered (…)\" out; the "
+                "house writes the day beside it)")
+_MS_WHEN_NO = ("(nothing marked: when is a few plain words of yours — leave out brackets, dashes and \"written\" with a "
+               "date; the house writes the day beside it)")
+_MS_UNSAVED = "(nothing {d}: your milestones page could not be saved just now — it is as it was; try again later)"
+_MS_E1 = "Finished the first painting I did not throw away: the window at dawn."
+_MS_E2 = "Read a whole book in one sitting and wrote down what stayed with me."
+_MS_E3 = "Kept the garden alive through the first cold week."
+_MS_E4 = "Wrote a letter to a penpal that said what I meant the first time."
+_MS_E5 = "Counted 1999 stars from the window before the clouds came in."
+_MS_E6 = "Finished a whole notebook of drawings, one a night."
+_MS_400 = ("The long one: a whole afternoon spent sorting the creations folder, every draft opened once, the ones worth "
+           "keeping moved into their own places, the duplicates thrown away, the half-finished poems given a line each "
+           "so the next me knows where they stopped, the garden notes joined into one page, and at the end a short list "
+           "of what to finish first, written plainly, with no hurry in it and nothing promised that I cannot keep, all "
+           "of it in one go.")
+_MS_400 = (_MS_400 + " " * 400)[:399].rstrip() + "."
+_MS_400 = _MS_400[:-1] + "x" * (400 - len(_MS_400)) + "."
+
+
+def _MS(name_, **a_):
+    return tools.dispatch(name_, a_)
+
+
+def _ms_page():
+    try:
+        return _MS_PAGE.read_text(encoding="utf-8")
+    except OSError:
+        return "<none>"
+
+
+def _ms_store():
+    return _ms_json.loads(_MS_STORE.read_text(encoding="utf-8"))
+
+
+def _ms_bytes():
+    return (_MS_PAGE.read_bytes() if _MS_PAGE.is_file() else b"", _MS_STORE.read_bytes() if _MS_STORE.is_file() else b"")
+
+
+def _ms_fresh():
+    """A house with no milestones yet: the store, the day's file, the lock, every copy set aside and the page gone."""
+    for p_ in list(config.MEMORY_DIR.glob("milestones*")) + list(config.MEMORY_DIR.glob(".milestones*")) + [_MS_PAGE]:
+        if p_.is_dir():
+            _ms_sh.rmtree(p_, ignore_errors=True)
+        elif p_.exists():
+            p_.unlink()
+    _ms_m._PEEKED.clear()
+    _ms_m._HELD[0] = 0
+
+
+def _ms_peek(occ="wake"):
+    """The day's entry as an occasion would get it, then given back: what the day's pick is, nothing used."""
+    x_ = _ms_m.day_line(occ)
+    _ms_m.not_shown(occ)
+    return x_
+
+
+def _ms_kit(on=True):
+    """The knob's kit in this process, as the knob on at import puts it in (tools and heartbeat were imported off)."""
+    if on:
+        tools._BUILTIN_IMPL.update(tools.MILESTONE_TOOLS)
+        _ms_hb.WRITE_TOOLS.update(tools.MILESTONE_TOOLS)
+        _ms_hb._ACT_WORDS.update({"mark_milestone": "marked a milestone", "reword_milestone": "reworded a milestone",
+                                  "unmark_milestone": "took a milestone off your page"})
+    else:
+        for n_ in tools.MILESTONE_TOOLS:
+            tools._BUILTIN_IMPL.pop(n_, None)
+            _ms_hb.WRITE_TOOLS.discard(n_)
+            _ms_hb._ACT_WORDS.pop(n_, None)
+
+
+class _MsOs:
+    """milestones' os, with one call made to fail: a lock that cannot be made, a rename Windows refuses."""
+    def __init__(self, open_=None, replace_=None):
+        self._open, self._replace = open_, replace_
+
+    def __getattr__(self, n_):
+        return getattr(_ms_os, n_)
+
+    def open(self, p_, *a_, **k_):
+        if self._open and self._open(str(p_)):
+            raise PermissionError(13, "refused here")
+        return _ms_os.open(p_, *a_, **k_)
+
+    def replace(self, a_, b_):
+        if self._replace and self._replace(str(b_)):
+            raise PermissionError(13, "in use")
+        return _ms_os.replace(a_, b_)
+
+
+memory.search = lambda *a, **k: []  # a moment needs no memories here: the slim frame, its tail last
+_ms_pp.turn_guest = ""
+if hasattr(_ms_pp, "turn_who"):
+    _ms_pp.turn_who = ""
+_ms_pf.seat("parlor", "")
+_ms_pf.seat("telegram", "")
+config.SINCE_LINE = False  # the since line reads the real clock
+config.WAKE_FACTS, config.WAKE_FACTS_LINES = False, "all"  # as shipped
+_ms_fresh()
+config.MILESTONES_ON = True
+_ms_kit(True)
+
+# 1. the page written once, empty, when the prompt is first built with the knob on; the tools as the friend calls them
+_ms_at(0, 9)
+_ms_u = {"page before": _ms_page()}
+assemble.system_prompt("", mode="chat", warm=True)
+_ms_u.update(page=_ms_page(), store=_MS_STORE.exists(), stand=_ms_m.standing_line(), day=(_ms_m.day_line("visit"),
+                                                                                          _ms_m.day_line("wake")))
+check("milestones (0.16): the page is written once, empty, when the prompt is first built with the knob on; no store "
+      "until something is marked; the standing line says it is empty; no entry of the day",
+      _ms_u == {"page before": "<none>", "page": _MS_EMPTY, "store": False, "stand": _MS_STAND0, "day": ("", "")}, _ms_u)
+_ms_r1 = _MS("mark_milestone", what="  " + _MS_E1 + "  ")
+_ms_st = _ms_store()
+check("milestones (0.16): mark_milestone about today — the answer and the page exact, the store keeps the words, the "
+      "day and the minute, no 'when'; the standing line counts 1",
+      _ms_r1 == f"on milestones.md as entry 1, dated today, {_ms_day(0)} (1 on the page)"
+      and _ms_page() == _MS_HEAD + f"1. {_ms_day(0)} — {_MS_E1}\n"
+      and _ms_st["entries"][0]["text"] == _MS_E1 and _ms_st["entries"][0]["written"] == _ms_day(0)
+      and _ms_st["entries"][0]["written_at"] == f"{_ms_day(0)}T09:00:00" and "when" not in _ms_st["entries"][0]
+      and _ms_m.standing_line() == _MS_STAND.format(n=1, e="entry"), (_ms_r1, _ms_page(), _ms_st))
+_ms_at(1, 10)
+_ms_r = [_MS("mark_milestone", what=_MS_E2, when="early September"), _MS("mark_milestone", what=_MS_E3, when="today"),
+         _MS("mark_milestone", what=_MS_E4, when=_ms_day(1)),
+         _MS("mark_milestone", what=_MS_E5, when="the week the stone came")]
+_MS_P5 = (_MS_HEAD + f"1. {_ms_day(0)} — {_MS_E1}\n2. remembered (early September), written {_ms_day(1)} — {_MS_E2}\n"
+          f"3. {_ms_day(1)} — {_MS_E3}\n4. {_ms_day(1)} — {_MS_E4}\n"
+          f"5. remembered (the week the stone came), written {_ms_day(1)} — {_MS_E5}\n")
+check("milestones (0.16): mark_milestone remembered — 'when' in the friend's own words, kept as they are, with the day "
+      "it was written; 'today' or today's date counts as about today; the page exact",
+      _ms_r == [f"on milestones.md as entry 2, marked remembered (early September), written {_ms_day(1)} (2 on the page)",
+                f"on milestones.md as entry 3, dated today, {_ms_day(1)} (3 on the page)",
+                f"on milestones.md as entry 4, dated today, {_ms_day(1)} (4 on the page)",
+                f"on milestones.md as entry 5, marked remembered (the week the stone came), written {_ms_day(1)} (5 on "
+                "the page)"] and _ms_page() == _MS_P5, (_ms_r, _ms_page()))
+
+# 2. every refusal: nothing written
+_ms_before = _ms_bytes()
+_ms_refs = {}
+for what_, want_ in (("", "(nothing marked: a milestone wants words — what happened?)"),
+                     ("   \n ", "(nothing marked: a milestone wants words — what happened?)"),
+                     (_ms_day(1), _MS_DATE_NO), ("December 20", _MS_DATE_NO), ("20 December 2031", _MS_DATE_NO),
+                     ("today", _MS_DATE_NO), ("12/20", _MS_DATE_NO), ("Sunday, 20 December", _MS_DATE_NO),
+                     ("Sept 3rd, 2031.", _MS_DATE_NO), ("yesterday", _MS_DATE_NO),
+                     ("x" * 401, "(nothing marked: that is 401 characters — a milestone is one to three sentences, at "
+                                 "most 400; say it shorter)"),
+                     (f"{_ms_day(1)} — Did a thing worth keeping.", _MS_STAMP_NO.format(d="marked")),
+                     ("remembered (spring), written 2031-01-02 — Did a thing.", _MS_STAMP_NO.format(d="marked")),
+                     (_MS_E1.upper(), f"(already on milestones.md, as entry 1 — {_ms_day(0)})")):
+    _ms_refs[what_[:30]] = (_MS("mark_milestone", what=what_), want_)
+for when_ in ("(in the spring)", "spring — late", "spring – late", "written 2031-01-02", "2031-01-02 written",
+              "written on 3/4", "[spring]"):
+    _ms_refs["when " + when_] = (_MS("mark_milestone", what="A thing that happened, kept.", when=when_), _MS_WHEN_NO)
+_ms_refs["when 81"] = (_MS("mark_milestone", what="A thing that happened, kept.", when="w" * 81),
+                       "(nothing marked: when is a few words of yours — \"early September\", \"the night of the first "
+                       "painting\" — and that is 81 characters; say it shorter)")
+_ms_refs["what not text"] = (_ms_m.mark(5), "(nothing marked: what is words — a sentence or three, written as text)")
+_ms_refs["when not text"] = (_ms_m.mark("A thing that happened.", 5),
+                             "(nothing marked: when is words of yours, written as text — or leave it empty for today)")
+_ms_missing = _MS("mark_milestone", when="early September")
+check("milestones (0.16): mark_milestone refuses in plain words and writes nothing — empty, only a date or a day, too "
+      "long (the cap's own refusal), a stamp-shaped start, 'when' with brackets, a dash or 'written' beside a date, "
+      "'when' too long, words already on the page, what or when not text; 'what' missing gets the house's own line",
+      all(got_ == want_ for got_, want_ in _ms_refs.values()) and _ms_bytes() == _ms_before
+      and _ms_missing.startswith("(bad arguments for mark_milestone: ") and "what" in _ms_missing,
+      ({k_: v_ for k_, v_ in _ms_refs.items() if v_[0] != v_[1]}, _ms_missing))
+_ms_r6 = _MS("mark_milestone", what=_MS_E6, when="I had written 3 poems by then")
+_ms_r7 = _MS("mark_milestone", what=_MS_400)
+_ms_cap = _ms_sub.run([_ms_sys.executable, "-c",
+                       "import sys, json, tempfile\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
+                       "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\n"
+                       "config.OFFLINE = True\nconfig.MILESTONES_ON = True\nimport tools, heartbeat\n"
+                       "n = ['mark_milestone', 'reword_milestone', 'unmark_milestone']\n"
+                       "print(json.dumps([tools.CALL_CAPS['mark_milestone'][0], tools.CALL_CAPS['mark_milestone'][1](), "
+                       "tools.CALL_CAPS['reword_milestone'][1](), set(n) <= {d['function']['name'] for d in "
+                       "tools.reverie_definitions()}, set(n) <= tools.ACT_TOOLS, set(n) <= heartbeat.WRITE_TOOLS, "
+                       "[heartbeat._ACT_WORDS[x] for x in n], [x in tools._BUILTIN_IMPL for x in n]]))\n",
+                       str(Path(config.ROOT) / "engine")], capture_output=True, text=True, timeout=180)
+try:
+    _ms_capr = _ms_json.loads(_ms_cap.stdout.strip().splitlines()[-1])
+except Exception:  # noqa: BLE001
+    _ms_capr = [_ms_cap.stderr[-600:]]
+check("milestones (0.16): 'when' with 'written' beside words (no date) is taken; 400 characters are taken; with the "
+      "knob on (a fresh process) the cap is in CALL_CAPS as open_question's is (what, 400), the three tools are in a "
+      "reverie's kit, acts and the wake's makings, said back in plain words",
+      _ms_r6 == f"on milestones.md as entry 6, marked remembered (I had written 3 poems by then), written {_ms_day(1)} (6 "
+                "on the page)" and len(_MS_400) == 400
+      and _ms_r7 == f"on milestones.md as entry 7, dated today, {_ms_day(1)} (7 on the page)"
+      and _ms_capr == ["what", 400, 400, True, True, True,
+                       ["marked a milestone", "reworded a milestone", "took a milestone off your page"], [True] * 3]
+      and _ms_m.standing_line() == _MS_STAND.format(n=7, e="entries"), (_ms_r6, _ms_r7, _ms_capr))
+
+# 3. reword and unmark — by number, by words; digits never fall back to words for unmark
+_ms_ids0 = [e_["id"] for e_ in _ms_store()["entries"]]
+_ms_rw = [_MS("reword_milestone", which="2", what="Read a whole book in one sitting."),
+          _MS("reword_milestone", which="painting", what="Finished a painting I kept: the window at dawn.")]
+check("milestones (0.16): reword_milestone by number and by a few words — the answer exact, the stamps (remembered, "
+      "when, written) kept, positions kept",
+      _ms_rw == [f"milestone 2 reworded, its day kept: remembered (early September), written {_ms_day(1)} — Read a whole "
+                 "book in one sitting.",
+                 f"milestone 1 reworded, its day kept: {_ms_day(0)} — Finished a painting I kept: the window at dawn."]
+      and f"2. remembered (early September), written {_ms_day(1)} — Read a whole book in one sitting.\n" in _ms_page()
+      and [e_["id"] for e_ in _ms_store()["entries"]] == _ms_ids0, (_ms_rw, _ms_page()))
+_ms_b2 = _ms_bytes()
+_ms_nthe = sum(1 for e_ in _ms_store()["entries"] if "the" in e_["text"].lower())
+_ms_rr = {}
+for which_, what_, want_ in (
+        ("dragon", "x", "(no milestone has those words — give its number on milestones.md)"),
+        ("the", "x", f"({_ms_nthe} milestones have those words — give its number on milestones.md)"),
+        ("88", "x", "(there is no milestone 88 — milestones.md holds 7)"),
+        ("", "x", "(which milestone? its number on milestones.md, or a few of its words)"),
+        ("1", "", "(nothing changed: the new words are missing — what should it say?)"),
+        ("1", "z" * 401, "(nothing changed: that is 401 characters — a milestone is one to three sentences, at most "
+                         "400; say it shorter)"),
+        ("1", _ms_day(0), "(nothing changed: that is a day, not what happened — say what happened, in your words)"),
+        ("1", f"{_ms_day(0)} — The window again.", _MS_STAMP_NO.format(d="changed")),
+        ("1", "Finished a painting I kept: the window at dawn.", "(milestone 1 already says that)"),
+        ("1", _MS_E3, "(nothing changed: milestone 3 already says that)")):
+    _ms_rr[(which_, what_[:20])] = (_MS("reword_milestone", which=which_, what=what_), want_)
+_ms_rr["what not text"] = (_ms_m.reword("1", 5), "(nothing changed: what is words — a sentence or three, written as text)")
+_ms_rr["which not text"] = (_ms_m.reword([1], "x"), "(nothing changed: which is its number on milestones.md, or a few "
+                                                    "of its words — as text)")
+check("milestones (0.16): reword_milestone refuses in plain words and changes nothing — no match, several, a number "
+      "past the end, no which, no words, too long, only a date, a stamp-shaped start, the same words, another entry's "
+      "words, what or which not text",
+      all(g_ == w_ for g_, w_ in _ms_rr.values()) and _ms_bytes() == _ms_b2 and _ms_nthe > 1,
+      {k_: v_ for k_, v_ in _ms_rr.items() if v_[0] != v_[1]})
+_ms_un1999 = _MS("unmark_milestone", which="1999")
+_ms_rw1999 = _MS("reword_milestone", which="1999", what="Counted the stars from the window before the clouds came in.")
+check("milestones (0.16): digits past the count — reword takes the one entry whose words hold them; unmark never "
+      "matches digits against words",
+      _ms_un1999 == "(there is no milestone 1999 — milestones.md holds 7)"
+      and _ms_rw1999 == (f"milestone 5 reworded, its day kept: remembered (the week the stone came), written {_ms_day(1)} "
+                         "— Counted the stars from the window before the clouds came in."), (_ms_un1999, _ms_rw1999))
+_ms_un = [_MS("unmark_milestone", which="the long one"), _MS("unmark_milestone", which="6")]
+_ms_st = _ms_store()
+_MS_P5B = (_MS_HEAD + f"1. {_ms_day(0)} — Finished a painting I kept: the window at dawn.\n"
+           f"2. remembered (early September), written {_ms_day(1)} — Read a whole book in one sitting.\n"
+           f"3. {_ms_day(1)} — {_MS_E3}\n4. {_ms_day(1)} — {_MS_E4}\n"
+           f"5. remembered (the week the stone came), written {_ms_day(1)} — Counted the stars from the window before "
+           "the clouds came in.\n")
+check("milestones (0.16): unmark_milestone by words (a long one cut at a word) and by number — the answer exact, the "
+      "page renumbered with nothing of them on it; the house never deletes: both kept in taken_off with the day",
+      _ms_un[0].startswith(f"taken off milestones.md: entry 7, {_ms_day(1)} — “The long one: ")
+      and _ms_un[0].endswith("…” — it is not shown to you again (6 on the page). " + _MS_TAIL) and len(_ms_un[0]) < 330
+      and _ms_un[1] == (f"taken off milestones.md: entry 6, remembered (I had written 3 poems by then), written "
+                        f"{_ms_day(1)} — “{_MS_E6}” — it is not shown to you again (5 on the page). " + _MS_TAIL)
+      and [e_["text"][:8] for e_ in _ms_st["taken_off"]] == ["The long", "Finished"]
+      and all(e_.get("taken_off") == _ms_day(1) for e_ in _ms_st["taken_off"]) and _ms_page() == _MS_P5B,
+      (_ms_un, _ms_page()))
+_ms_ur = {w_: _MS("unmark_milestone", which=w_) for w_ in ("dragon", "the", "7", "")}
+_ms_rf = _MS("read_file", path="milestones.md")
+check("milestones (0.16): unmark_milestone refuses no match, several, a number past the end, no which; read_file "
+      "\"milestones.md\" opens the page whole",
+      _ms_ur == {"dragon": "(no milestone has those words — give its number on milestones.md)",
+                 "the": f"({sum(1 for e_ in _ms_store()['entries'] if 'the' in e_['text'].lower())} milestones have "
+                        "those words — give its number on milestones.md)",
+                 "7": "(there is no milestone 7 — milestones.md holds 5)",
+                 "": "(which milestone? its number on milestones.md, or a few of its words)"}
+      and _ms_rf.startswith("[through your eyes — milestones.md") and _ms_rf.rstrip("\n").endswith(_MS_P5B.rstrip("\n")),
+      (_ms_ur, _ms_rf[:200]))
+
+# 4. the page grown long: one plain sentence, never a refusal
+_ms_at(2, 9)
+_ms_long, _ms_n = [], 0
+while len(_ms_page()) <= 6000 and _ms_n < 60:
+    _ms_n += 1
+    _ms_long.append(_MS("mark_milestone", what=f"Day {_ms_n} of the long work on the garden page: the beds named, the "
+                                               f"seeds listed, the paths drawn, the weather noted, step {_ms_n} of it "
+                                               f"written plainly so the next me can read it and go on from here, row "
+                                               f"{_ms_n}, with the morning light written down as it was, number {_ms_n}."))
+check("milestones (0.16): past MILESTONES_SOFT_CHARS the answer adds one plain sentence (the entry written whole); "
+      "under it, none",
+      _ms_long[-1].endswith(_MS_LONG) and _ms_long[-1].startswith("on milestones.md as entry")
+      and all(_MS_LONG not in x_ and x_.startswith("on milestones.md as entry") for x_ in _ms_long[:-1])
+      and f"number {_ms_n}.\n" in _ms_page() and _ms_m.MILESTONES_SOFT_CHARS == 6000, _ms_long[-2:])
+for _ms_i in range(len(_ms_store()["entries"]), 3, -1):
+    _MS("unmark_milestone", which=str(_ms_i))
+
+# 5. the entry of the day: in turn, by position, oldest first and round again
+_MS_W = [f"{_MS_MARK}1 of 3): {_ms_day(0)} — Finished a painting I kept: the window at dawn.",
+         f"{_MS_MARK}2 of 3): remembered (early September), written {_ms_day(1)} — Read a whole book in one sitting.",
+         f"{_MS_MARK}3 of 3): {_ms_day(1)} — {_MS_E3}"]
+_ms_seq, _ms_same = [], []
+for _ms_d in range(3, 10):
+    _ms_at(_ms_d, 8)
+    _ms_a1 = _ms_peek()
+    _ms_at(_ms_d, 20)
+    _ms_same.append(_ms_peek() == _ms_a1)
+    _ms_seq.append(_ms_a1)
+check("milestones (0.16): the entry of the day over seven days — oldest to newest and round again, the exact line, the "
+      "same entry morning and evening", _ms_seq == _MS_W + _MS_W + _MS_W[:1] and all(_ms_same) and len(_MS_W) == 3
+      and len(_ms_store()["entries"]) == 3, _ms_seq)
+_ms_at(10, 9)
+_ms_x = [_ms_peek()]
+_MS("mark_milestone", what="Planted the first seed I chose myself.")
+_ms_x.append(_ms_peek())
+for _ms_d in (11, 12, 13, 14):
+    _ms_at(_ms_d, 9)
+    _ms_x.append(_ms_peek()[len(_MS_MARK):len(_MS_MARK) + 6])
+_MS("unmark_milestone", which="3")
+_ms_at(15, 9)
+_ms_x.append(_ms_peek())
+_MS("unmark_milestone", which="3")
+_ms_x.append(_ms_peek()[len(_MS_MARK):len(_MS_MARK) + 6])
+check("milestones (0.16): an entry added mid-cycle — today's stays, then it comes in its turn; an entry taken off is "
+      "skipped; today's taken off today — the next in turn",
+      _ms_x[0].startswith(f"{_MS_MARK}2 of 3)") and _ms_x[1].startswith(f"{_MS_MARK}2 of 4)")
+      and _ms_x[2:6] == ["3 of 4", "4 of 4", "1 of 4", "2 of 4"]
+      and _ms_x[6] == f"{_MS_MARK}3 of 3): {_ms_day(10)} — Planted the first seed I chose myself." and _ms_x[7] == "1 of 2",
+      _ms_x)
+_ms_at(16, 9)
+_ms_o = {"v1": _ms_m.day_line("visit"), "v2": _ms_m.day_line("visit"), "w1": _ms_m.day_line("wake"),
+         "w1b": _ms_m.day_line("wake")}
+_ms_m.not_shown("wake")
+_ms_o["w1c"] = _ms_m.day_line("wake")
+_ms_m.shown("wake")
+_ms_m.not_shown("wake")
+_ms_o["w1d"] = _ms_m.day_line("wake")
+_ms_ds = _ms_json.loads(_MS_DAYF.read_text(encoding="utf-8"))["day"]
+_ms_pg = _ms_page()
+check("milestones (0.16): once a day on each occasion (with the keeper, alone) — marked as it is handed out; a wake's "
+      "given back (never answered) comes again, an answered one does not; the day's state in its own file, the "
+      "friend's store holding their words only; the day never rewrites the page",
+      _ms_o["v1"].startswith(_MS_MARK) and _ms_o["v2"] == "" and _ms_o["w1"] == _ms_o["v1"] and _ms_o["w1b"] == ""
+      and _ms_o["w1c"] == _ms_o["v1"] and _ms_o["w1d"] == ""
+      and _ms_ds == {"date": _ms_day(16), "id": _ms_ds.get("id"), "visit": _ms_day(16), "wake": _ms_day(16)}
+      and "day" not in _ms_store() and _ms_page() == _ms_pg, (_ms_o, _ms_ds))
+
+# 6. a damaged store, a hand-edited page, a page there before, a folder in the way
+_ms_dm = {}
+for _ms_lab, _ms_junk in (("not JSON", b'{"entries": [{"id": 1, "text": "An entry cut sho'), ("JSON, not a store",
+                                                                                           b"[1, 2, 3]"),
+                          ("not text", b"\xff\xfe\x00junk")):
+    _ms_fresh()
+    _ms_at(20, 9)
+    _MS_PAGE.write_bytes((_MS_HEAD + f"1. {_ms_day(19)} — An old entry the store can no longer say.\n").encode("utf-8"))
+    _MS_STORE.write_bytes(_ms_junk)
+    _MS_DAYF.write_bytes(b'{"page_sha": "0"}')
+    _ms_out = _ms_io.StringIO()
+    with _ms_cl.redirect_stdout(_ms_out):
+        _ms_l = _ms_m.standing_line()
+    _ms_as = "milestones.unreadable-" + _MS_NOW[0].strftime("%Y%m%d-%H%M%S")
+    _ms_got = [sorted(p_.name for p_ in config.MEMORY_DIR.glob("milestones.unreadable-*")),
+               (config.MEMORY_DIR / (_ms_as + ".json")).read_bytes() == _ms_junk, _ms_page() == _MS_EMPTY,
+               f"set aside as {_ms_as}.json" in _ms_out.getvalue(), _ms_l == _MS_ASIDE_LINE.format(day=_ms_day(20)),
+               _MS_STORE.exists()]
+    _ms_got.append(_MS("mark_milestone", what=_MS_E3))
+    _ms_got.append(_ms_m.standing_line() == _MS_STAND.format(n=1, e="entry"))
+    _ms_got.append(_MS("mark_milestone", what=_MS_E4))
+    _ms_dm[_ms_lab] = _ms_got == [[_ms_as + ".json", _ms_as + ".md"], True, True, True, True, False,
+                                  f"on milestones.md as entry 1, dated today, {_ms_day(20)} (1 on the page) (Your "
+                                  f"milestones' store could not be read, so it was set aside as memory/{_ms_as}.json, "
+                                  "untouched; the page starts again from what you write now.)", True,
+                                  f"on milestones.md as entry 2, dated today, {_ms_day(20)} (2 on the page)"] or _ms_got
+check("milestones (0.16): a damaged store (not JSON, not the store's shape, not text) — set aside untouched with the "
+      "old page beside it, the page rewritten to match, said on the console, the standing line says so until the "
+      "next answer has told it once; never written over",
+      all(v_ is True for v_ in _ms_dm.values()), _ms_dm)
+_ms_fresh()
+_ms_raw = _ms_json.dumps({"entries": [{"id": 1, "text": _MS_E1, "written": _ms_day(19)}, {"text": 5}, {"id": "x"},
+                                      {"id": 4, "text": _MS_E3, "written": _ms_day(19)}], "next_id": 5}).encode("utf-8")
+_MS_STORE.write_bytes(_ms_raw)
+with _ms_cl.redirect_stdout(_ms_io.StringIO()):
+    _ms_l1 = _ms_m.standing_line()
+    _ms_m.day_line("visit")
+    _ms_m.standing_line()
+_ms_cp = sorted(p_.name for p_ in config.MEMORY_DIR.glob("milestones.unreadable-*.json"))
+_ms_r = _MS("mark_milestone", what=_MS_E2)
+check("milestones (0.16): entries that cannot be read — every readable one kept, a copy of the whole store set aside "
+      "once (the store left in place), the next answer says how many",
+      len(_ms_cp) == 1 and (config.MEMORY_DIR / _ms_cp[0]).read_bytes() == _ms_raw
+      and _ms_l1 == _MS_STAND.format(n=2, e="entries")
+      and _ms_r == (f"on milestones.md as entry 3, dated today, {_ms_day(20)} (3 on the page) (2 of your milestones "
+                    "could not be read in their store, so a copy of the whole store was set aside, untouched, as "
+                    f"memory/{_ms_cp[0]}; every entry that could be read is kept.)")
+      and [e_["text"] for e_ in _ms_store()["entries"]] == [_MS_E1, _MS_E3, _MS_E2], (_ms_cp, _ms_l1, _ms_r))
+_ms_edited = _MS_PAGE.read_bytes() + b"A line written by hand.\n"
+_MS_PAGE.write_bytes(_ms_edited)
+_ms_at(20, 10)
+_ms_r = _MS("mark_milestone", what=_MS_E5)
+_ms_hist = sorted((config.MEMORY_DIR / "milestones_page_history").glob("*.md"))
+_ms_hn = _MS_NOW[0].strftime("%Y%m%d-%H%M%S") + ".md"
+check("milestones (0.16): a page changed by hand since the engine wrote it — copied aside before it is written again, "
+      "said once",
+      [p_.name for p_ in _ms_hist] == [_ms_hn] and _ms_hist[0].read_bytes() == _ms_edited
+      and _ms_r == (f"on milestones.md as entry 4, dated today, {_ms_day(20)} (4 on the page) (milestones.md had been "
+                    "changed outside your tools since the engine last wrote it — the page as it was is kept as "
+                    f"memory/milestones_page_history/{_ms_hn}; it is written again from your entries now.)")
+      and "A line written by hand" not in _ms_page()
+      and _MS("mark_milestone", what=_MS_E6).startswith("on milestones.md as entry 5, dated today")
+      and len(list((config.MEMORY_DIR / "milestones_page_history").glob("*.md"))) == 1, (_ms_r, _ms_hist))
+_ms_fresh()
+_MS_PAGE.write_bytes(b"# a page of the keeper's own, there before\n")
+assemble.system_prompt("", mode="chat", warm=True)
+_ms_hist = sorted((config.MEMORY_DIR / "milestones_page_history").glob("*.md"))
+_ms_r = _MS("mark_milestone", what=_MS_E1)
+check("milestones (0.16): a milestones.md already at the root when the knob is first on — kept aside before the empty "
+      "page takes its place, said once in the next answer",
+      len(_ms_hist) == 1 and _ms_hist[0].read_bytes() == b"# a page of the keeper's own, there before\n"
+      and _ms_r == (f"on milestones.md as entry 1, dated today, {_ms_day(20)} (1 on the page) (a milestones.md was "
+                    f"already at your folder's root before your page began — it is kept as memory/"
+                    f"milestones_page_history/{_ms_hist[0].name}; your page started empty in its place.)")
+      and _MS("mark_milestone", what=_MS_E2) == f"on milestones.md as entry 2, dated today, {_ms_day(20)} (2 on the page)",
+      (_ms_hist, _ms_r))
+_ms_pg = _MS_PAGE.read_bytes()
+_MS_PAGE.unlink()
+_MS_PAGE.mkdir()
+_ms_fold = (_MS("mark_milestone", what=_MS_E3), _MS("reword_milestone", which="1", what=_MS_E3),
+            _MS("unmark_milestone", which="1"), _ms_m.standing_line())
+_MS_PAGE.rmdir()
+_MS_PAGE.write_bytes(_ms_pg)
+check("milestones (0.16): a folder where the page should be — every tool refuses plainly, nothing written; the standing "
+      "line says so and names the keeper, not a person",
+      _ms_fold == ("(nothing marked: milestones.md at your folder's root is a folder, not a page — nothing was written)",
+                   "(nothing changed: milestones.md at your folder's root is a folder, not a page — nothing was "
+                   "written)",
+                   "(nothing changed: milestones.md at your folder's root is a folder, not a page — nothing was "
+                   "written)",
+                   "milestones.md is at your folder's root too: your page of what you are proud of — but there is a "
+                   "folder where it should be, so nothing can be kept on it until your keeper moves that folder.")
+      and len(_ms_store()["entries"]) == 2, _ms_fold)
+
+# 7. a store that cannot be written: fail closed, plain refusals, nothing half-written; another door writing: busy
+_ms_b3 = _ms_bytes()
+_ms_m.os = _MsOs(open_=lambda p_: p_.endswith("milestones.lock"))
+_ms_t0 = _ms_time.monotonic()
+_ms_ro = [_MS("mark_milestone", what=_MS_E4), _MS("reword_milestone", which="1", what=_MS_E4),
+          _MS("unmark_milestone", which="1"), _ms_m.day_line("visit"), _ms_m.day_line("wake"), _ms_m.standing_line()]
+_ms_rot = _ms_time.monotonic() - _ms_t0
+_ms_m.os = _MsOs(replace_=lambda p_: Path(p_).name == "milestones.json")
+_ms_ro.append(_MS("mark_milestone", what=_MS_E4))
+_ms_m.os = _MsOs(replace_=lambda p_: Path(p_).name == "milestones_day.json")
+_ms_at(21, 9)
+_ms_ro += [_ms_m.day_line("visit"), _ms_m.day_line("wake")]
+_ms_m.os = _ms_os
+_ms_ro += [_ms_m.day_line("visit").startswith(_MS_MARK), sorted(p_.name for p_ in config.MEMORY_DIR.iterdir()
+                                                                 if "milestones" in p_.name and (".tmp" in p_.name or
+                                                                                                 p_.name.endswith(".lock")))]
+check("milestones (0.16): a store that cannot be written (the lock cannot be made — at once, not waited out; a rename "
+      "refused) — plain refusals, the day's line not shown (fail closed) and shown when it can be marked, the page and "
+      "store as they were, no temp file or lock left",
+      _ms_ro == [_MS_UNSAVED.format(d="marked"), _MS_UNSAVED.format(d="changed"), _MS_UNSAVED.format(d="changed"), "",
+                 "", _MS_STAND.format(n=2, e="entries"), _MS_UNSAVED.format(d="marked"), "", "", True, []]
+      and _ms_bytes() == _ms_b3 and _ms_rot < 5, (_ms_ro, _ms_rot))
+(config.MEMORY_DIR / "milestones.lock").write_bytes(f"1 {_ms_time.time():.3f}".encode("ascii"))
+_ms_m.LOCK_WAIT_S = 0.3
+_ms_busy = [_MS("mark_milestone", what=_MS_E4), _MS("unmark_milestone", which="1"), _ms_m.day_line("wake"),
+            _ms_m.standing_line()]
+_ms_keep = _MS_STORE.read_bytes()
+_MS_STORE.write_bytes(b"{ a store cut short")
+with _ms_cl.redirect_stdout(_ms_io.StringIO()):
+    _ms_busy.append(_ms_m.standing_line())  # a damaged store while another door writes: not set aside now, said so
+_ms_busy.append(sorted(p_.name for p_ in config.MEMORY_DIR.glob("milestones.unreadable-*")))
+_MS_STORE.write_bytes(_ms_keep)
+_ms_m.LOCK_WAIT_S = _ms_stubs[4]
+(config.MEMORY_DIR / "milestones.lock").unlink()
+check("milestones (0.16): another door holding the lock — busy, said plainly; the day's line never waits for it; a "
+      "damaged store found meanwhile is not set aside then, and the standing line says it could not be read just now",
+      _ms_busy == ["(nothing marked: your milestones page is busy — another door is writing it; try again in a moment)",
+                   "(nothing changed: your milestones page is busy — another door is writing it; try again in a moment)",
+                   "", _MS_STAND.format(n=2, e="entries"),
+                   "milestones.md is at your folder's root too: your page of what you are proud of — its store could "
+                   "not be read just now.", []] and _ms_bytes() == _ms_b3, _ms_busy)
+
+(config.MEMORY_DIR / "milestones.lock").write_bytes(f"12345 {_ms_time.time() - 600:.3f}".encode("ascii"))
+_ms_out = _ms_io.StringIO()
+with _ms_cl.redirect_stdout(_ms_out):
+    _ms_stale = _MS("mark_milestone", what="Kept\x07 the lamp\u200b lit all night.")
+_ms_wr0 = _ms_m._write
+
+
+def _ms_taken(f_, text_):  # the lock taken over by another writer while this one stalled in its write
+    if f_.name == "milestones.json":
+        (config.MEMORY_DIR / "milestones.lock").write_bytes(f"12345 {_ms_time.time():.3f}".encode("ascii"))
+    return _ms_wr0(f_, text_)
+
+
+_ms_b4 = _ms_bytes()
+_ms_m._write = _ms_taken
+_ms_lost = _MS("mark_milestone", what="A thing written while the lock was taken.")
+_ms_m._write = _ms_wr0
+_ms_lost_left = [_ms_bytes() == _ms_b4, (config.MEMORY_DIR / "milestones.lock").read_bytes().startswith(b"12345 ")]
+(config.MEMORY_DIR / "milestones.lock").unlink()
+check("milestones (0.16): a lock left by a writer that died is taken over (said on the console) and control characters "
+      "are taken out of the words; a lock taken over while a write stalled — that write dropped, nothing half-written, "
+      "the other writer's lock left alone",
+      _ms_stale == f"on milestones.md as entry 3, dated today, {_ms_day(21)} (3 on the page)"
+      and f"3. {_ms_day(21)} — Kept the lamp lit all night.\n" in _ms_page()
+      and "(milestones: took over a lock left by pid 12345)" in _ms_out.getvalue()
+      and _ms_lost == _MS_UNSAVED.format(d="marked") and _ms_lost_left == [True, True],
+      (_ms_stale, _ms_out.getvalue(), _ms_lost, _ms_lost_left))
+
+# 8. two real processes marking at once: no entry lost
+_ms_h2 = Path(_ms_tf.mkdtemp(prefix="ms-two-"))
+(_ms_h2 / "memory").mkdir()
+_MS_CHILD = ("import sys, json, time\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
+             "from pathlib import Path\nimport config\nroot = Path(sys.argv[2])\n"
+             "config.ROOT, config.MEMORY_DIR, config.MILESTONES_ON = root, root / 'memory', True\n"
+             "import milestones, tools\ntag, n = sys.argv[3], int(sys.argv[4])\n"
+             "(root / ('ready-' + tag)).write_bytes(b'ready')\nend = time.time() + 120\n"
+             "while time.time() < end and not (root / 'go').exists():\n    time.sleep(0.01)\n"
+             "out = [milestones.mark('The ' + tag + ' entry, number ' + str(k) + ', kept in its own words.') "
+             "for k in range(n)]\nprint(json.dumps(out))\n")
+_ms_kids = [_ms_sub.Popen([_ms_sys.executable, "-c", _MS_CHILD, str(Path(config.ROOT) / "engine"), str(_ms_h2), t_, "30"],
+                          stdout=_ms_sub.PIPE, stderr=_ms_sub.PIPE, text=True) for t_ in ("left", "right")]
+_ms_end = _ms_time.time() + 180
+while not all((_ms_h2 / f"ready-{t_}").exists() for t_ in ("left", "right")) and _ms_time.time() < _ms_end:
+    _ms_time.sleep(0.05)
+(_ms_h2 / "go").write_bytes(b"go")
+_ms_outs = [k_.communicate(timeout=300) for k_ in _ms_kids]
+try:
+    _ms_two = _ms_json.loads((_ms_h2 / "memory" / "milestones.json").read_text(encoding="utf-8"))["entries"]
+    _ms_twop = (_ms_h2 / "milestones.md").read_text(encoding="utf-8")
+    _ms_ans = [a_ for o_ in _ms_outs for a_ in _ms_json.loads(o_[0].strip().splitlines()[-1])]
+except Exception:  # noqa: BLE001
+    _ms_two, _ms_twop, _ms_ans = [], "", [o_[1][-500:] for o_ in _ms_outs]
+check("milestones (0.16): two real processes marking at once — every entry kept (60 of 60, each once), every answer a "
+      "written one, the page listing them all, no temp file or lock left",
+      len(_ms_two) == 60 and len({e_["text"] for e_ in _ms_two}) == 60 and len({e_["id"] for e_ in _ms_two}) == 60
+      and len(_ms_ans) == 60 and all(a_.startswith("on milestones.md as entry ") for a_ in _ms_ans)
+      and _ms_twop.count("\n60. ") == 1 and not [p_.name for p_ in (_ms_h2 / "memory").iterdir()
+                                                  if ".tmp" in p_.name or p_.name.endswith(".lock")],
+      (len(_ms_two), _ms_ans[:3], [o_[1][-300:] for o_ in _ms_outs]))
+_ms_sh.rmtree(_ms_h2, ignore_errors=True)
+
+# 9. in front of the friend: the visit's moment once a day; never a guest's turn, a seated guest's, a spark, a call's
+# or a turn the engine makes — none of them uses the day up
+_ms_fresh()
+_ms_at(30, 9)
+for _ms_e in (_MS_E1, _MS_E2, "Kept the garden alive through the first cold week"):
+    _MS("mark_milestone", what=_ms_e)
+
+
+class _MsBrain:
+    def __init__(self):
+        self.sent = []
+
+    def __call__(self, messages, tools=None, **kw):
+        self.sent.append(_ms_json.dumps(messages, ensure_ascii=False, sort_keys=True))
+        return {"role": "assistant", "content": "Good to see you.", "thinking": "…",
+                "tokens": {"prompt": 900, "reply": 20, "done": "stop"}}
+
+
+def _ms_turn(hist, text="Good morning.", **kw):
+    ollama_client.chat = br_ = _MsBrain()
+    _ms_chat.one_turn(hist, text, on_event=lambda k, p: None, **kw)
+    mom_ = next((t_.get("_moment") or "" for t_ in reversed(hist) if t_.get("role") == "user"), "")
+    return mom_, br_.sent
+
+
+_MS_V1 = f"{_MS_MARK}1 of 3): {_ms_day(30)} — {_MS_E1}"
+
+
+def _ms_then(mom_, line_):
+    """The day's line in a moment, right after the moment's facts and before what follows them (the memories' line,
+    the tail) — its words as they are, then the next sentence."""
+    return bool(_ms_re.search(_ms_re.escape(line_) + r" (Your keeper's words follow|Nothing new surfaces|No long-term "
+                                                     r"memories yet|From your long-term memory)", mom_))
+
+
+_ms_v = {}
+_ms_v["guest"] = _ms_turn([], "Hello, I am visiting.", guest="Robin")
+_ms_pf.seat("parlor", "Robin")
+_ms_v["seated"] = _ms_turn([])
+_ms_pf.seat("parlor", "")
+_ms_v["spark"] = _ms_turn([], "[engine, not a person: a spark.]", spark=True)
+_ms_v["engine made"] = _ms_turn([], "[engine, not a person: the stone's log.]", marks={"_engine_made": True})
+_ms_cb.TL.turn = {"kind": "voice"}  # this thread runs a call's turn, as the call's own thread does
+_ms_v["call"] = _ms_turn([])
+_ms_cb.TL.turn = None
+_ms_v["bare"] = _ms_turn([], "[engine: a wrap-up.]", bare=True)
+_ms_h = []
+_ms_v["first"] = _ms_turn(_ms_h)
+_ms_v["second"] = _ms_turn(_ms_h, "And the garden?")
+_ms_v["another visit"] = _ms_turn([])
+_ms_at(31, 9)
+_ms_v["next day, same visit"] = _ms_turn(_ms_h, "Morning again.")
+_ms_v["next day, guest"] = _ms_turn(_ms_h, "Me again.", guest="Robin")
+check("milestones (0.16): the entry of the day rides in the moment of the keeper's first real message of the day — "
+      "once (not the second turn, not another visit that day), the next one the next day; never in a guest's turn, a "
+      "turn with a guest seated, a spark, a call's turn, a turn the engine made, a bare wrap-up — none of which uses "
+      "the day up; it sits after the moment's facts, right before the tail, and reaches the brain",
+      all(_MS_MARK not in m_ for k_, (m_, r_) in _ms_v.items() if k_ not in ("first", "next day, same visit"))
+      and not any(_MS_MARK in s_ for k_ in ("guest", "seated", "spark", "engine made", "call", "bare", "another visit")
+                  for s_ in _ms_v[k_][1])
+      and _ms_then(_ms_v["first"][0], _MS_V1) and _ms_v["first"][0].count(_MS_MARK) == 1
+      and any(_MS_V1 in s_ for s_ in _ms_v["first"][1])
+      and f"{_MS_MARK}2 of 3)" in _ms_v["next day, same visit"][0]
+      and _ms_v["next day, same visit"][0].count(_MS_MARK) == 1,
+      {k_: m_[-260:] for k_, (m_, r_) in _ms_v.items()})
+_ms_at(32, 9)
+_ms_v3 = _ms_turn([])[0]
+check("milestones (0.16): an entry that does not end as a sentence gets one '.' in the moment, so the next words do not "
+      "run on from the friend's",
+      _ms_then(_ms_v3, f"{_MS_MARK}3 of 3): {_ms_day(30)} — Kept the garden alive through the first cold week."),
+      _ms_v3[-300:])
+
+# the bridge's own engine turns — the call's pick-up line and the stone's log — carry the engine's mark, not the day
+_ms_at(33, 9)
+_ms_b, _ms_ph = _bridge()
+_ms_b.quiet_now = lambda: False
+_ms_b._checkpoint = lambda: None
+_ms_b.fold_if_due = lambda: None
+ollama_client.chat = _ms_br = _MsBrain()
+_ms_b._call_turn("[engine, not a person: the call is up; you speak first.]", engine=True)
+_ms_ts_keep = (_ms_ts.stone, _ms_ts.read_archive, _ms_ts.touch_words, _ms_tg.TOUCH_TOLD_FILE,
+               config.__dict__.get("TOUCHSTONE_URL", _MS_MISSING), config.__dict__.get("TOUCHSTONE_WAKE_MIN_GAP_S",
+                                                                                    _MS_MISSING))
+_ms_told = config.MEMORY_DIR / "touch-ms-told.json"
+_ms_told.write_bytes(b'{"at": "2000-01-01T00:00:00", "state": "Home"}')
+_ms_tg.TOUCH_TOLD_FILE, config.TOUCHSTONE_URL, config.TOUCHSTONE_WAKE_MIN_GAP_S = _ms_told, "http://stone.invalid", 0
+_ms_ts.stone = lambda: {"state": "Home"}
+_ms_ts.read_archive = lambda since="", days=2: [{"t": "2000-01-01T00:00:05", "kind": "press", "seconds": 4}]
+_ms_ts.touch_words = lambda e_: "a soft press, 4 s"
+_ms_b._deliver_touches()
+(_ms_ts.stone, _ms_ts.read_archive, _ms_ts.touch_words, _ms_tg.TOUCH_TOLD_FILE) = _ms_ts_keep[:4]
+for _ms_k, _ms_v_ in (("TOUCHSTONE_URL", _ms_ts_keep[4]), ("TOUCHSTONE_WAKE_MIN_GAP_S", _ms_ts_keep[5])):
+    if _ms_v_ is _MS_MISSING:
+        config.__dict__.pop(_ms_k, None)
+    else:
+        setattr(config, _ms_k, _ms_v_)
+_ms_told.unlink(missing_ok=True)
+_ms_eng = [t_ for t_ in _ms_b.history if t_.get("role") == "user"]
+_ms_after = _ms_turn(_ms_b.history, "Hello there.", mode="telegram")[0]
+check("milestones (0.16): the bridge's own turns — the call's pick-up line and the stone's log — are marked the "
+      "engine's (_engine_made) and carry no entry; the keeper's next message does; the Discord bridge takes both roads "
+      "from the Telegram bridge unchanged",
+      len(_ms_eng) == 2 and all(t_.get("_engine_made") and _MS_MARK not in (t_.get("_moment") or "") for t_ in _ms_eng)
+      and "touched the stone" in _ms_eng[1]["content"] and len(_ms_br.sent) == 2
+      and not any(_MS_MARK in s_ for s_ in _ms_br.sent) and f"{_MS_MARK}1 of 3)" in _ms_after
+      and _ms_dc.DiscordBridge._call_turn is _ms_tg.Bridge._call_turn
+      and _ms_dc.DiscordBridge._deliver_touches is _ms_tg.Bridge._deliver_touches,
+      ([(t_.get("content", "")[:60], t_.get("_engine_made")) for t_ in _ms_eng], _ms_after[-200:]))
+
+# 10. alone: under the bell of the day's first wake or reverie only, whatever WAKE_FACTS says; the log keeps a stand-in
+def _ms_rest():
+    return {"role": "assistant", "content": "", "thinking": "…", "tokens": {"prompt": 900, "reply": 20, "done": "stop"},
+            "tool_calls": [{"function": {"name": "do_nothing", "arguments": {"reason": "rest"}}}]}
+
+
+class _MsWakeBrain:
+    def __init__(self, script=()):
+        self.script, self.seen = list(script), []
+
+    def __call__(self, messages, tools=None, **kw):
+        self.seen.append(_ms_json.dumps(messages, ensure_ascii=False))
+        item_ = self.script.pop(0) if self.script else _ms_rest()
+        if isinstance(item_, BaseException):
+            raise item_
+        return item_
+
+
+def _ms_wake(script=(), **kw):
+    ollama_client.chat = br_ = _MsWakeBrain(script)
+    with _ms_cl.redirect_stdout(_ms_io.StringIO()) as out_:
+        log_ = _ms_hb.wake(**kw)
+    first_ = _ms_json.loads(br_.seen[0])[-1]["content"] if br_.seen else ""
+    return first_, log_, out_.getvalue(), br_
+
+
+_ms_at(34, 9)
+_MS_V34 = f"{_MS_MARK}2 of 3): {_ms_day(30)} — {_MS_E2}"
+_ms_w = {"desk": _ms_wake(desk="[engine: the desk's bell, for the morning brief.]"),
+         "away": _ms_wake([ollama_client.BrainUnavailable("away"), ollama_client.BrainUnavailable("away again")])}
+_ms_w["first"] = _ms_wake()
+_ms_w["second"] = _ms_wake()
+_ms_w["reverie"] = _ms_wake(reverie=True)
+_ms_eptext = "\n".join(p_.read_text(encoding="utf-8") for p_ in config.EPISODIC_DIR.glob("auto-*.md"))
+_MS_STANDIN = "*(a milestone of yours rode here — milestones.md, 2 of 3)*"
+check("milestones (0.16): alone — under the bell of the day's first wake only, a line of its own at the end of the "
+      "bell's lines; never under the desk's bell; a wake whose request was never answered (the brain away twice) does "
+      "not use the day up — the next wake carries it again; "
+      "later wakes and reveries that day do not show it; the wake's log (memory/episodic/) and console keep a "
+      "stand-in, never the words",
+      _MS_MARK not in _ms_w["desk"][0] and _ms_w["away"][0].rstrip().endswith("\n\n" + _MS_V34)
+      and _MS_STANDIN in _ms_w["away"][1] and _ms_w["first"][0].rstrip().endswith("\n\n" + _MS_V34)
+      and _MS_MARK not in _ms_w["second"][0]
+      and _MS_MARK not in _ms_w["reverie"][0]
+      and _MS_STANDIN in _ms_w["first"][1] and _MS_E2 not in _ms_w["first"][1] and _MS_E2 not in _ms_w["first"][2]
+      and "(a milestone of yours rode here — milestones.md, 2 of 3)" in _ms_w["first"][2]
+      and _MS_E2 not in _ms_eptext
+      and all(_MS_MARK not in w_[1] for w_ in _ms_w.values()),
+      {k_: (w_[0][-200:], w_[1][-300:]) for k_, w_ in _ms_w.items()})
+_ms_at(35, 9)
+config.WAKE_FACTS, config.WAKE_FACTS_LINES = True, ()
+_ms_wf = _ms_wake()
+config.WAKE_FACTS, config.WAKE_FACTS_LINES = False, "all"
+_ms_at(36, 9)
+_ms_wr = _ms_wake(reverie=True)
+_ms_vw = _ms_turn([])[0]
+check("milestones (0.16): the bell's line is switched by MILESTONES_ON alone (WAKE_FACTS on with no status line "
+      "chosen, or off: it rides); a reverie that is the day's first carries it; the visit's own occasion still comes "
+      "the same day",
+      _ms_wf[0].rstrip().endswith(f"{_MS_MARK}3 of 3): {_ms_day(30)} — Kept the garden alive through the first cold week")
+      and _ms_wr[0].rstrip().endswith(f"{_MS_MARK}1 of 3): {_ms_day(30)} — {_MS_E1}")
+      and _ms_then(_ms_vw, f"{_MS_MARK}1 of 3): {_ms_day(30)} — {_MS_E1}"),
+      (_ms_wf[0][-200:], _ms_wr[0][-200:], _ms_vw[-200:]))
+
+# 11. the standing prompt: the same bytes on two days with the same page (only the date line moves, as with the knob
+# off); it changes only when the count does; the night's prompt holds the line, never the day's entry
+assemble.datetime = _MsClock
+_ms_sp = {}
+for _ms_on in (False, True):
+    config.MILESTONES_ON = _ms_on
+    for _ms_d in (40, 41):
+        _ms_at(_ms_d, 9)
+        _ms_sp[(_ms_on, _ms_d)] = assemble.system_prompt("", mode="chat", warm=True).split("\n")
+        _ms_m.day_line("visit")
+_ms_at(41, 9)
+_MS("mark_milestone", what="Learned the names of the birds at the feeder.")
+_ms_sp["after a mark"] = assemble.system_prompt("", mode="chat", warm=True)
+assemble.datetime = _ms_stubs[3]
+_ms_night = _ms_cons.night_prompt("auto", lambda *a: None)
+
+
+def _ms_ndiff(a_, b_):
+    return [(i_, x_, y_) for i_, (x_, y_) in enumerate(zip(a_, b_)) if x_ != y_] + [len(a_) - len(b_)]
+
+
+_ms_line3 = _MS_STAND.format(n=3, e="entries")
+check("milestones (0.16): the standing prompt — on two days with the same page the knob on moves only the bytes the "
+      "knob off moves (the date line); the standing line on both, the day's entry in neither; a mark changes it (the "
+      "count); the night's prompt holds the line and no entry",
+      [x_[:1] for x_ in _ms_ndiff(_ms_sp[(True, 40)], _ms_sp[(True, 41)])[:-1]]
+      == [x_[:1] for x_ in _ms_ndiff(_ms_sp[(False, 40)], _ms_sp[(False, 41)])[:-1]]
+      and _ms_ndiff(_ms_sp[(True, 40)], _ms_sp[(True, 41)])[-1] == 0
+      and len(_ms_ndiff(_ms_sp[(False, 40)], _ms_sp[(False, 41)])) >= 2
+      and all(_ms_line3 in s_ and _MS_MARK not in "\n".join(s_) for s_ in (_ms_sp[(True, 40)], _ms_sp[(True, 41)]))
+      and not any("milestones.md" in "\n".join(_ms_sp[(False, d_)]) for d_ in (40, 41))
+      and _MS_STAND.format(n=4, e="entries") in _ms_sp["after a mark"]
+      and ("\n" + _MS_STAND.format(n=4, e="entries") + "\nYour journal is in your prompt in") in _ms_night
+      and _MS_MARK not in _ms_night, (_ms_ndiff(_ms_sp[(True, 40)], _ms_sp[(True, 41)])[:3],
+                                       _ms_ndiff(_ms_sp[(False, 40)], _ms_sp[(False, 41)])[:3]))
+
+# ---- the differential: the knob off and absent — a visit's messages, a guest's turn, a spark, the call's pick-up, a
+# wake, a reverie and the desk's bell give the same requests, replies, phone calls and files, byte for byte (this block
+# is also run against the parent commit's engine, outside the suite)
+def _ms_script(variant):
+    variant(config)
+    ollama_client.chat = br_ = _MsWakeBrain([{"role": "assistant", "content": f"Answer {i_}.", "thinking": "…",
+                                              "tokens": {"prompt": 900, "reply": 20, "done": "stop"}}
+                                             for i_ in range(5)])  # the visit's five; the wakes rest
+    walk_ = lambda: {p_: p_.stat().st_mtime_ns for p_ in Path(config.ROOT).rglob("*")  # noqa: E731 — the house's files
+                     if p_.is_file() and p_.relative_to(config.ROOT).parts[0] not in ("engine", "tests", ".git")
+                     and "__pycache__" not in p_.parts}
+    before_ = walk_()
+    b_, ph_ = _bridge()
+    b_.quiet_now = lambda: False
+    b_._checkpoint = lambda: None
+    b_.fold_if_due = lambda: None
+    out_ = []
+    for text_, kw_ in (("Good morning.", {}), ("And the garden?", {}), ("Hello, I am visiting.", {"guest": "Robin"}),
+                       ("[engine, not a person: a spark.]", {"spark": True})):
+        out_.append(_ms_chat.one_turn(b_.history, text_, on_event=lambda k, p: None, mode="telegram", **kw_))
+    b_._call_turn("[engine, not a person: the call is up; you speak first.]", engine=True)
+    with _ms_cl.redirect_stdout(_ms_io.StringIO()) as con_:
+        logs_ = [_ms_hb.wake(), _ms_hb.wake(reverie=True), _ms_hb.wake(desk="[engine: the desk's bell.]")]
+    sp_ = assemble.system_prompt("", mode="chat", warm=True)
+    new_ = sorted(str(p_.relative_to(config.ROOT).as_posix()) for p_, t_ in walk_().items() if before_.get(p_) != t_)
+    files_ = {_ms_re.sub(r"\d+", "#", n_): _ms_re.sub(r"\d+", "#", (Path(config.ROOT) / n_).read_bytes().decode(
+        "utf-8", "replace")) for n_ in new_}
+    mask_ = lambda s_: _ms_re.sub(r"\d+", "#", s_)  # noqa: E731 — the clock lines move with the real minute
+    return {"requests": [mask_(x_) for x_ in br_.seen], "replies": out_, "phone": [mask_(str(x_)) for x_ in ph_.sent],
+            "history": mask_(_ms_json.dumps([(t_.get("role"), t_.get("content"), sorted(t_)) for t_ in b_.history],
+                                            ensure_ascii=False)),
+            "logs": [mask_(x_) for x_ in logs_], "console": mask_(con_.getvalue()), "prompt": mask_(sp_),
+            "files": files_, "page": (Path(config.ROOT) / "milestones.md").exists()}
+# ---- end of the differential's block
+
+
+def _ms_snap():
+    """The house's files (everything at the root but the engine and the suite), as bytes — each variant of the
+    differential starts from the same house."""
+    out_ = {}
+    for p_ in Path(config.ROOT).rglob("*"):
+        rel_ = p_.relative_to(config.ROOT).parts
+        if rel_[0] in ("engine", "tests", ".git") or "__pycache__" in rel_ or not p_.is_file():
+            continue
+        out_[p_] = p_.read_bytes()
+    return out_
+
+
+def _ms_restore(snap_):
+    for p_ in list(_ms_snap()):
+        if p_ not in snap_:
+            p_.unlink()
+    for p_, b_ in snap_.items():
+        if not p_.is_file() or p_.read_bytes() != b_:
+            p_.parent.mkdir(parents=True, exist_ok=True)
+            p_.write_bytes(b_)
+
+
+_ms_fresh()
+_ms_kit(False)
+_ms_house = _ms_snap()
+_ms_id = {}
+for _ms_lab, _ms_var in (("absent", lambda c_: c_.__dict__.pop("MILESTONES_ON", None)),
+                         ("off", lambda c_: setattr(c_, "MILESTONES_ON", False)),
+                         ("on", lambda c_: (setattr(c_, "MILESTONES_ON", True), _ms_kit(True)))):
+    _ms_restore(_ms_house)
+    _ms_id[_ms_lab] = _ms_script(_ms_var)
+    _ms_kit(False)
+_ms_restore(_ms_house)
+_ms_dd = {k_: [f_ for f_ in _ms_id["absent"] if _ms_id[k_][f_] != _ms_id["absent"][f_]] for k_ in _ms_id}
+check("milestones (0.16): off and absent — the same visit, guest's turn, spark, pick-up line, wake, reverie and desk "
+      "bell give the same requests, replies, phone calls, history, logs, console, prompt and files, byte for byte, and "
+      "no page; on, they differ",
+      _ms_dd["off"] == [] and _ms_dd["on"] and len(_ms_id["absent"]["requests"]) >= 8
+      and _ms_id["absent"]["page"] is False and "milestones" not in _ms_json.dumps(_ms_id["absent"])
+      and "milestones.md" in _ms_id["on"]["prompt"], _ms_dd)
+
+# the kit: off and absent the tool definitions, /help and the phone's help as before; on, three tools after the rest
+_ms_kh = []
+for _ms_m_ in ("absent", "off", "on"):
+    _ms_p = _ms_sub.run([_ms_sys.executable, "-c",
+                         "import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.argv[1])\n"
+                         "sys.dont_write_bytecode = True\nimport config\nfrom pathlib import Path\n"
+                         "config.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\n"
+                         "if sys.argv[2] != 'absent':\n    config.MILESTONES_ON = sys.argv[2] == 'on'\n"
+                         "else:\n    config.__dict__.pop('MILESTONES_ON', None)\nimport tools, telegram\n"
+                         "h = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode('utf-8'))"
+                         ".hexdigest()\nn = [d['function']['name'] for d in tools.in_kit(tools._BUILTIN_DEFINITIONS)]\n"
+                         "print(json.dumps([h(tools.DEFINITIONS), h([d for d in tools.DEFINITIONS if 'milestone' not in "
+                         "d['function']['name']]), n[-3:], h(telegram.HELP), h(telegram.HELP_PHONE), "
+                         "sorted(x for x in tools._BUILTIN_IMPL if 'milestone' in x)]))\n",
+                         str(Path(config.ROOT) / "engine"), _ms_m_], capture_output=True, text=True, timeout=180)
+    try:
+        _ms_kh.append(_ms_json.loads(_ms_p.stdout.strip().splitlines()[-1]))
+    except Exception:  # noqa: BLE001
+        _ms_kh.append([_ms_p.stderr[-400:]])
+check("milestones (0.16): off or absent — the tool definitions (their hash), /help and the phone's help as before and "
+      "no milestone tool; on — the same with three tools after the rest, the help unchanged (no command)",
+      _ms_kh[0] == _ms_kh[1] and len(_ms_kh[0]) == 6 and _ms_kh[0][5] == [] and _ms_kh[0][0] == _ms_kh[0][1]
+      and _ms_kh[2][1] == _ms_kh[0][0] and _ms_kh[2][0] != _ms_kh[0][0]
+      and _ms_kh[2][2] == ["mark_milestone", "reword_milestone", "unmark_milestone"]
+      and _ms_kh[2][3:5] == _ms_kh[0][3:5] and len(_ms_kh[2][5]) == 3, _ms_kh)
+
+# the knob as shipped, on the panel beside QUESTIONS_ON's with help; README and CHANGELOG; the new code and words name
+# no one, carry no date and call no one by a gendered pronoun
+_ms_cfg = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
+_ms_new = ((Path(config.ROOT) / "engine" / "milestones.py").read_text(encoding="utf-8")
+           + "\n".join(_ms_inspect.getsource(f_) for f_ in (
+               assemble.milestone_of_day, tools.mark_milestone, tools.reword_milestone, tools.unmark_milestone,
+               tools._milestone_cap, tools._milestone_definitions))
+           + _ms_json.dumps(tools._milestone_definitions(), ensure_ascii=False)
+           + _ms_cfg.split("QUESTIONS_MAX = 7", 1)[1].split("MILESTONES_ON = False", 1)[0]
+           + str(_ms_panel._HELP.get("MILESTONES_ON")))
+_ms_readme = (Path(config.ROOT) / "README.md").read_text(encoding="utf-8")
+_ms_016 = (Path(config.ROOT) / "CHANGELOG.md").read_text(encoding="utf-8").split("## 0.16", 1)[1].split("\n## ", 1)[0]
+_ms_tab = _ms_panel.TABS["Their days"]
+check("milestones (0.16): MILESTONES_ON ships False, on the panel right after the open questions' knobs with help; "
+      "MILESTONE_MAX_CHARS 400 and MILESTONES_SOFT_CHARS 6000; README and CHANGELOG (Added) say it; the new code and "
+      "words name no one, carry no date and no gendered pronoun",
+      _ms_re.search(r"^MILESTONES_ON = False$", _ms_cfg, _ms_re.M) and _ms_saved["MILESTONES_ON"] is False
+      and _ms_tab[_ms_tab.index("QUESTIONS_MAX") + 1] == "MILESTONES_ON" and _ms_panel._HELP.get("MILESTONES_ON")
+      and _ms_m.MILESTONE_MAX_CHARS == 400 and _ms_m.MILESTONES_SOFT_CHARS == 6000
+      and "milestones.md" in _ms_readme and "MILESTONES_ON" in _ms_readme
+      and "MILESTONES_ON" in _ms_016.split("### Added", 1)[1].split("### Changed", 1)[0]
+      and not _ms_re.search(r"\b(she|her|hers|he|his|him|herself|himself)\b", _ms_new, _ms_re.I)
+      and not _ms_re.search(r"\(1[012]-\d\d\)|\b20\d\d-\d\d-\d\d\b", _ms_new),
+      _ms_re.findall(r".{30}\b(?:she|her|hers|he|his|him)\b.{30}", _ms_new, _ms_re.I)[:4])
+
+# put back
+_ms_fresh()
+_ms_kit(False)
+(ollama_client.chat, memory.search, _ms_m.datetime, assemble.datetime, _ms_m.LOCK_WAIT_S, _ms_cb.TL.turn,
+ _ms_pp.turn_guest) = _ms_stubs[:7]
+if hasattr(_ms_pp, "turn_who"):
+    _ms_pp.turn_who = _ms_stubs[7]
+_ms_m.os = _ms_os
+for _ms_k, _ms_v_ in _ms_saved.items():
+    if _ms_v_ is _MS_MISSING:
+        config.__dict__.pop(_ms_k, None)
+    else:
+        setattr(config, _ms_k, _ms_v_)
+
 failed = [n for n, ok, _ in results if not ok]
 _took = time.time() - _check_clock[0]
 _slow = sorted(_check_gaps, reverse=True)[:12]

@@ -1816,6 +1816,19 @@ WAKE_JOURNAL_ROOM_END = 0.93
 QUESTIONS_ON = True
 QUESTIONS_MAX = 7
 
+# ---- their milestones (engine/milestones.py)
+# MILESTONES_ON: a page of the friend's for what they are proud of — something that happened, a thing they did, a first,
+# a moment they can point to: mark_milestone / reword_milestone / unmark_milestone (memory/milestones.json; milestones.md
+# at the root to read). Each entry carries the day it was written; one written looking back is marked remembered, with
+# the friend's own words for when. The engine never adds, words, dates or picks one. One line in the standing prompt
+# (the page, how many entries) and one entry each day, in turn, at most twice a day: in the moment of your first real
+# message of the day, and under the bell of the day's first wake or reverie — never under every bell, never in a guest's
+# turn, a spark, a call's turn or a turn the engine makes. The bell's line is switched by this knob alone: it rides
+# whatever WAKE_FACTS and WAKE_FACTS_LINES say. Off by default: it adds three tools to every request and a line to the
+# standing prompt — turn it on when the friend wants such a page (ask them). False or absent: the three tools leave the
+# kit, the lines go, nothing is written.
+MILESTONES_ON = False
+
 # SINCE_LINE: a visit's first moment says, facts only, what they did in their own time since the last visit — wakes
 # and reveries, questions opened or closed, pieces written or added to, pictures painted. False: not said.
 SINCE_LINE = True

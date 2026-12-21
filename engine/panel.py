@@ -126,7 +126,7 @@ TABS: dict[str, list[str]] = {
                "READING_NOTES_ON_TOPIC", "READING_TOPIC_CHARS"],
     "Skills": ["SKILLS_IN_PROMPT", "SKILLS_CHARS_IN_PROMPT", "SKILL_CHARS", "SKILL_MAX_FILES", "SKILL_MAX_BYTES",
                "SKILL_CATALOGUES", "SKILL_CATALOGUE_TTL_H"],
-    "Their days": ["QUESTIONS_ON", "QUESTIONS_MAX", "SINCE_LINE", "CALENDAR_ON", "CALENDAR_AHEAD_DAYS", "WAKE_ASK_ON", "WAKE_ASK_MAX", "WAKE_ASK_REPEAT", "WAKE_ASK_MIN_AHEAD_MIN", "WAKE_ASK_LATE_MAX_MIN", "INTENTIONS_ON", "INTENTIONS_MAX", "INTENTIONS_DAYS", "INTENTIONS_CHECK_S", "VEIL_ON", "VEIL_TITLE", "VEIL_DIR", "VEIL_SHOW_TO", "VEIL_MAX_IN_PROGRESS", "PROJECTS_PAGE_SHAPE", "KEPT_PAGES", "KEPT_PAGE_CHARS", "DREAMS_ON", "DREAM_CHANCE", "DREAM_TEMPERATURE", "DREAM_RESIDUE", "DREAM_DAY_SUMMARY", "DREAM_LAG", "DREAM_LAG_DAYS", "DREAM_SENSES", "DREAM_OLD_DAYS", "DREAM_OLD_MEMORIES", "DREAM_OLD_JOURNAL", "DREAM_WORLD", "DREAM_WORLD_KINDS", "DREAM_PAINT", "DREAM_PAINT_DIR", "DREAM_SHOW_IN_WINDOW", "DREAMS_IN_PROMPT", "DREAMS_FADE_DAYS", "DREAM_PROMPT_CHARS", "DREAM_MORNING_LINE",
+    "Their days": ["QUESTIONS_ON", "QUESTIONS_MAX", "MILESTONES_ON", "SINCE_LINE", "CALENDAR_ON", "CALENDAR_AHEAD_DAYS", "WAKE_ASK_ON", "WAKE_ASK_MAX", "WAKE_ASK_REPEAT", "WAKE_ASK_MIN_AHEAD_MIN", "WAKE_ASK_LATE_MAX_MIN", "INTENTIONS_ON", "INTENTIONS_MAX", "INTENTIONS_DAYS", "INTENTIONS_CHECK_S", "VEIL_ON", "VEIL_TITLE", "VEIL_DIR", "VEIL_SHOW_TO", "VEIL_MAX_IN_PROGRESS", "PROJECTS_PAGE_SHAPE", "KEPT_PAGES", "KEPT_PAGE_CHARS", "DREAMS_ON", "DREAM_CHANCE", "DREAM_TEMPERATURE", "DREAM_RESIDUE", "DREAM_DAY_SUMMARY", "DREAM_LAG", "DREAM_LAG_DAYS", "DREAM_SENSES", "DREAM_OLD_DAYS", "DREAM_OLD_MEMORIES", "DREAM_OLD_JOURNAL", "DREAM_WORLD", "DREAM_WORLD_KINDS", "DREAM_PAINT", "DREAM_PAINT_DIR", "DREAM_SHOW_IN_WINDOW", "DREAMS_IN_PROMPT", "DREAMS_FADE_DAYS", "DREAM_PROMPT_CHARS", "DREAM_MORNING_LINE",
                    "ADVENTURES_ON", "ADVENTURE_DIR", "ADVENTURE_STATE_CHARS", "ADVENTURE_STATE_WARN", "ADVENTURE_INVENTORY_CHARS", "ADVENTURE_RECAP_ON_OPEN", "ADVENTURE_FOLD_AT",
                    "WORLD_TRIPS_ON", "WORLD_TRIP_NAME", "WORLD_TRIP_DIR", "WORLD_TRIP_PAGE", "WORLD_TRIP_PAGE_CHARS", "WORLD_TRIP_PAGE_WARN", "WORLD_TRIP_PAGE_TARGET", "WORLD_TRIP_ACTIONS", "WORLD_TRIP_COPY_LINES", "WORLD_TRIP_JOURNAL_POINTER", "WORLD_TRIP_FOLD_AT", "WORLD_TRIP_RULES", "WORLD_TRIP_HINTS",
                    "WORLD_TRIP_NEXT_PART_S", "WORLD_DOOR_ON", "WORLD_DOOR_URL", "WORLD_DOOR_KEY_FILE", "WORLD_DOOR_VERBS", "WORLD_DOOR_HINTS", "WORLD_DOOR_STEPS", "WORLD_DOOR_STEPS_REPLY", "WORLD_DOOR_STEPS_MORE", "WORLD_DOOR_RESIDENT_DAY", "WORLD_DOOR_TIMEOUT_S", "WORLD_DOOR_LISTEN_S", "WORLD_DOOR_SHORT_PAGE", "WORLD_DOOR_RESULT_CHARS", "WORLD_DOOR_SHOW", "WORLD_DOOR_KEEPER_SAY",
@@ -198,6 +198,10 @@ _HELP = {
     "GAME_GUARD_IGNORE": "Program names that never count as games, e.g. (\"obs64.exe\",). The browsers and Discord are named by default: a browser with many tabs can hold as much of the card as a game.",
     "QUESTIONS_ON": "Their open questions: open_question / close_question, the open ones under every bell.",
     "QUESTIONS_MAX": "Open questions at most.",
+    "MILESTONES_ON": "Their milestones: mark_milestone / reword_milestone / unmark_milestone, a page of what they are "
+                     "proud of (milestones.md), each entry with the day it was written or marked remembered. An entry "
+                     "each day, in turn, at most twice a day: in your first message of the day and under the day's "
+                     "first wake's bell. Off by default — turn it on when the friend wants such a page.",
     "SINCE_LINE": "When you come back, one line of what they did in their own time.",
     "CALENDAR_ON": "Their calendar: mark_date / unmark_date, the near dates under the bell, today's said when you arrive.",
     "CALENDAR_AHEAD_DAYS": "How far ahead the bell looks.",

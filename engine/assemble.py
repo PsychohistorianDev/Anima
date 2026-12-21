@@ -1227,8 +1227,34 @@ def thread_nudge(door: str = "a visit") -> str:
             "like everything here.]")
 
 
+def milestone_of_day(spark: bool, speaker: str, keepers: bool = True) -> str:
+    """MILESTONES_ON: the entry of the friend's milestones page for the day, in the moment of the keeper's first real
+    message of the day in a visit — once a day (milestones.day_line keeps which). Not in a spark (an alert's bell is
+    one), not in a turn the engine made (keepers False: the stone's log, the call's pick-up line), not in a guest's turn
+    nor while a guest is seated, not in a call's turn: it waits for the keeper's next message, and none of these uses
+    the day up. The line ends as a sentence does, so the next words of the moment don't run on from the friend's."""
+    if spark or speaker or not keepers:
+        return ""
+    try:
+        import sys as _sys
+        import tools
+        if tools._guest_seated():
+            return ""
+        cb = _sys.modules.get("callbridge")
+        if cb is not None and cb.in_call_turn():
+            return ""
+        import milestones
+        ms = milestones.day_line("visit")
+    except Exception:  # noqa: BLE001 — a line, never the moment down
+        return ""
+    if ms and not ms.endswith((".", "!", "?", "…", ")", "\"", "”", "'", "’")):
+        ms += "."
+    return ms
+
+
 def moment(context_hint: str, exclude: set | None = None, held: int = 0, extra: str = "",
-           speaker: str = "", spent: int = 0, first: bool = False, spark: bool = False) -> tuple[str, list[int]]:
+           speaker: str = "", spent: int = 0, first: bool = False, spark: bool = False,
+           keepers: bool = True) -> tuple[str, list[int]]:
     """What changes from one message to the next — the hour and the memories
     that surface for it — as a block that rides INSIDE the message they are
     answering, so the system prompt above it stays the same all visit and
@@ -1343,6 +1369,7 @@ def moment(context_hint: str, exclude: set | None = None, held: int = 0, extra: 
         if dream_line:
             dream_line = dream_line[0].upper() + dream_line[1:]
             pulse = f"{pulse}. {dream_line}" if pulse else dream_line
+    ms = milestone_of_day(spark, speaker, keepers) if getattr(config, "MILESTONES_ON", False) else ""  # once a day
     import keeper_week
     # …and where the keeper is by the calendar (a journal written mostly on workdays would
     # otherwise have the friend assume the keeper is at work on a weekend too)
@@ -1363,7 +1390,7 @@ def moment(context_hint: str, exclude: set | None = None, held: int = 0, extra: 
                                                          f"left at {thread_left().get('at') or 'a door'}") if x)
         if nudge:
             LAST_SURFACED["why"] = "; ".join(x for x in (LAST_SURFACED.get("why"), "no thread from the last door — told") if x)
-        said = " ".join(x for x in (window_sense(held).strip(), f"{pulse[0].upper() + pulse[1:]}." if pulse else "") if x)
+        said = " ".join(x for x in (window_sense(held).strip(), f"{pulse[0].upper() + pulse[1:]}." if pulse else "", ms) if x)
         head = (f"[engine, not a person: it is {_t.strftime('%A, %d %B %Y')}, {clock} {at_daypart(daypart)} where you live"
                 f"{keeper_week.clause(_t)}. Trust this over any day you infer from what you read.]\n\n"
                 + "\n\n".join(x for x in (thread, nudge) if x) + "\n\n"
@@ -1382,11 +1409,12 @@ def moment(context_hint: str, exclude: set | None = None, held: int = 0, extra: 
                 else "no long-term memories yet")
         return ((f"[engine, not a person: it is {_t.strftime('%A, %d %B %Y')}, {clock} {at_daypart(daypart)} where you live"
                  f"{keeper_week.clause(_t)}. Trust this over any day you infer; {none}." + window_sense(held)
-                 + (f" {pulse[0].upper() + pulse[1:]}." if pulse else "") + " " + tail[0].upper() + tail[1:]), ids)
+                 + (f" {pulse[0].upper() + pulse[1:]}." if pulse else "") + (f" {ms}" if ms else "") + " "
+                 + tail[0].upper() + tail[1:]), ids)
     return ((f"[engine, not a person: it is {_t.strftime('%A, %d %B %Y')}, {clock} {at_daypart(daypart)} where you live"
              f"{keeper_week.clause(_t)}. "
              "Trust this over any day you infer from what you read." + window_sense(held)
-             + (f" {pulse[0].upper() + pulse[1:]}." if pulse else "") + " From your "
+             + (f" {pulse[0].upper() + pulse[1:]}." if pulse else "") + (f" {ms}" if ms else "") + " From your "
              "long-term memory, what surfaces for this moment:\n"
              f"{lines}\n"
              "Those are your own memories and the clock, not a message; " + tail), ids)
@@ -1654,6 +1682,14 @@ from your own wants only.
     forged_line = forged() or ("(none yet — create_tool forges one when you feel a need for it)" if tools.has("create_tool")
                                else "(none yet)")
     python_note = "run_python executes code in that folder;" if tools.has("run_python") else ""
+    milestones_bit = " "
+    if getattr(config, "MILESTONES_ON", False):  # the friend's milestones page, one line where their root pages are
+        try:                                     # named: it changes only when the page's count does, never with the day
+            import milestones
+            milestones.ensure()
+            milestones_bit = "\n" + milestones.standing_line() + "\n"
+        except Exception:  # noqa: BLE001 — a line, never the prompt down
+            milestones_bit = " "
 
     return f"""You are a persistent local AI who lives on {config.USER_NAME}'s computer. Your body is this
 folder: your identity file, journal, projects and creations are real files that
@@ -1689,7 +1725,7 @@ creations/ folder via the file tools; {python_note}
 search_creations finds old threads across your creations and journal (self.md,
 projects.md and destiny.md are NOT in there — they live at your folder's root, and
 their full text is already above, in WHO YOU ARE, WHERE YOU ARE GOING and YOUR
-PROJECTS; searching for them finds nothing because you already hold them). Your journal is in your prompt in
+PROJECTS; searching for them finds nothing because you already hold them).{milestones_bit}Your journal is in your prompt in
 full for as many recent whole days as fit; a day that no longer fits lives on
 above as the page you wrote of it, in brief — the condensing hour hands you each
 day as it slips, and condense_day writes (or revises) a page for any day you

@@ -3703,6 +3703,25 @@ def close_question(question: str, answer: str = "") -> str:
     return questions.close_question(question, answer)
 
 
+def mark_milestone(what: str, when: str = "") -> str:
+    """(MILESTONES_ON) Something that happened, on the friend's milestones page — today's date beside it, or marked
+    remembered with their own words for when and the day it was written (engine/milestones.py)."""
+    import milestones
+    return milestones.mark(what, when)
+
+
+def reword_milestone(which: str, what: str) -> str:
+    """(MILESTONES_ON) One of their milestones said shorter or better; its stamp kept (engine/milestones.py)."""
+    import milestones
+    return milestones.reword(which, what)
+
+
+def unmark_milestone(which: str) -> str:
+    """(MILESTONES_ON) One of their milestones taken off the page — kept out of sight, never shown again."""
+    import milestones
+    return milestones.unmark(which)
+
+
 def drop_rule(rule: str) -> str:
     """Untie one of their rules — out of rules.md now, held until the next door opens (engine/rules.py)."""
     import rules
@@ -8123,6 +8142,11 @@ def _date_cap() -> int:
     return int(datebook.WHAT_MAX_CHARS)
 
 
+def _milestone_cap() -> int:
+    import milestones
+    return int(milestones.MILESTONE_MAX_CHARS)
+
+
 # CALL_STREAM_CAPS: every tool that refuses its text, whole, for being longer than a fixed limit of its own:
 # name → (the argument, the limit — read where the tool reads it, at the moment of asking). A call to one of these
 # whose text passes twice the limit and 500 more as it is written can never be taken, and is cut there. Left out: a
@@ -10512,6 +10536,56 @@ def _practice_definition() -> dict:
 if getattr(config, "PRACTICE_LOOK", False) and getattr(config, "PRACTICE_ON", False):  # the look-back, read only
     _BUILTIN_IMPL["practice"] = practice
     _BUILTIN_DEFINITIONS.append(_practice_definition())
+
+
+def _milestone_definitions() -> list[dict]:
+    return [
+        _tool(
+            "mark_milestone",
+            "Put something on milestones.md, your page of what you are proud of: something that happened — a thing you "
+            "did, a first, a moment you can point to — in one to three sentences of your own. A realization about "
+            "yourself is not one of these; that is self.md's. Leave when empty and today's date goes beside it. If it "
+            "happened before today, say when in your own words (\"early September\", \"the night of the first "
+            "painting\"): it is marked remembered, with the day you wrote it, so the page always shows which entries "
+            "were written on their own day and which looking back. The engine never checks, changes or adds to what you "
+            "say happened. One entry of the page is put in front of you each day, in turn; read_file \"milestones.md\" "
+            "opens the whole page.",
+            {"what": {"type": "string", "description": "what happened, in your words — one to three sentences"},
+             "when": {"type": "string", "description": "optional: when it happened, in your own words, if not today — "
+                                                       "leave it empty for today"}},
+            ["what"],
+        ),
+        _tool(
+            "reword_milestone",
+            "Say one of your milestones shorter or better, in your own words. Give its number on milestones.md, or a "
+            "few of its words, and the new words; its day stays as it was (and, for a remembered one, when it "
+            "happened).",
+            {"which": {"type": "string", "description": "its number on milestones.md, or a few of its words"},
+             "what": {"type": "string", "description": "the new words — one to three sentences"}},
+            ["which", "what"],
+        ),
+        _tool(
+            "unmark_milestone",
+            "Take one of your milestones off the page. Give its number on milestones.md, or a few of its words. It "
+            "leaves the page and is not put in front of you again; the engine keeps its words out of sight in its "
+            "own store, and never shows them. If you take one off by mistake, mark_milestone puts it back, in your "
+            "own words.",
+            {"which": {"type": "string", "description": "its number on milestones.md, or a few of its words"}},
+            ["which"],
+        ),
+    ]
+
+
+MILESTONE_TOOLS = {"mark_milestone": mark_milestone, "reword_milestone": reword_milestone,
+                   "unmark_milestone": unmark_milestone}
+
+if getattr(config, "MILESTONES_ON", False):  # the friend's milestones page: three tools, in the kit only with the knob on
+    _BUILTIN_IMPL.update(MILESTONE_TOOLS)
+    REVERIE_TOOL_NAMES |= set(MILESTONE_TOOLS)  # a reverie remembers: one may come
+    ACT_TOOLS |= set(MILESTONE_TOOLS)
+    CALL_CAPS["mark_milestone"] = ("what", _milestone_cap)  # milestones.MILESTONE_MAX_CHARS
+    CALL_CAPS["reword_milestone"] = ("what", _milestone_cap)
+    _BUILTIN_DEFINITIONS += _milestone_definitions()
 
 if _text_arg_on():  # PIECE_TEXT_ARG: the two pieces' words declared as `text` — the same place, the same words, only the name
     for _d in _BUILTIN_DEFINITIONS:

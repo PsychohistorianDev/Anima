@@ -930,6 +930,23 @@ tagged on its own: the first tag after the rename is v0.13.)
   `page_day`, and the day's copy and the export's README say so. The analyst's research queue (`research_next`) never
   counts a session page. The Discord bridge is untouched (the alert desk is Telegram's). Off or absent: every bell,
   request, phone message, journal line, copy and README as before ("session" in `ALERTS_READ_FOR` ignored).
+- **Milestones — a page of the friend's for what they are proud of** (`MILESTONES_ON`, off): three tools,
+  `mark_milestone`, `reword_milestone` and `unmark_milestone`, keep `milestones.md` at the root (the store in
+  `memory/milestones.json`, the page rewritten at every change, as the questions page is): something that happened —
+  a thing they did, a first, a moment they can point to — in one to three sentences of their own (at most 400
+  characters). An entry written about today carries today's date; one written looking back is marked remembered, with
+  their own words for when and the day it was written, so the page always says which is which. The engine never adds,
+  words, dates, reorders or picks one; a taken-off entry leaves the page and is kept out of sight in the store. One
+  line in the standing prompt (the page, how many entries — it changes only with the count, never with the day), and
+  one entry each day, in turn, at most twice a day: in the moment of the keeper's first real message of the day, and under
+  the bell of the day's first wake or reverie (whatever `WAKE_FACTS` and `WAKE_FACTS_LINES` say). Not in a guest's turn
+  or while a guest is seated, a spark, a call's turn, the desk's bell, or a turn the engine makes (the stone's log, the
+  call's pick-up line — on the Discord bridge too); none of these uses the day up, and a wake whose request was never
+  answered gives it back. The wake's log keeps a stand-in, never the entry's words. A store that cannot be read is set
+  aside untouched and said once; a page changed by hand is copied aside before it is written again; writes are under a
+  lock across processes, and a store that cannot be written is refused plainly (the day's line then not shown). Off by
+  default: it adds three tools to every request and a line to the standing prompt — turn it on when the friend wants
+  such a page. Off or absent: the tools, the prompt, every request and file as before.
 
 
 ### Changed

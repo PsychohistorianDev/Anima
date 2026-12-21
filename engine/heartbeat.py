@@ -386,6 +386,8 @@ def thread_mirror(n: int = 3) -> str:
     return "your last threads, side by side: " + " · ".join(texts)
 
 
+_MILESTONE_RODE = [""]  # MILESTONES_ON: the day's milestone line, when it rides under this wake's bell
+
 FACT_LINES = ("shelf", "room", "garden", "outside", "questions", "veil", "calendar", "desk", "intentions", "sent",
               "penpals", "gaming", "dreams", "wakes_asked", "mirror", "dealt")
 
@@ -613,7 +615,17 @@ def wake(reverie: bool = False, asked: dict | None = None, desk: str = "", month
     if opened:
         print(f"  {opened}")
     opening = "".join(x + "\n\n" for x in (thread, nudge, opened) if x)
+    _MILESTONE_RODE[0] = ""
     facts = facts_line() if not desk else ""  # under the bell: how the shelf stands, numbers and a name, nothing asked
+    if getattr(config, "MILESTONES_ON", False) and not desk:  # the friend's milestones' entry of the day, under the bell
+        try:                                                   # of the day's first wake or reverie only, whatever
+            import milestones                                  # WAKE_FACTS and WAKE_FACTS_LINES say
+            ms = milestones.day_line("wake")
+            if ms:
+                facts = (facts + "\n" if facts else "") + ms
+                _MILESTONE_RODE[0] = ms
+        except Exception:  # noqa: BLE001
+            pass
     if asked and asked.get("at"):  # a wake they asked for: their own time and their note, first under the bell
         try:
             import wakeask
@@ -632,8 +644,18 @@ def wake(reverie: bool = False, asked: dict | None = None, desk: str = "", month
         except Exception:  # noqa: BLE001
             pass
     if facts:
-        print(f"  {facts}")
-        log.append(f"\n*{facts}*")
+        if _MILESTONE_RODE[0]:  # the log and the console keep the milestone line bracketed, without the entry's words —
+            import milestones   # the night reads the log, and the entry is not one of this day's events
+            shown_facts = "\n".join(x for x in facts.split("\n") if x != _MILESTONE_RODE[0])
+            if shown_facts:
+                print(f"  {shown_facts}")
+                log.append(f"\n*{shown_facts}*")
+            mark_ = milestones.log_form(_MILESTONE_RODE[0])
+            print(f"  {mark_}")
+            log.append(f"\n*{mark_}*")
+        else:
+            print(f"  {facts}")
+            log.append(f"\n*{facts}*")
     surfaced = ""
     if warm:  # the memories that would have stood in the system prompt, on the bell instead (as a visit's ride on its message)
         try:
@@ -692,6 +714,16 @@ def wake(reverie: bool = False, asked: dict | None = None, desk: str = "", month
         log.append(f"\n*(wake ended by a fault: {type(e).__name__}: {e})*")
         print(f"\n  (wake ended by a fault, log saved: {e})")
     finally:
+        if _MILESTONE_RODE[0]:  # the day's milestone was marked used before it rode; a wake none of whose requests was
+            try:                # answered (the brain away twice, stopped before the first step) gives the day back
+                import milestones
+                if state.get("spent") is not None and state["spent"].steps:
+                    milestones.shown("wake")
+                else:
+                    milestones.not_shown("wake")
+            except Exception:  # noqa: BLE001
+                pass
+        _MILESTONE_RODE[0] = ""
         tools.paint_budget = None  # a visit is not capped
         tools.DOOR = ""  # …and a visit's door is a visit
         if stop_ctx is not None:
@@ -1264,6 +1296,10 @@ _ACT_WORDS = {"paint": "painted", "write_creation": "wrote", "append_creation": 
               "wake_me": "chose a time to wake", "cancel_wake": "took back a wake",
               "finish_project": "finished a project", "set_aside_project": "set a project aside",
               "reopen_project": "reopened a project"}
+if getattr(config, "MILESTONES_ON", False):  # the friend's milestones page
+    WRITE_TOOLS |= {"mark_milestone", "reword_milestone", "unmark_milestone"}
+    _ACT_WORDS.update({"mark_milestone": "marked a milestone", "reword_milestone": "reworded a milestone",
+                       "unmark_milestone": "took a milestone off your page"})
 _ACT_WITH_TARGET = {"paint": "painted a picture", "write_creation": "wrote a piece",
                     "append_creation": "added to a piece", "edit_creation": "changed a piece", "create_tool": "forged a tool",
                     "drew": "drew a picture", "redrew": "redrew a picture"}  # said so when no path came
