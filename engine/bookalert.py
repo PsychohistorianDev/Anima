@@ -22,8 +22,9 @@ else.
 The journal: memory/portfolio/alerts.jsonl, one line per event, appended under the book's lock the way the desk's
 journal is (bookdesk._append): "alert" (when it reached Telegram and the house, the parsed fields, the cleaned words,
 the message id), "decision" (a reading or not, and why), "reading" (the friend's words, whole), "said" (what went to the
-phone or the channel), "failed" (what tripped, in words). /alerts off writes alerts_paused.json beside it; /alerts on
-takes it away. With PORTFOLIO_EXPORT on, each day's alerts are copied to alerts/YYYY-MM-DD.txt in the export folder.
+phone or the channel), "failed" (what tripped, or that a stop cut the turn, in words). /alerts off writes
+alerts_paused.json beside it; /alerts on takes it away. With PORTFOLIO_EXPORT on, each day's
+alerts are copied to alerts/YYYY-MM-DD.txt in the export folder.
 
 ALERTS_HOURS_NY is a window in New York time (for US markets), worked out by hand (no zoneinfo — Windows may have no
 time-zone data): US Eastern is UTC−5, and UTC−4 from the second Sunday of March 02:00 local to the first Sunday of
@@ -51,6 +52,9 @@ NO_READING = "(no reading — {why})"
 UNREADABLE = "(the house could not read this alert's last line — no reading)"
 TRIPPED = "(no reading — the house tripped on it)"
 TEST_TAIL = " (test)"
+CUT = "the bridge stopped while {friend} was reading"  # ALERTS_CUT_UNANSWERED: the keeper's line, and the journal's why
+CUT_AGAIN = "; /read {ticker} asks again"
+CUT_FIT_MIN = 10  # a bell is written this soon after its decision, at the most
 WHY = {
     "guest": "a guest is at the desk",
     "paused": "the alerts are paused (/alerts on)",
@@ -1254,6 +1258,43 @@ def decide(a: dict, posted: float, taken: float, guest: bool, night: bool = Fals
 
 def channel_line(why_words: str, test: bool) -> str:
     return (coming() if not why_words else NO_READING.format(why=why_words)) + (TEST_TAIL if test else "")
+
+
+def cut_why() -> str:
+    return CUT.format(friend=_friend())
+
+
+def cut_line(ticker: str, test: bool) -> str:
+    """Under an alert whose reading a stop cut off. /read is named only where there is one (SIZE_ON and the book on)."""
+    import booksize
+    return channel_line(cut_why() + (CUT_AGAIN.format(ticker=ticker) if booksize.on() else ""), test)
+
+
+def cut_decision(bell_text: str, es: list[dict], but=(), keepers: bool = False) -> tuple[dict | None, bool]:
+    """The decision a cut bell came from: the newest "read" of the same name, a test or not as the bell, written in the
+    minutes before the bell's own time — first of all one with nothing after it. (the decision or None, whether the
+    journal already has its end: a reading, or that it failed). but: ids already spoken for. keepers: the bell stands as
+    the keeper's words — None when any that fits was answered (then the keeper may have pasted it)."""
+    import bookdesk
+    m = re.match(r"\[engine: the alert desk — ([^\n]{1,20}?, \d\d:\d\d)\. (A TEST )?", bell_text)
+    n = re.search(r"^\(([^·\n]+?) · ", bell_text, re.M)
+    if not m or not n:
+        return None, False
+    read = {e.get("id") for e in es if e.get("type") == "reading"}
+    ended = read | {e.get("id") for e in es if e.get("type") == "failed"}
+    fits = []
+    for e in reversed(es):
+        if (e.get("type") != "decision" or not e.get("read") or e.get("book") != n.group(1)
+                or bool(e.get("test")) != bool(m.group(2))):
+            continue
+        t = _dt(_wall(e))
+        if t is not None and any(f"{bookdesk.day_label(x)}, {x:%H:%M}" == m.group(1)
+                                 for x in (t + timedelta(minutes=k) for k in range(CUT_FIT_MIN + 1))):
+            fits.append(e)
+    if keepers and any(e.get("id") in read for e in fits):
+        return None, False
+    fits = sorted((e for e in fits if e.get("id") not in but), key=lambda e: e.get("id") in ended)
+    return (fits[0], fits[0].get("id") in ended) if fits else (None, False)
 
 
 # ---- the bell --------------------------------------------------------------------------------------------------------

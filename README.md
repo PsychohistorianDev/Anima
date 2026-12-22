@@ -2652,6 +2652,7 @@ that. With `ALERTS_MORNING_LINE` (off) the night's end brings one post with
 sound naming what came in it: each alert's time, name, price, kinds and what
 the desk did, nothing of the book. A guest never sees an
 alert or a reading. `/alerts` shows the day; `/alerts off` and `/alerts on`.
+A reading the bridge's stop cut off is said under its alert (`ALERTS_CUT_UNANSWERED`, on).
 
 **The stop-and-size block** (`SIZE_ON`, off by default; needs the book, and
 for `/read` the alert desk): after the friend's reading on an alert, the house

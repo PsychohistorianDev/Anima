@@ -140,6 +140,8 @@ def save_transcript(turns: list[dict], tag: str = "", path: Path | None = None) 
             who = _carried_who(t) or who
         if t.get("_spark") or t.get("_engine_label"):  # the engine's line that opened a spark, or one of its own
             who = t.get("_engine_label") or "engine — a spark"  # or its own name: "engine — the game", a game's wrap-up
+        elif t.get("_alert") and t["role"] == "user" and alerts_cut_on():  # a bell still being read: its _spark is put on
+            who = "engine — a spark"  # after the friend's turn, and a stop saves before that — never as the keeper's
         if eyes_turn(t):  # PAUSE_KEEPER_TURNS_ONLY: the picture shown back to the friend — the engine's line, not the keeper's
             who = EYES_LABEL
         if t.get("_trip") and t["role"] == "user" and not t.get("_guest"):  # the place's words: no line of them can
@@ -222,11 +224,13 @@ def clear_carry() -> None:
         pass
 
 
-def carry_orphan(tag: str = "telegram", exclude: Path | None = None) -> str:
+def carry_orphan(tag: str = "telegram", exclude: Path | None = None, bells_out=None) -> str:
     """A visit the last bridge died with — saved after every reply, never ended, no stashed room to resume — leaves
     its carry too: its last turns read from the transcript, dated by the
     file's last write (the visit's last reply), so the hours rule still holds. Before the orphan's afterglow signs
-    the file. Returns the line for the console, "" when there is no orphan or nothing to carry."""
+    the file. bells_out: takes the bells the friend never answered out of the turns (ALERTS_CUT_UNANSWERED) — one saved
+    under the keeper's name isn't carried as the keeper's words either. Returns the line for the console, "" when there
+    is no orphan or nothing to carry."""
     f = orphaned_visit(tag, exclude=exclude)
     if not f:
         return ""
@@ -234,7 +238,10 @@ def carry_orphan(tag: str = "telegram", exclude: Path | None = None) -> str:
         when = datetime.fromtimestamp(f.stat().st_mtime)
     except OSError:
         when = None
-    n = leave_carry(load_transcript(f), f, when=when)
+    turns = load_transcript(f)
+    if bells_out:
+        turns = bells_out(turns)
+    n = leave_carry(turns, f, when=when)
     return f"the last visit ended without a goodbye ({f.name}) — its last {n} turns ride at the next message" if n else ""
 
 
@@ -348,6 +355,53 @@ def _alert_marks_back(turns: list[dict]) -> None:
             continue
         if inside and t.get("role") == "assistant" and not t.get("_after"):
             t["_alert_part"] = "transcript"
+
+
+READ_BELL_HEAD = "[engine: a reading asked for — "  # a /read's bell (booksize.read_head), known the same way
+# both bells' last line (bookalert.bell, booksize.read_ask), whatever the keeper's name was when it was written
+_BELL_ASK = re.compile(r"^Write a short reading (?:for [^\n]+?, now,|as you would,)[^\n]* The decision is [^\n]+?'s\.[ \t]*$",
+                       re.M)
+
+
+def alerts_cut_on() -> bool:
+    return bool(getattr(config, "ALERTS_ON", False)) and getattr(config, "ALERTS_CUT_UNANSWERED", False) is True
+
+
+def cut_bells(turns: list[dict], look=None) -> tuple[list[dict], list[dict], int]:
+    """ALERTS_CUT_UNANSWERED: the visit without the bells the friend never answered — an alert's or a /read's bell with no
+    turn of the friend's (not a word, not a step) before the next user turn or the end. Words after the bell's own last
+    line stay, as a turn of their own. A turn known as the engine's (its marks, or its label in the transcript) is cut;
+    one that reads as the keeper's — a bell saved under the keeper's name, or one the keeper pasted — only when
+    look(bell, engines) says the journal shows that alert unanswered. look is asked about every bell, the engine's first,
+    the newest first. Left alone, and counted: the keeper's by that rule; a bell whose end isn't found, one with another
+    speaker's label after it, one a fold's or a carry's account rides on. Returns (the turns — the list handed in is not
+    changed; what was cut: {"at": its index, "bell": its words, "gone": no turn left of it}; how many left alone)."""
+    found, stuck = [], 0
+    for i, t in enumerate(turns):
+        said = t.get("content") if t.get("role") == "user" else None
+        if (not isinstance(said, str) or not said.startswith((ALERT_BELL_HEAD, READ_BELL_HEAD))
+                or (i + 1 < len(turns) and turns[i + 1].get("role") != "user")):
+            continue
+        end = _BELL_ASK.search(said)
+        rest = said[end.end():].strip() if end else ""
+        if not end or re.match(r"\*\*[^*\n]{1,120}:\*\*", rest) or t.get("_fold_when") or t.get("_carry"):
+            stuck += 1
+            continue
+        found.append((bool(t.get("_spark") or t.get("_alert") or t.get("_engine_label")), i, said[:end.end()], rest))
+    gone: dict = {}
+    for engines, i, bell, rest in sorted(found, key=lambda x: (x[0], x[1]), reverse=True):
+        ok = look(bell, engines) if look else False
+        if engines or ok:
+            gone[i] = (bell, rest)
+        else:
+            stuck += 1
+    out = []
+    for i, t in enumerate(turns):
+        if i not in gone:
+            out.append(t)
+        elif gone[i][1]:
+            out.append(dict({k: v for k, v in t.items() if k not in ("_engine", "_spark", "_alert")}, content=gone[i][1]))
+    return out, [{"at": i, "bell": b, "gone": not rest} for i, (b, rest) in sorted(gone.items())], stuck
 
 
 def orphaned_visit(tag: str = "telegram", exclude: Path | None = None) -> Path | None:

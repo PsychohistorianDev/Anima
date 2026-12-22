@@ -2479,6 +2479,14 @@ ALERTS_MORNING_LINE = False
 # read those than nothing. False or absent: as before ("session" in ALERTS_READ_FOR is then ignored).
 ALERTS_SESSION_PAGES = False
 ALERTS_SESSION_DAYS = 30
+# ALERTS_CUT_UNANSWERED — an alert's bell (or a /read's) whose reading was cut off when the bridge stopped. Its bell stands
+# in the saved visit with no turn of the friend's after it; without this it comes back at the next start as an unanswered
+# message, a page long, and the next alert's reading can be about the earlier name. With it, such a bell is taken out when
+# the visit is picked back up, and before its afterglow; the alert's journal says the turn was cut, and one line under the
+# alert tells you, once — the friend is neither told nor asked again. A bell that reads as your own words (one you pasted)
+# goes only when the journal shows that alert decided and never answered. A bell saved while the friend is still reading
+# is written as the engine's line. Does nothing unless ALERTS_ON. False or absent: as before.
+ALERTS_CUT_UNANSWERED = True
 # SIZE_ON — the stop-and-size block (engine/booksize.py): after the friend's reading on an alert, and after a reading you
 # ask for with /read NAME [price] on the phone, the house sends you one message of its own — your own rules worked out
 # from the book, an upper limit and not a suggestion; the friend never works the sums out. The stop: SIZE_STOP_PCT%

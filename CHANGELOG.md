@@ -1257,6 +1257,17 @@ tagged on its own: the first tag after the rename is v0.13.)
   who spoke after it: the whole visit, as before. A visit picked back up (`ORPHAN_RESUME_H`) and the fold are
   unchanged. Both bridges; the parlor has no such afterglow. Needs `AFTERGLOW_SINCE_PAUSE`. Off or absent: no file,
   the whole visit.
+- **An alert cut off by a stop came back as the keeper's message** (`ALERTS_CUT_UNANSWERED`, on; does nothing without
+  `ALERTS_ON`): when the bridge stopped while the friend was reading an alert, its bell, a page long, was saved under
+  the keeper's name with no reply, came back at the next start as an unanswered message, and the next alert's reading
+  could be about the earlier name. Now a bell saved mid-reading is written as the engine's line, and at a start (a
+  visit picked back up, the `/restart` stash, the afterglow and the carry of an older visit) an alert's or a `/read`'s
+  bell with nothing of the friend's after it is taken out before the friend sees the visit; words after the bell's end
+  stay. One that reads as the keeper's own message (it may be pasted) goes only when the journal shows that alert to be
+  read and never answered; else it stays, said in the console. The alert's journal gets a "failed" line and the keeper
+  one line under the alert ("… /read ABCD asks again" with `SIZE_ON`; in the chat when the channel can't be reached,
+  never with a guest seated), once. The friend is told nothing and not asked again; a visit holding only such a bell
+  wakes no one and is left unsigned. Off or absent: as before.
 
 ## 0.15 — 2026-10-24 → 2026-11-11
 

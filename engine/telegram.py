@@ -835,6 +835,8 @@ class Bridge:
             except Exception as e:  # noqa: BLE001
                 print(f"  (the transcript mend didn't run: {e})", flush=True)
         self.reflected_upto = int(state.get("reflected_upto") or 0)
+        if chat.alerts_cut_on():  # ALERTS_CUT_UNANSWERED: a bell the friend never answered doesn't come back
+            self.history, self.reflected_upto = self._bells_out(self.history, self.reflected_upto)
         self.last_activity = float(state.get("last_activity") or time.time())
         self.last_word = float(state.get("last_word") or self.last_activity)
         self.offset = int(state.get("offset") or 0)
@@ -7385,6 +7387,72 @@ class Bridge:
                 pass
         return True
 
+    def _bells_out(self, hist: list, upto: int = 0) -> tuple[list, int]:
+        """ALERTS_CUT_UNANSWERED, at a start: the visit without the bells the friend never answered (chat.cut_bells), and
+        `upto` — a place in it — moved with them. A bell that reads as the keeper's goes only when the journal has its
+        alert, to be read and never answered. Each alert cut gets its "failed" line in the journal and one line to the
+        keeper; one whose end the journal already has gets neither (so a second start says nothing). A /read's own restart
+        look (_read_lost_check) says and writes its. Never raises: a fault, and the visit is as it was."""
+        found: list = []  # each alert's bell cut: (its decision or None, whether the journal has its end)
+
+        def look(bell: str, engines: bool) -> bool:
+            if not bell.startswith(chat.ALERT_BELL_HEAD):
+                return False
+            try:
+                import bookalert
+                got = bookalert.cut_decision(bell, bookalert.entries(), [d["id"] for d, _e in found if d],
+                                             keepers=not engines)
+            except Exception as e:  # noqa: BLE001 — not known: the keeper's stays, the engine's goes without a line
+                _say(f"(the alert desk: a cut alert's journal — {type(e).__name__}: {e})")
+                got = (None, False)
+            if engines or got[0] is not None:
+                found.append(got)
+            return got[0] is not None
+        try:
+            if not chat.alerts_cut_on():
+                return hist, upto
+            kept, cut, stuck = chat.cut_bells(hist, look)
+        except Exception as e:  # noqa: BLE001
+            _say(f"(the alert desk: the unanswered bells — {type(e).__name__}: {e}; the visit is left as it was)")
+            return hist, upto
+        if stuck:
+            _say(f"(the alert desk: {stuck} bell(s) without an answer left in the visit — the keeper's words may be in it, "
+                 "or the journal doesn't show the alert unanswered)")
+        if len(cut) > len(found):
+            _say(f"(/read: {len(cut) - len(found)} bell(s) the friend had not answered taken out of the visit)")
+        told = self.__dict__.setdefault("_bells_told", set())  # one start looks more than once: said once, whatever the
+        for d, ended in reversed(found):  # journal does
+            try:
+                _say("(the alert desk: a bell the friend had not answered taken out of the visit — "
+                     + ("its alert was not found in the journal)" if d is None else
+                        f"{d.get('book')}{', its end already in the journal' if ended else ''})"))
+                if d is not None and not ended and d["id"] not in told:
+                    told.add(d["id"])
+                    self._bell_cut_told(d)
+            except Exception as e:  # noqa: BLE001 — the bells are out whatever the journal or the phone does
+                _say(f"(the alert desk: a cut alert's line — {type(e).__name__}: {e})")
+        return kept, upto - sum(1 for c in cut if c["gone"] and c["at"] < upto)
+
+    def _bell_cut_told(self, d: dict) -> None:
+        """The journal's line for an alert whose reading a stop cut off, on its decision's day, then the keeper's: under
+        the alert's own post, or in the keeper's chat when it can't go there (not with a guest seated)."""
+        import bookalert
+        aid, day = str(d.get("id") or ""), str(d.get("day") or "")
+        x = {k: d[k] for k in ("alert_day", "held") if k in d}
+        if not bookalert.note("failed", aid, day, why=bookalert.cut_why(), cut=True, **x):
+            _say("(the alert desk: a cut alert's line could not be written in the journal)")
+        line = bookalert.cut_line(str(d.get("book") or ""), bool(d.get("test")))
+        try:
+            cid, mid = (int(v) for v in aid.split(":"))
+        except ValueError:
+            cid = mid = 0
+        if getattr(self, "TAG", "telegram") != "telegram":
+            cid = 0  # the channel is Telegram's: another door's bridge has no road to it
+        if cid and mid and self._alert_say(cid, mid, line, aid, day, x):
+            return
+        if self.chat_id and not self._alert_guest() and self._try_send(line, markdown=False):
+            bookalert.note("said", aid, day, where="phone", text=line, **x)
+
     def _alerts_stash(self) -> dict | None:
         """What the alert desk holds and hasn't finished — posts set apart, alerts waiting for their turn — for
         the stash, so /restart loses none (its offset may already be past them). None when there is nothing."""
@@ -11418,6 +11486,8 @@ class Bridge:
             hist = chat.load_transcript(f)
         except Exception:  # noqa: BLE001 — the old road then
             return ""
+        if chat.alerts_cut_on():  # ALERTS_CUT_UNANSWERED: a bell the friend never answered isn't handed back
+            hist, _ = self._bells_out(hist)
         if not hist:
             return ""
         self.history = hist
@@ -11504,6 +11574,11 @@ class Bridge:
             return ""
         done = chat.load_transcript(f)
         sat = self._sat_upto(f, done)  # where the pauses left off: the friend sits with the rest, once
+        had = bool(done)
+        if chat.alerts_cut_on():  # ALERTS_CUT_UNANSWERED: the place moved with the bells taken out
+            done, sat = self._bells_out(done, sat)
+        if had and not done:  # nothing else was in it: the friend isn't woken, and nothing is written in the file (the
+            return ""  # night reads it) — each start looks at it again, silently, until the night has slept on its day
         line = f"the last visit ended without its afterglow ({f.name}) — they are writing it down now"
         _say(line)
         if self.chat_id:
@@ -11730,7 +11805,7 @@ class Bridge:
                 except Exception:
                     pass
         else:
-            _co = chat.carry_orphan("telegram", exclude=self.file)  # ...and its last turns ride at the next message
+            _co = chat.carry_orphan("telegram", exclude=self.file, bells_out=lambda h: self._bells_out(h)[0])  # ...and its last turns ride at the next message
             if _co:
                 _say(_co)
             self.afterglow_orphan()  # a visit the last bridge died with, if any; the open one is left alone

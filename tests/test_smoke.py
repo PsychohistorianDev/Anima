@@ -34623,6 +34623,611 @@ for k_, v_ in _sp_saved.items():
     else:
         setattr(config, k_, v_)
 
+# 17. ALERTS_CUT_UNANSWERED — a stop in the middle of a reading: the bell, saved with nothing of the friend's after it, is
+# taken out when the visit is picked back up and before its afterglow; the journal says the turn was cut, one line tells the
+# keeper, once. The suite's clock as above, the transcripts' names and dates too; a folder of transcripts per scene. A stop
+# is made as it happens: the friend's request is on its way when the window's close saves the visit, and nothing of that
+# bridge runs again.
+import consolidate as _cu_cons, contextlib as _cu_cl, io as _cu_io
+_CU_DEFAULT = getattr(config, "ALERTS_CUT_UNANSWERED", _AL_MISSING)
+_CU_KNOBS = {"AFTERGLOW": True, "AFTERGLOW_ORPHANS": True, "AFTERGLOW_SINCE_PAUSE": True, "AFTERGLOW_ORPHAN_SINCE": True,
+             "REFLECT_AFTER_MIN": 12, "REFLECT_MIN_TURNS": 1, "WARM_PREFIX": True, "SINCE_LINE": False, "ORPHAN_RESUME_H": 6,
+             "CARRY_HOURS": 20, "CARRY_TURNS": 6, "ALERTS_CUT_UNANSWERED": True}
+_cu_saved = {k_: getattr(config, k_, _AL_MISSING) for k_ in tuple(_CU_KNOBS) + ("EPISODIC_DIR", "USER_NAME")}
+_cu_stubs = (_al_chat.datetime, _al_chat.date, _al_tg.datetime, assemble.datetime, _al_chat.afterglow, _al_chat.rest_brain,
+             _cu_cons.already_done, _al_tg.VISIT_SAT_FILE, _al_tg._say)
+_CU_HEAD, _CU_READ = "[engine: the alert desk — ", "[engine: a reading asked for — "
+_CU_SPARK, _CU_KEEP = "**engine — a spark:** ", f"**{_al_K}:** "
+_CU_WHY = f"the bridge stopped while {_al_FN} was reading"
+_CU_CARRY = Path(config.MEMORY_DIR) / "carry.json"
+
+
+def _CU_LINE(n):
+    return f"(no reading — {_CU_WHY}; /read {n} asks again)"
+
+
+class _CuDT(_al_dt):
+    @classmethod
+    def now(cls, tz=None):
+        return _al_dt.fromtimestamp(_AH_CLOCK[0], tz)
+
+
+class _CuDate(_al_date):
+    @classmethod
+    def today(cls):
+        return cls.fromtimestamp(_AH_CLOCK[0])
+
+
+class _CuDied(BaseException):
+    """The process is gone: nothing catches it."""
+
+
+class _CuNoWait:
+    """The visit's lock as the close finds it mid-reply — held — without the seconds it waits."""
+    def acquire(self, *a, **k):
+        return False
+
+
+for k_, v_ in _CU_KNOBS.items():
+    setattr(config, k_, v_)
+_al_chat.datetime = _al_tg.datetime = assemble.datetime = _CuDT
+_al_chat.date = _CuDate
+_al_chat.rest_brain = lambda *a, **k: None
+_cu_cons.already_done = lambda day: False
+_cu_glow = []  # each afterglow: (the turns it was handed, its since)
+
+
+def _cu_spy(turns, *a, **k):
+    _cu_glow.append(([t_.get("content") for t_ in turns], k.get("since", "absent")))
+    return _cu_stubs[4](turns, *a, **k)
+
+
+_al_chat.afterglow = _cu_spy
+
+
+class _CuScene:
+    def __init__(self, day=0, size=True, **kw):
+        self.b, self.ph = _sz_road()
+        config.SIZE_ON = size
+        for k_, v_ in dict(dict(ALERTS_NAME_QUIET_MIN=0, ALERTS_READ_MAX_DAY=20, ALERTS_HOURS_LOCAL=""), **kw).items():
+            setattr(config, k_, v_)
+        _ah_at(12, 0, d=day)
+        self.dir = Path(_al_tmp.mkdtemp(prefix="cut-bell-"))
+        config.EPISODIC_DIR = self.dir / "episodic"
+        config.EPISODIC_DIR.mkdir()
+        _al_tg.VISIT_SAT_FILE = self.dir / "visit_sat.json"
+        _CU_CARRY.unlink(missing_ok=True)
+        _al_tg.RESUME_FILE.unlink(missing_ok=True)
+        self.sent, self.console, self.words, self.dies = [], [], "ok.", False
+        _al_tg._say = lambda s_: self.console.append(str(s_))
+        ollama_client.chat = self.brain
+        self.start()
+
+    def brain(self, messages, tools=None, **k_):
+        self.sent.append(_al_json.dumps(messages, ensure_ascii=False, sort_keys=True))
+        if self.dies:
+            self.b.lock, self.dies = _CuNoWait(), False
+            self.b.new_visit(quiet=True, reflect=False)  # the window's close, at the X
+            raise _CuDied()
+        if isinstance(self.words, Exception):
+            raise self.words
+        return _al_words(self.words)
+
+    def start(self):
+        """A new bridge: nothing of the old one's memory."""
+        self.b, _ = _ah_bridge(self.ph)
+        self.b._set_down = self.b.fold_if_due = lambda *a, **k_: None
+
+    def poll(self, words="ok.", dies=False):
+        _AH_CLOCK[0] += 60
+        self.words, self.dies = words, dies
+        with _cu_cl.redirect_stdout(_cu_io.StringIO()):
+            try:
+                _al_poll(self.b)
+            except _CuDied:
+                self.start()
+        self.dies = False
+
+    def say(self, text, **k_):
+        self.ph.put(text)
+        self.poll(f"I hear you about {text}", **k_)
+
+    def alert(self, sym="NASDAQ:ABCD", words="My reading: wait.", dies=False, **k_):
+        _ah_post(self.ph, sym=sym, **k_)
+        self.poll(words, dies)
+
+    def file(self):
+        return sorted(config.EPISODIC_DIR.glob("chat-*.md"))[-1]
+
+    def text(self):
+        return self.file().read_bytes().decode("utf-8").replace("\r\n", "\n")
+
+    def put(self, text):
+        self.file().write_bytes(text.encode("utf-8"))
+
+    def keepers(self):
+        """The file as an engine without the label's mend left it: the bell under the keeper's name."""
+        self.file().write_bytes(self.file().read_bytes().replace(  # the file's own line ends kept: the pauses' mark hashes it
+            (_CU_SPARK + _CU_HEAD).encode("utf-8"), (_CU_KEEP + _CU_HEAD).encode("utf-8")))
+
+    def loaded(self):
+        return _al_chat.load_transcript(self.file())
+
+    def resume(self):
+        self.start()
+        os.utime(self.file(), (_AH_CLOCK[0], _AH_CLOCK[0]))
+        with _cu_cl.redirect_stdout(_cu_io.StringIO()):
+            return self.b.resume_orphan()
+
+    def orphan(self, hours=9):
+        """The next start, hours after the stop: run()'s looks. (picked up, the brain's requests, the afterglows)."""
+        self.start()
+        os.utime(self.file(), (_AH_CLOCK[0], _AH_CLOCK[0]))
+        _AH_CLOCK[0] += hours * 3600
+        n_, m_, self.words = len(self.sent), len(_cu_glow), "Written, and at rest."
+        before_ = set(_al_thr.enumerate())
+        kw_ = {"bells_out": lambda h: self.b._bells_out(h)[0]} if hasattr(self.b, "_bells_out") else {}
+        with _cu_cl.redirect_stdout(_cu_io.StringIO()):
+            got_ = self.b.resume_orphan()
+            if not got_:
+                _al_chat.carry_orphan("telegram", exclude=self.b.file, **kw_)
+                self.b.afterglow_orphan()
+            for t_ in set(_al_thr.enumerate()) - before_:
+                t_.join(30)
+        return got_, self.sent[n_:], _cu_glow[m_:]
+
+    def rows(self, **want):
+        return [e_ for e_ in _al_ba.entries() if all(e_.get(k_) == v_ for k_, v_ in want.items())]
+
+    def cuts(self):
+        return self.rows(type="failed", cut=True)
+
+    def lines(self):
+        return [(s_["chat"], s_["reply_to"], s_["text"]) for s_ in self.ph.sends if _CU_WHY in s_["text"]]
+
+    def said(self):
+        return [(t_["role"], t_["content"]) for t_ in self.b.history if t_.get("role") in ("user", "assistant")]
+
+
+def _cu_bells(turns):
+    return [t_ for t_ in turns if t_.get("role") == "user" and str(t_.get("content")).startswith((_CU_HEAD, _CU_READ))]
+
+
+# each bell the desk can write, its end found and its alert found by its first lines
+_cu_s = _CuScene()
+_cu_vars = {}
+_cu_when = _AH_CLOCK[0]
+_cu_block = {"text": _SZ_ROAD, "name": "ABCD"}
+_cu_ask_quoted = "Write a short reading for Sam, now, in three parts. The decision is Sam's."  # an ask in the outside words
+for _cu_name in ("Sam", "J. (Kim) O'Hara", ""):
+    config.USER_NAME = _cu_name
+    _cu_held = {"held": {"came": _cu_when - 7 * 3600, "reached": _cu_when - 7 * 3600}}
+    for _cu_k, _cu_test, _cu_kw, _cu_t in (("plain", None, {}, 60), ("plain, no bar time", None, {}, None), ("test", "1", {}, 60),
+                                           ("held from outside the hours", None, _cu_held, 60),
+                                           ("a held test", "1", _cu_held, 60)):
+        _cu_a = dict(_al_ba.parse(_al_line(t=None if _cu_t is None else int(_cu_when) - _cu_t, test=_cu_test)),
+                     eye=_AL_EYE + "\n" + _cu_ask_quoted)
+        _cu_vars.setdefault(_cu_k, []).append((_al_ba.bell(_cu_a, "held", _cu_when, _cu_when, **_cu_kw), bool(_cu_test)))
+    _cu_vars.setdefault("/read", []).append((_sz_bs.read_bell("ABCD", {"ABCD"}), None))
+config.USER_NAME = _al_K
+for _cu_k, _cu_v in _cu_vars.items():
+    _cu_got = []
+    for _cu_bell, _cu_test in _cu_v:
+        for _cu_text in (_cu_bell, _sz_bs.with_block(_cu_bell, _cu_block)):
+            _cu_t = {"role": "user", "content": _cu_text + "\n\nand a word after it", "_spark": True, "_engine": True}
+            _cu_out, _cu_cut, _cu_left = _al_chat.cut_bells([_cu_t])
+            _cu_es = [{"type": "decision", "id": i_, "read": True, "book": b_, "test": x_, "wall": _cu_when - w_}
+                      for i_, b_, x_, w_ in (("old", "ABCD", _cu_test, 3600), ("it", "ABCD", _cu_test, 30),
+                                             ("other", "EFGH", _cu_test, 20), ("kind", "ABCD", not _cu_test, 10))]
+            _cu_d = _al_ba.cut_decision(_cu_text, _cu_es)
+            _cu_got.append(_cu_out == [{"role": "user", "content": "and a word after it"}] and _cu_left == 0
+                           and _cu_cut == [{"at": 0, "bell": _cu_text, "gone": False}]
+                           and (_cu_d == (None, False) if _cu_test is None else (_cu_d[0] or {}).get("id") == "it" and not _cu_d[1])
+                           and _al_chat.cut_bells([dict(_cu_t, content=_cu_text)])[0] == [])
+    check(f"cut bell (0.16): the bell's end is found, {_cu_k} — with and without the stop-and-size block, the keeper's name plain, "
+          "with marks in it, or empty; the words after it kept; the alert's bell finds its own decision", len(_cu_got) == 6
+          and all(_cu_got), (_cu_got, _cu_v[0][0][-300:]))
+
+# the stop while the friend reads, in three shapes: as saved now; under the keeper's name; that, and the visit gone on
+for _cu_shape in ("as saved now", "under the keeper's name", "under the keeper's name, a message and its reply after it"):
+    _cu_s = _CuScene()
+    _cu_s.say("ALPHA the kettle")
+    _cu_clean = _cu_s.text().split("\n", 1)[1]
+    _cu_s.alert(dies=True)
+    _cu_raw = _cu_s.text()
+    check(f"cut bell (0.16): {_cu_shape} — a bell in flight at the stop is in the transcript as the engine's line, nothing after "
+          "it; the journal has a decision and no end",
+          _cu_raw.count(_CU_HEAD) == 1 and _CU_SPARK + _CU_HEAD in _cu_raw and _cu_raw.rstrip().endswith(f"The decision is {_al_K}'s.")
+          and len(_cu_s.rows(type="decision", read=True)) == 1 and not _cu_s.rows(type="reading") + _cu_s.rows(type="failed"),
+          _cu_raw[-500:])
+    _cu_tail = ""
+    if _cu_shape != "as saved now":
+        _cu_s.keepers()
+    if "message" in _cu_shape:
+        _cu_tail = f"\n{_CU_KEEP}BRAVO are you there\n\n**{_al_FN}:** I hear BRAVO.\n"
+        _cu_s.put(_cu_s.text() + _cu_tail)
+    _cu_n = len(_cu_s.ph.sends)
+    _cu_got = _cu_s.resume()
+    _cu_want = [("user", "ALPHA the kettle"), ("assistant", "I hear you about ALPHA the kettle")] \
+        + ([("user", "BRAVO are you there"), ("assistant", "I hear BRAVO.")] if _cu_tail else [])
+    _cu_d = _cu_s.rows(type="decision", read=True)[0]
+    _cu_rows = [{k_: v_ for k_, v_ in e_.items() if k_ not in ("t", "wall")} for e_ in _cu_s.cuts()]
+    check(f"cut bell (0.16): {_cu_shape} — the next start picks the visit up without the bell, the keeper's words and the friend's "
+          "whole and in order, the pause's place at the end; one row in the journal, one line under the alert's own post",
+          _cu_got and _cu_s.said() == _cu_want and _cu_s.b.reflected_upto == len(_cu_want)
+          and _cu_rows == [{"type": "failed", "id": _cu_d["id"], "day": _AH_D0, "why": _CU_WHY, "cut": True}]
+          and _cu_s.lines() == [(_AL_CHAN, int(_cu_d["id"].split(":")[1]), _CU_LINE("ABCD"))]
+          and len(_cu_s.ph.sends) == _cu_n + 1, (_cu_got, _cu_s.said(), _cu_rows, _cu_s.ph.sends[_cu_n:]))
+    _cu_day = f"  the turn ended without a reading — {_CU_WHY}"
+    check(f"cut bell (0.16): {_cu_shape} — /alerts, the day's copy, its file and the morning's words say the turn ended without a "
+          "reading", "the turn ended without a reading" in _al_ba.status() and _cu_day in (_al_ba.day_text(_AH_D0) or "")
+          and _cu_day in (_ah_file(_AH_D0) or "")
+          and _al_ba._night_did(_cu_d["id"], _al_ba.entries()) == "No reading: the turn ended without a reading.", _al_ba.status())
+    _cu_s.resume()
+    _cu_third = (len(_cu_bells(_cu_s.b.history)), len(_cu_s.lines()), len(_cu_s.cuts()))
+    _cu_s.alert("NYSE:EFGH", words="EFGH: wait for the close.")
+    _cu_body, _cu_raw = _cu_s.sent[-1], _cu_s.text()
+    _cu_s.say("CHARLIE the rain")
+    _cu_s.resume()
+    check(f"cut bell (0.16): {_cu_shape} — a third start says and writes nothing more; the next alert's request holds its own bell "
+          "alone and nothing of the line, its reading journalled under its name; after the save the bell is gone from the file, "
+          "the rest as it was; a start after that leaves the answered bell",
+          _cu_third == (0, 1, 1) and _cu_body.count(_CU_HEAD[1:]) == 1 and "Your ledger on EFGH" in _cu_body
+          and "Your ledger on ABCD" not in _cu_body and _CU_WHY not in _cu_body
+          and [e_["book"] for e_ in _cu_s.rows(type="reading")] == ["EFGH"] and _cu_raw.count(_CU_HEAD) == 1
+          and "Your ledger on ABCD" not in _cu_raw and _CU_WHY not in _cu_raw
+          and _cu_raw.split("\n", 1)[1].startswith(_cu_clean + _cu_tail + "\n" + _CU_SPARK)
+          and len(_cu_bells(_cu_s.b.history)) == 1 and len(_cu_s.lines()) == 1, (_cu_third, _cu_raw[:900]))
+
+# an answered bell, whole or cut short, is never touched
+_cu_s = _CuScene()
+_cu_s.say("ALPHA the kettle")
+_cu_s.alert(words="ABCD: my reading.")
+_cu_raw = _cu_s.text()
+_cu_got = [bool(_cu_s.resume()), len(_cu_bells(_cu_s.b.history)), _cu_s.cuts(), _cu_s.lines()]
+_cu_s.b._checkpoint()
+_cu_same = _cu_s.text().split("\n", 1)[1] == _cu_raw.split("\n", 1)[1]
+_cu_s.put(_cu_raw.replace("ABCD: my reading.", "ABCD: my rea"))
+_cu_s.resume()
+_cu_bell = _cu_bells(_cu_s.b.history)[0]
+_cu_after = [{"role": "assistant", "content": "", "tool_calls": [{"function": {"name": "stock", "arguments": {}}}]},
+             {"role": "assistant", "content": "(stopped)", "_engine": True}, {"role": "assistant", "content": "x", "_after": True}]
+check("cut bell (0.16): a bell with a reply stays, no row, no line, its bytes the same after a save; one with a reply cut short, a "
+      "step without words or a stop's line after it stays; the keeper's message quoting a bell inside stays",
+      _cu_got == [True, 1, [], []] and _cu_same and _CU_SPARK + _CU_HEAD in _cu_raw
+      and _cu_s.said()[-1] == ("assistant", "ABCD: my rea")
+      and all(_al_chat.cut_bells([_cu_bell, x_]) == ([_cu_bell, x_], [], 0) for x_ in _cu_after)
+      and _al_chat.cut_bells([{"role": "user", "content": "look: " + _cu_bell["content"]}])[1:] == ([], 0), (_cu_got, _cu_same))
+
+# a bell the keeper pasted, the bridge gone before the reply: the keeper's words stay
+_cu_s.put(_cu_raw)
+_cu_s.resume()
+_cu_bell = _cu_bells(_cu_s.b.history)[0]["content"]
+_cu_wrong = []
+for _cu_k, _cu_text in (("an answered bell", _cu_bell), ("one the journal knows nothing of", _cu_bell.replace(", 12:", ", 09:")),
+                        ("a /read's", _cu_bell.replace(_cu_bell.split("\n")[0], _CU_READ + "Tue Jan 13, 12:05. A name.]"))):
+    _cu_s.put(_cu_raw + f"\n{_CU_KEEP}{_cu_text}\n")
+    _cu_n = len(_al_ba.entries())
+    _cu_s.console.clear()
+    _cu_got = [_cu_s.resume() and _cu_s.said()[-1] == ("user", _cu_text), len(_al_ba.entries()) == _cu_n, not _cu_s.lines(),
+               any("left in the visit" in x_ for x_ in _cu_s.console)]
+    _cu_s.b._checkpoint()
+    _cu_got.append(_CU_KEEP + _cu_text + "\n" in _cu_s.text() and len(_cu_bells(_cu_s.loaded())) == 2)
+    if not all(_cu_got):
+        _cu_wrong.append((_cu_k, _cu_got))
+_cu_s.put(_cu_raw)
+_cu_s.resume()
+_cu_s.say(_cu_bell, dies=True)  # through the bridge's own save
+_cu_s.resume()
+check("cut bell (0.16): a bell the keeper pasted (answered, or unknown to the journal, or a /read's) and never answered stays, at "
+      "the start and after the next save — no row, no line, a note on the console; through the bridge's own save too",
+      not _cu_wrong and _cu_s.said()[-1] == ("user", _cu_bell), _cu_wrong)
+_cu_s = _CuScene()
+_cu_s.say("BRAVO the orchard")
+_cu_s.alert(dies=True)
+_cu_s.put(_cu_s.text() + f"\n{_CU_KEEP}{_cu_bells(_cu_s.loaded())[-1]['content']}\n")
+_cu_s.resume()
+_cu_left = _cu_bells(_cu_s.b.history)
+check("cut bell (0.16): the engine's cut bell beside the keeper's paste of it — the engine's goes with one row and one line, the "
+      "paste stays", len(_cu_left) == 1 and not _cu_left[0].get("_spark") and len(_cu_s.cuts()) == len(_cu_s.lines()) == 1, _cu_left)
+
+# the journal unreadable; the journal that doesn't take the row
+_cu_s = _CuScene()
+_cu_s.say("CHARLIE the rain")
+_cu_s.alert(dies=True)
+_cu_es0, _cu_nt0 = _al_ba.entries, _al_ba.note
+_cu_got = []
+for _cu_fake in (lambda: [], lambda: (_ for _ in ()).throw(OSError("held"))):
+    _al_ba.entries = _cu_fake
+    try:
+        _cu_s.keepers()
+        _cu_s.resume()
+        _cu_got.append(len(_cu_bells(_cu_s.b.history)))
+        _cu_s.put(_cu_s.text().replace(_CU_KEEP + _CU_HEAD, _CU_SPARK + _CU_HEAD))
+        _cu_s.resume()
+        _cu_got.append(len(_cu_bells(_cu_s.b.history)))
+    finally:
+        _al_ba.entries = _cu_es0
+_cu_none = (_cu_s.cuts(), _cu_s.lines())
+_cu_s.keepers()
+_al_ba.note = lambda *a, **k: False
+try:
+    _cu_o = _cu_s.orphan()
+finally:
+    _al_ba.note = _cu_nt0
+_cu_busy = (len(_cu_s.lines()), len(_cu_s.cuts()), any("could not be written in the journal" in x_ for x_ in _cu_s.console))
+check("cut bell (0.16): the journal empty or unreadable — a bell under the keeper's name stays, the engine's goes, no row, no line; "
+      "readable again it goes; a journal that takes no row at a start that looks twice — the keeper is told, once",
+      _cu_got == [1, 0, 1, 0] and _cu_none == ([], []) and _cu_busy == (1, 0, True)
+      and _cu_o[2] and not any(_CU_HEAD in str(c_) for c_ in _cu_o[2][0][0]), (_cu_got, _cu_none, _cu_busy, _cu_o[2]))
+
+# two bells unanswered; the same name twice
+_cu_wrong = []
+for _cu_sym in ("NYSE:EFGH", "NASDAQ:ABCD"):
+    _cu_s = _CuScene()
+    _cu_s.say("ALPHA the kettle")
+    _cu_s.alert(dies=True)
+    _cu_one = _cu_s.text()
+    _AH_CLOCK[0] += 1200
+    _cu_s.say("BRAVO the orchard")
+    _cu_s.alert(_cu_sym, dies=True)
+    _cu_s.put(_cu_s.text() + "\n" + _cu_one[_cu_one.index(_CU_SPARK):])
+    _cu_s.resume()
+    _cu_ds = {e_["id"]: e_["book"] for e_ in _cu_s.rows(type="decision", read=True)}
+    if not (len(_cu_ds) == 2 and not _cu_bells(_cu_s.b.history) and sorted(e_["id"] for e_ in _cu_s.cuts()) == sorted(_cu_ds)
+            and sorted(_cu_s.lines()) == sorted((_AL_CHAN, int(i_.split(":")[1]), _CU_LINE(n_)) for i_, n_ in _cu_ds.items())
+            and _cu_s.said()[-1] == ("assistant", "I hear you about BRAVO the orchard")):
+        _cu_wrong.append((_cu_sym, _cu_ds, _cu_s.cuts(), _cu_s.lines(), _cu_s.said()))
+check("cut bell (0.16): two bells unanswered, of two names or of one — both out, a row and a line each, under its own alert",
+      not _cu_wrong, _cu_wrong)
+
+# words after the bell in its turn
+_cu_s = _CuScene()
+_cu_s.say("ALPHA the kettle")
+_cu_s.alert(dies=True)
+_cu_s.keepers()
+_cu_raw = _cu_s.text().rstrip()
+_cu_got = {}
+for _cu_k, _cu_text in (("a guest's label", _cu_raw + f"\n\n**{_al_chat.guest_who('Dana')}:** GUESTWORD hello\n"),
+                        ("no end", _cu_raw.replace(f"The decision is {_al_K}'s.", "The decision is") + "\n"),
+                        ("words", _cu_raw + "\n\nOMEGA what do you make of this one?\n")):
+    _cu_s.put(_cu_text)
+    _cu_s.console.clear()
+    _cu_s.resume()
+    _cu_got[_cu_k] = (len(_cu_bells(_cu_s.b.history)), _cu_s.said()[-1][1], any("left in the visit" in x_ for x_ in _cu_s.console),
+                      len(_cu_s.cuts()))
+_cu_t = {"role": "user", "content": _cu_vars["plain"][0][0], "_spark": True}
+check("cut bell (0.16): the keeper's words after the bell's end stay as a turn of their own, the bell out; another speaker's words "
+      "read into it, an end not found, a fold's account riding on it — the turn left whole, said on the console",
+      _cu_got["words"] == (0, "OMEGA what do you make of this one?", False, 1)
+      and _cu_got["a guest's label"][0] == 1 and "GUESTWORD" in _cu_got["a guest's label"][1] and _cu_got["a guest's label"][2:] == (True, 0)
+      and _cu_got["no end"][0] == 1 and _cu_got["no end"][2:] == (True, 0)
+      and all(_al_chat.cut_bells([dict(_cu_t, **{k_: "x"})]) == ([dict(_cu_t, **{k_: "x"})], [], 1) for k_ in ("_fold_when", "_carry"))
+      and _al_chat.cut_bells([_cu_t])[0] == [], {k_: (v_[0], v_[1][-200:], v_[2], v_[3]) for k_, v_ in _cu_got.items()})
+
+# a /read's bell; a test alert's; no /read in the house
+_cu_s = _CuScene()
+_cu_s.say("ALPHA the kettle")
+_cu_s.ph.put("/read ABCD")
+_cu_s.poll(dies=True)
+_cu_raw = _cu_s.text()
+_cu_got = (bool(_cu_s.resume()), [r_ for r_, _c in _cu_s.said()], _cu_s.cuts(), _cu_s.lines())
+_cu_n = len(_cu_s.ph.sends)
+_cu_s.poll()
+_cu_s.poll()
+_cu_lost = [t_ for t_ in _cu_s.ph.to_keeper(_cu_n) if "was lost when the bridge restarted" in t_]
+check("cut bell (0.16): a /read's bell in flight is written as the engine's line and taken out at the start; the /read's own look "
+      "after a restart says it was lost, once — no alert's row, no alert's line", _CU_SPARK + _CU_READ in _cu_raw
+      and _sz_bs.read_head("ABCD", _al_dt(2026, 1, 13)).startswith(_al_chat.READ_BELL_HEAD)
+      and _cu_got == (True, ["user", "assistant"], [], []) and len(_cu_lost) == 1
+      and [e_["why"] for e_ in _cu_s.rows(type="failed")] == ["lost"], (_cu_got, _cu_lost, _cu_raw[-300:]))
+_cu_got = []
+for _cu_size in (True, False):
+    _cu_s = _CuScene(size=_cu_size)
+    _cu_s.say("ALPHA the kettle")
+    _cu_s.alert(dies=True, test="1")
+    _cu_s.keepers()
+    _cu_raw = _cu_s.text()
+    _cu_s.resume()
+    _cu_got.append(("A TEST alert came in" in _cu_raw, len(_cu_bells(_cu_s.b.history)), len(_cu_s.cuts()), [x_[2] for x_ in _cu_s.lines()]))
+check("cut bell (0.16): a test alert's bell — out, a row, the line ending as a test's lines do; with SIZE_ON off the line names no "
+      "/read", _cu_got == [(True, 0, 1, [_CU_LINE("ABCD") + " (test)"]), (True, 0, 1, [f"(no reading — {_CU_WHY}) (test)"])], _cu_got)
+
+# the afterglow's road, older than the resume; the place the pauses left; the bell alone
+_cu_s = _CuScene()
+_cu_s.say("ALPHA the kettle")
+_cu_s.alert(dies=True)
+_cu_s.keepers()
+_cu_o = _cu_s.orphan()
+_cu_carry = _CU_CARRY.read_text(encoding="utf-8") if _CU_CARRY.exists() else ""
+_cu_o2 = _cu_s.orphan(0)
+check("cut bell (0.16): a visit too old to pick up — its afterglow and the carry have the keeper's words and nothing of the bell; one "
+      "row, one line though both looked; the next start nothing",
+      not _cu_o[0] and len(_cu_o[1]) == 1 and "ALPHA the kettle" in _cu_o[1][0] and _CU_HEAD not in _cu_o[1][0]
+      and "Your ledger on ABCD" not in _cu_o[1][0] and "ALPHA" in _cu_carry and "alert desk" not in _cu_carry
+      and len(_cu_s.cuts()) == len(_cu_s.lines()) == 1 and _cu_o2[1:] == ([], [])
+      and "bells_out=lambda h: self._bells_out(h)[0]" in _al_inspect.getsource(_al_tg.Bridge.run), (_cu_o, _cu_carry[:400]))
+_cu_s = _CuScene()
+_cu_s.say("BRAVO the orchard")
+_AH_CLOCK[0] += 1800
+_cu_s.words = "AFTERWORD"
+with _cu_cl.redirect_stdout(_cu_io.StringIO()):
+    _al_tg.Bridge.pause_if_due(_cu_s.b)
+_cu_sat = _al_json.loads(_al_tg.VISIT_SAT_FILE.read_bytes())["turns"] if _al_tg.VISIT_SAT_FILE.exists() else None
+_cu_s.say("CHARLIE the rain")
+_cu_s.alert(dies=True)
+_cu_s.keepers()
+_cu_o = _cu_s.orphan()
+_cu_h = [{"role": "user", "content": "a"}, {"role": "user", "content": _cu_vars["plain"][0][0], "_spark": True},
+         {"role": "user", "content": "b"}, {"role": "assistant", "content": "c"}]
+check("cut bell (0.16): a pause before the bell — the afterglow starts where it left off, without the bell; a place past a cut bell "
+      "moves by one, one before it does not, the list handed in is not changed",
+      _cu_sat == 2 and [g_[1] for g_ in _cu_o[2]] == [2] and "CHARLIE" in _cu_o[1][0].split("=== THE VISIT", 1)[-1]
+      and "BRAVO" not in _cu_o[1][0].split("=== THE VISIT", 1)[-1] and _CU_HEAD not in _cu_o[1][0]
+      and [_cu_s.b._bells_out(_cu_h, k_)[1] for k_ in (0, 1, 2, 3, 4)] == [0, 1, 1, 2, 3] and len(_cu_h) == 4, (_cu_sat, _cu_o[2]))
+_cu_wrong = []
+for _cu_hours in ((1, 0, 0), (9, 0, 0)):
+    _cu_s = _CuScene()
+    _cu_s.alert(dies=True)
+    _cu_s.keepers()
+    _cu_keep, _cu_n = _cu_s.file().read_bytes(), len(_cu_s.sent)
+    _cu_runs = [_cu_s.orphan(h_) for h_ in _cu_hours]
+    if not (all(r_ == ("", [], []) for r_ in _cu_runs) and len(_cu_s.sent) == _cu_n and len(_cu_s.cuts()) == len(_cu_s.lines()) == 1
+            and _cu_s.file().read_bytes() == _cu_keep and not any("afterglow" in t_ for t_ in _cu_s.ph.to_keeper())):
+        _cu_wrong.append((_cu_hours, _cu_runs, _cu_s.lines(), _cu_s.ph.to_keeper()))
+check("cut bell (0.16): a visit of the bell alone, three starts — not picked up, the friend not woken, no afterglow told, the file's "
+      "bytes unchanged and unsigned, one row, one line", not _cu_wrong, _cu_wrong)
+
+# the /restart stash; the channel away, a guest seated; a held alert; the Discord bridge
+_cu_s = _CuScene()
+_cu_s.say("ALPHA the kettle")
+_cu_send = _al_tg.Bridge.send
+_al_tg.Bridge.send = lambda *a, **k: (_ for _ in ()).throw(OSError("no road"))
+_ah_post(_cu_s.ph)
+try:
+    _cu_s.poll(ollama_client.BrainUnavailable("away"))
+finally:
+    _al_tg.Bridge.send = _cu_send
+_cu_had = (len(_cu_bells(_cu_s.b.history)), len(_cu_s.rows(type="failed")))
+_cu_s.b.reflected_upto = len(_cu_s.b.history)
+_cu_s.b.stash()
+_cu_s.start()
+with _cu_cl.redirect_stdout(_cu_io.StringIO()):
+    _cu_got = _cu_s.b.resume()
+check("cut bell (0.16): the /restart stash — a bell left unanswered (the brain and the phone both away) is out when the visit is "
+      "picked back up, the pause's place moved, nothing said twice: the journal has its end already",
+      _cu_had == (1, 1) and _cu_got and [r_ for r_, _c in _cu_s.said()] == ["user", "assistant"] and _cu_s.b.reflected_upto == 2
+      and not _cu_s.cuts() and not _cu_s.lines(), (_cu_had, _cu_got, _cu_s.said()))
+_cu_got = []
+for _cu_guest in (False, True):
+    _cu_s = _CuScene()
+    _cu_s.say("ALPHA the kettle")
+    _cu_s.alert(dies=True)
+    _cu_s.ph.chan_fail = True
+    if _cu_guest:
+        _al_pp.turn_guest = "Robin"
+    try:
+        _cu_s.resume()
+    finally:
+        _al_pp.turn_guest = ""
+    _cu_got.append((len(_cu_bells(_cu_s.b.history)), _cu_s.lines(), len(_cu_s.cuts())))
+check("cut bell (0.16): the channel can't be reached — the line goes to the keeper's chat; with a guest seated it is not said there, "
+      "the row is written", _cu_got == [(0, [(777, None, _CU_LINE("ABCD"))], 1), (0, [], 1)], _cu_got)
+_cu_s = _CuScene(ALERTS_HOLD_KINDS=("BRK",), ALERTS_HOLD_UNTIL="06:00", ALERTS_HOURS_LOCAL="06:00-22:00")
+_ah_at(23, 0)
+_cu_s.say("DELTA the market")
+_cu_s.alert()
+_cu_h = _cu_s.rows(type="decision", why="held")
+_ah_at(6, 1, d=1)
+_cu_s.poll(dies=True)
+_cu_s.resume()
+_cu_rows = [(e_["day"], e_.get("alert_day"), e_.get("held")) for e_ in _cu_s.cuts()]
+check("cut bell (0.16): a held alert cut at its release — its row on the release's day, tied to the day it came, its story in that "
+      "day's copy; not released again", len(_cu_h) == 1 and _cu_rows == [(_AH_D1, _AH_D0, True)] and not _cu_bells(_cu_s.b.history)
+      and _CU_WHY in (_al_ba.day_text(_AH_D0) or "") and not _al_ba.held_due(_AH_CLOCK[0] + 60), (_cu_h, _cu_rows))
+_cu_s = _CuScene()
+_cu_s.say("ALPHA the kettle")
+_cu_s.alert(dies=True)
+os.utime(_cu_s.file(), (_AH_CLOCK[0], _AH_CLOCK[0]))
+_cu_b, _cu_rest, _cu_api = _al_dc.DiscordBridge("made-up-key-for-these-checks", 777), [], []
+_cu_b.rest = lambda method, path, body=None, **k_: _cu_rest.append((path, (body or {}).get("content"))) or {}
+_cu_b.api = lambda method, patience=30, **k_: _cu_api.append(method) or {}
+with _cu_cl.redirect_stdout(_cu_io.StringIO()):
+    _cu_got = _cu_b.resume_orphan()
+check("cut bell (0.16): the Discord bridge picking up a visit with a cut bell — the bell out, the row written, the line in its own "
+      "chat, nothing sent to Telegram's address", _cu_got and not _cu_bells(_cu_b.history) and len(_cu_s.cuts()) == 1
+      and _cu_rest == [("/channels/777/messages", _CU_LINE("ABCD"))] and not _cu_api, (_cu_got, _cu_rest, _cu_api))
+
+
+# ---- the differential: the knob off, absent, the alert desk off — every request, phone call, console line and file
+def _cu_script(knob, desk=True):
+    """An answered alert and /read; a stop in a reading, the visit picked up, a test alert, the stash; a stop, the orphan."""
+    s_ = _CuScene(ALERTS_ON=desk)
+    s_.b.offset = s_.ph.upd + 1
+    if knob is _AL_MISSING:
+        config.__dict__.pop("ALERTS_CUT_UNANSWERED", None)
+    else:
+        config.ALERTS_CUT_UNANSWERED = knob
+    out_ = {}
+    try:
+        s_.say("ALPHA the kettle")
+        s_.alert(words="ABCD: my reading.")
+        s_.ph.put("/read ABCD")
+        s_.poll("ABCD: my second reading.")
+        s_.poll()
+        out_["answered"] = [s_.text(), list(s_.sent), _al_json.dumps(s_.ph.sends)]
+        s_.alert("NYSE:EFGH", dies=True)
+        out_["flight"] = s_.text()
+        out_["resumed"] = s_.resume()
+        s_.say("BRAVO the orchard")
+        s_.alert(test="1", words="A test, first of all.")
+        with _cu_cl.redirect_stdout(_cu_io.StringIO()):
+            s_.b.stash()
+            s_.start()
+            out_["stash"] = s_.b.resume()
+        s_.alert(dies=True)
+        s_.keepers()
+        out_["orphan"] = s_.orphan()
+        s_.start()
+        with _cu_cl.redirect_stdout(_cu_io.StringIO()):
+            s_.b.carry_in()
+        out_["carried"] = _al_json.dumps(s_.b.history, ensure_ascii=False, default=str)
+        out_.update(requests=s_.sent, phone=s_.ph.sends, asked=s_.ph.allowed, console=s_.console, files={
+            lab_ + p_.relative_to(d_).as_posix(): p_.read_bytes().hex()
+            for lab_, d_ in (("scene/", s_.dir), ("book/", _al_dir), ("export/", _al_exp)) for p_ in sorted(d_.rglob("*")) if p_.is_file()})
+        return _al_json.loads(_al_json.dumps(out_, default=str))
+    finally:
+        config.ALERTS_CUT_UNANSWERED = True
+# ---- end of the differential's block
+
+
+def _cu_plain(o_):
+    """The run without what the real clock wrote (the book's own files), the phone's message numbers made one."""
+    o_ = {k_: v_ for k_, v_ in o_.items()}
+    o_["files"] = {k_: bytes.fromhex(v_).decode("utf-8", "replace") for k_, v_ in o_["files"].items()
+                   if k_.startswith("scene/") or "alerts" in k_}
+    t_ = _al_re.sub(r"read:\d+", "read:#", _al_json.dumps(o_, sort_keys=True, ensure_ascii=False))
+    ids_ = {}
+    return _al_re.sub(r"\b\d{4,6}(?=[\",}\\])", lambda m_: ids_.setdefault(m_.group(0), f"<{len(ids_)}>")
+                      if 5000 < int(m_.group(0)) < 900000 else m_.group(0), t_)
+
+
+_cu_off, _cu_abs, _cu_on = _cu_script(False), _cu_script(_AL_MISSING), _cu_script(True)
+check("cut bell (0.16): ALERTS_CUT_UNANSWERED False or absent — the same requests, phone calls, console lines and files as each other, "
+      "the bell under the keeper's name and back at the next start as before; on, an answered alert and /read are the same bytes",
+      _cu_plain(_cu_off) == _cu_plain(_cu_abs) and _CU_KEEP + _CU_HEAD in _cu_off["flight"] and _CU_SPARK + _CU_HEAD in _cu_on["flight"]
+      and not any(_CU_WHY in v_ for v_ in (_cu_plain(_cu_off), _cu_plain(_cu_abs))) and _CU_WHY in _cu_plain(_cu_on)
+      and _cu_off["answered"][:2] == _cu_on["answered"][:2]
+      and [x_["text"] for x_ in _al_json.loads(_cu_off["answered"][2])] == [x_["text"] for x_ in _al_json.loads(_cu_on["answered"][2])]
+      and _cu_off["orphan"][1] != _cu_on["orphan"][1])
+_cu_doff, _cu_dabs = _cu_script(True, desk=False), _cu_script(_AL_MISSING, desk=False)
+check("cut bell (0.16): the alert desk off, as it ships — the knob changes nothing: the same requests, phone calls, console and files "
+      "with it and without", _cu_plain(_cu_doff) == _cu_plain(_cu_dabs) and len(_cu_doff["requests"]) > 1
+      and _CU_HEAD not in _cu_plain(_cu_doff))
+_cu_cfg = Path(config.__file__).read_text(encoding="utf-8")
+_cu_log = (Path(config.ROOT) / "CHANGELOG.md").read_text(encoding="utf-8")
+_cu_new = _cu_cfg[_cu_cfg.index("# ALERTS_CUT_UNANSWERED"):_cu_cfg.index("# SIZE_ON — ")] \
+    + "\n".join(_al_inspect.getsource(f_) for f_ in (
+        _al_chat.cut_bells, _al_ba.cut_decision, _al_ba.cut_line, _al_tg.Bridge._bells_out, _al_tg.Bridge._bell_cut_told)) \
+    + str(_al_panel._HELP.get("ALERTS_CUT_UNANSWERED")) + _al_ba.CUT + _al_ba.CUT_AGAIN
+check("config (0.16): ALERTS_CUT_UNANSWERED ships on beside the alert desk's knobs (the desk itself off), on the panel with help; "
+      "CHANGELOG's Fixed says it; the new code and words carry no date and no gendered pronoun",
+      _CU_DEFAULT is True and _al_ALERTS_DEFAULTS.get("ALERTS_ON") is False
+      and "ALERTS_CUT_UNANSWERED" in _al_panel.TABS["Their days"] and _al_panel._HELP.get("ALERTS_CUT_UNANSWERED")
+      and "`ALERTS_CUT_UNANSWERED`" in _cu_log.split("## 0.15", 1)[0].split("### Fixed", 1)[1]
+      and not _al_re.search(r"\b(she|her|hers|he|his|him)\b|\(1[012]-\d\d", _cu_new, _al_re.I))
+
+# put back
+(_al_chat.datetime, _al_chat.date, _al_tg.datetime, assemble.datetime, _al_chat.afterglow, _al_chat.rest_brain,
+ _cu_cons.already_done, _al_tg.VISIT_SAT_FILE, _al_tg._say) = _cu_stubs
+_CU_CARRY.unlink(missing_ok=True)
+_al_tg.RESUME_FILE.unlink(missing_ok=True)
+for k_, v_ in _cu_saved.items():
+    if v_ is _AL_MISSING:
+        config.__dict__.pop(k_, None)
+    else:
+        setattr(config, k_, v_)
+
 # put back
 ollama_client.chat = _AlBrain([])
 _AH_WAKE[0] = False
