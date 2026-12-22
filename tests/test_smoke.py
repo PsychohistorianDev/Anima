@@ -39703,6 +39703,385 @@ for _ms_k, _ms_v_ in _ms_saved.items():
     else:
         setattr(config, _ms_k, _ms_v_)
 
+# ---------------------------------------------------------------- the orphan's afterglow starts where the pauses left off (0.16) ----
+# AFTERGLOW_ORPHAN_SINCE: each pause the friend sat in keeps its place in memory/visit_sat.json, so after a hard stop the
+# next start's afterglow is over what no pause covered. A folder of its own per scene (the transcripts, the mark, the
+# guest's seat), the real pause and afterglow over a stand-in brain, a fixed clock; the hard stop is a new bridge.
+import telegram as _os_tg, chat as _os_chat, consolidate as _os_cons, discord_bridge as _os_dc, panel as _os_panel
+import json as _os_json, re as _os_re, tempfile as _os_tf, threading as _os_th, io as _os_io, contextlib as _os_cl
+import os as _os_os
+from datetime import datetime as _os_DT, date as _os_date, timedelta as _os_td, time as _os_hm
+_OS_MISSING = object()
+_OS_KNOBS = {"AFTERGLOW": True, "AFTERGLOW_ORPHANS": True, "AFTERGLOW_SINCE_PAUSE": True, "AFTERGLOW_ORPHAN_SINCE": True,
+             "REFLECT_AFTER_MIN": 12, "REFLECT_MIN_TURNS": 1, "WARM_PREFIX": True, "SINCE_LINE": False,
+             "ORPHAN_RESUME_H": 6, "TELEGRAM_BATCH_PHOTOS": False, "CARRY_HOURS": 0}
+_os_saved = {k_: config.__dict__.get(k_, _OS_MISSING) for k_ in tuple(_OS_KNOBS) + ("EPISODIC_DIR",)}
+_os_stubs = (ollama_client.chat, _os_chat.afterglow, _os_chat.rest_brain, _os_cons.already_done, _os_tg.VISIT_SAT_FILE
+             if hasattr(_os_tg, "VISIT_SAT_FILE") else None, _os_tg.GUEST_FILE, _os_chat.datetime, _os_tg.datetime,
+             _os_tg._say, assemble.datetime, memory.search)
+_OS_NOW = [_os_DT.combine(_os_date.today(), _os_hm(9, 0))]
+_OS_KP = config.USER_NAME
+
+
+class _OsClock(_os_DT):
+    """The section's own time, never the runner's."""
+    @classmethod
+    def now(cls, tz=None):
+        return _OS_NOW[0] if tz is None else _os_DT.now(tz)
+
+
+for _os_k, _os_v in _OS_KNOBS.items():
+    setattr(config, _os_k, _os_v)
+_os_chat.datetime = _os_tg.datetime = assemble.datetime = _OsClock
+_os_chat.rest_brain = lambda *a, **k: None
+_os_cons.already_done = lambda day: False
+memory.search = lambda *a, **k: []  # the store the suite has filled is not these checks' matter
+_os_since = []  # what each afterglow was asked
+
+
+def _os_spy(*a, **k):
+    _os_since.append(k.get("since", "absent"))
+    return _os_stubs[1](*a, **k)
+
+
+_os_chat.afterglow = _os_spy
+
+
+class _OsScene:
+    """One house folder and its bridge; the pause, the hard stop and the next start driven by hand."""
+
+    def __init__(self, door="telegram"):
+        self.dir = Path(_os_tf.mkdtemp(prefix="orphan-since-"))
+        self.ep = self.dir / "episodic"
+        self.ep.mkdir()
+        config.EPISODIC_DIR = self.ep
+        self.mark = _os_tg.VISIT_SAT_FILE = self.dir / "visit_sat.json"
+        _os_tg.GUEST_FILE = self.dir / "guest.json"
+        self.door, self.reqs, self.sent, self.console, self.words = door, [], [], [], "ok."
+        _os_tg._say = self.console.append
+        ollama_client.chat = self.brain
+        self.start()
+
+    def brain(self, messages, tools=None, **k_):
+        self.reqs.append(_os_json.dumps([messages, [d_["function"]["name"] for d_ in tools or []]], ensure_ascii=False, default=str))
+        if isinstance(self.words, Exception):
+            raise self.words
+        return {"role": "assistant", "content": self.words}
+
+    def start(self):
+        """A new bridge: nothing of the old one's memory."""
+        self.b = _os_dc.DiscordBridge("made-up-key-for-these-checks", 777) if self.door == "discord" else _os_tg.Bridge("TOKEN", 777)
+        self.b.api = lambda method, patience=30, **p_: self.sent.append((method, p_.get("text"))) or {}
+        self.b.rest = lambda method, path, body=None, **k_: self.sent.append((method, path, str(body))) or {}
+        self.b.send_file = lambda *a, **k_: {}
+        self.b._set_down = lambda *a, **k_: None
+        self.b.fold_if_due = lambda *a, **k_: None
+        _OS_NOW[0] += _os_td(minutes=1)  # a visit's file is named by the second
+
+    def say(self, text):
+        _OS_NOW[0] += _os_td(minutes=1)
+        self.words = f"I hear you about {text}"
+        with _os_cl.redirect_stdout(_os_io.StringIO()):
+            if self.door == "discord":
+                self.b.turn(text)
+            else:
+                self.b.handle({"update_id": 1, "message": {"message_id": 1, "chat": {"id": 777}, "text": text}})
+
+    def pause(self, words="A thought to keep.", by_hand=False):
+        _OS_NOW[0] += _os_td(minutes=20)
+        self.words = words
+        self.b.last_word = self.b.last_activity = 0.0  # quiet for long enough, whatever the runner's clock says
+        with _os_cl.redirect_stdout(_os_io.StringIO()):
+            return self.b.afterglow_now() if by_hand else self.b.pause_if_due()
+
+    def orphan(self, start=True):
+        """The hard stop, then the next start's look: (the requests it made, the since it was asked with)."""
+        if start:
+            self.start()
+        n_, m_, self.words = len(self.reqs), len(_os_since), "Written, and at rest."
+        before_ = set(_os_th.enumerate())
+        with _os_cl.redirect_stdout(_os_io.StringIO()):
+            self.b.afterglow_orphan()
+            for t_ in set(_os_th.enumerate()) - before_:
+                t_.join(30)
+        return self.reqs[n_:], _os_since[m_:]
+
+    def file(self):
+        return sorted(self.ep.glob("chat-*.md"))[-1]
+
+    def loaded(self):
+        return _os_chat.load_transcript(self.file())
+
+    def n(self):
+        return _os_json.loads(self.mark.read_bytes())["turns"] if self.mark.exists() else None
+
+
+def _os_shown(reqs):
+    """The transcript the afterglow was shown: the last message of its one request, under the visit's head."""
+    return _os_json.loads(reqs[0])[0][-1]["content"].split("=== THE VISIT", 1)[-1] if len(reqs) == 1 else f"<{len(reqs)} requests>"
+
+
+def _os_visit(s_, tail=True):
+    """Two pauses, and (tail) an exchange after them."""
+    s_.say("ALPHA the teapot")
+    s_.say("BRAVO the orchard")
+    s_.pause("AFTERWORD-ONE")
+    s_.say("CHARLIE the rain")
+    s_.pause("AFTERWORD-TWO")
+    if tail:
+        s_.say("DELTA the market")
+
+
+def _os_whole(got):
+    return got[1] == ["absent"] and all(w_ in _os_shown(got[0]) for w_ in ("ALPHA", "DELTA"))
+
+
+# two pauses (the quiet's and /afterglow's), then a hard stop
+_os_s = _OsScene()
+_os_s.say("ALPHA the teapot")
+_os_n0 = _os_s.n()
+_os_s.say("BRAVO the orchard")
+_os_cov = []
+for _os_hand, _os_w, _os_next in ((False, "AFTERWORD-ONE", "CHARLIE the rain"), (True, "AFTERWORD-TWO", "DELTA the market")):
+    _os_want = [t_["content"] for t_ in _os_chat._sit_with(_os_s.b.history)]
+    _os_s.pause(_os_w, by_hand=_os_hand)
+    _os_got = [[t_["content"] for t_ in _os_s.loaded()[:_os_s.n() or 0] if not t_.get("_engine")]]
+    _os_s.say(_os_next)  # the afterthought is in the file now, past the mark
+    _os_got.append([t_["content"] for t_ in _os_s.loaded()[:_os_s.n() or 0] if not t_.get("_engine")])
+    _os_cov.append((_os_got == [_os_want, _os_want], _os_got, _os_want))
+check("orphan since (0.16): no mark before a pause; after the quiet's pause and after /afterglow the marked turns are the ones the "
+      "pause covered, never more — also once its afterthought is in the file",
+      _os_n0 is None and all(c_[0] for c_ in _os_cov), (_os_n0, _os_cov))
+_os_md = _os_json.loads(_os_s.mark.read_bytes())
+check("orphan since (0.16): the mark is one line of JSON in bytes, no temp file left, naming the visit's file — its count the "
+      "transcript's, not the history's",
+      list(_os_md) == ["file", "turns", "when", "bytes", "head", "sum"] and _os_md["file"] == _os_s.file().name
+      and b"\n" not in _os_s.mark.read_bytes() and b"\r" not in _os_s.mark.read_bytes()
+      and not list(_os_s.dir.glob("visit_sat*.tmp")) and _os_s.b.reflected_upto != _os_md["turns"], _os_md)
+_os_g = _os_s.orphan()
+check("orphan since (0.16): two pauses, then a hard stop — the orphan's afterglow is asked once, shown only what came after the "
+      "last pause, under the bell it always had, and signs the transcript",
+      _os_g[1] == [_os_md["turns"]] and "DELTA the market" in _os_shown(_os_g[0]) and "I hear you about DELTA" in _os_shown(_os_g[0])
+      and not any(w_ in _os_shown(_os_g[0]) for w_ in ("ALPHA", "BRAVO", "CHARLIE", "AFTERWORD", "since you last wrote"))
+      and "[This is the afterglow" in _os_json.loads(_os_g[0][0])[0][-1]["content"]
+      and "\n---\n*afterglow: " in _os_s.file().read_text(encoding="utf-8"), (_os_g[1], _os_shown(_os_g[0])[:1500]))
+check("orphan since (0.16): …once: the next start finds nothing", _os_s.orphan() == ([], []))
+_os_s = _OsScene()
+_os_visit(_os_s, tail=False)
+_os_g = _os_s.orphan()
+check("orphan since (0.16): nothing said after the last pause — the brain is not called, and the transcript is signed: nothing new",
+      _os_g == ([], [_os_s.n()]) and _os_s.n()
+      and "*afterglow: nothing new since they last sat with the visit" in _os_s.file().read_text(encoding="utf-8"), _os_g)
+
+# the whole visit, whenever the mark doesn't say for sure
+_os_s = _OsScene()
+_os_s.say("ALPHA the teapot")
+_os_s.say("DELTA the market")
+_os_f, _os_keep, _os_four = _os_s.file(), _os_s.file().read_bytes(), len(_os_s.loaded())
+check("orphan since (0.16): no pause before the hard stop — the whole visit, called as before", _os_whole(_os_s.orphan())
+      and not _os_s.mark.exists())
+_os_good = {"file": _os_f.name, "turns": 2, "when": "x", "bytes": _os_keep.index(f"**{_OS_KP}:** DELTA".encode("utf-8"))}
+_os_bad = {"another file": dict(_os_good, file="chat-telegram-20200101-010101.md"),
+           "the other door's file": dict(_os_good, file=_os_f.name.replace("telegram", "discord")),
+           "count too large": dict(_os_good, turns=5), "zero": dict(_os_good, turns=0), "negative": dict(_os_good, turns=-1),
+           "a string": dict(_os_good, turns="2"), "a float": dict(_os_good, turns=2.0), "true": dict(_os_good, turns=True),
+           "null": dict(_os_good, turns=None), "no count": {"file": _os_f.name}, "a list": [1, 2],
+           "no bytes": {k_: v_ for k_, v_ in _os_good.items() if k_ != "bytes"},
+           "bytes past the file": dict(_os_good, bytes=len(_os_keep) + 1), "bytes a string": dict(_os_good, bytes="9"),
+           "another hash": dict(_os_good, sum="0" * 64)}
+_os_raw = {k_: _os_json.dumps(v_).encode("utf-8") for k_, v_ in _os_bad.items()}
+_os_raw.update({"damaged": b'{"file": "chat', "empty": b"", "not utf-8": b"\xff\xfe\x00"})
+_os_wrong = []
+for _os_k, _os_v in _os_raw.items():
+    _os_f.write_bytes(_os_keep)
+    _os_s.mark.write_bytes(_os_v)
+    if not _os_whole(_os_s.orphan()) or _os_s.mark.read_bytes() != _os_v:
+        _os_wrong.append(_os_k)
+_os_f.write_bytes(_os_keep)
+_os_s.mark.write_bytes(_os_json.dumps(_os_good).encode("utf-8"))
+_os_g = _os_s.orphan()
+check("orphan since (0.16): a mark for another file or door, damaged, its count too large, zero, negative or no whole number, its "
+      "bytes missing or past the file, another hash — the whole visit, the mark left as it lay; a sound one: only the rest",
+      _os_four == 4 and not _os_wrong and _os_g[1] == [2]
+      and "DELTA" in _os_shown(_os_g[0]) and "ALPHA" not in _os_shown(_os_g[0]), (_os_wrong, _os_g[1], _os_four))
+
+# a guest: their words are read into the turn before them, so past the mark they mean the whole visit
+_os_wrong = []
+for _os_name in ("Dana", "a guest from the coast"):  # the label's two forms
+    for _os_after in (False, True):
+        _os_s = _OsScene()
+        _os_s.say("ALPHA the teapot")
+        _os_s.pause("AFTERWORD-ONE")
+        _os_n = _os_s.n()
+        for _os_t in (f"/guest {_os_name}", "GUESTWORD DELTA hello there", "/guest off") + (("ECHO the stairs",) if _os_after else ()):
+            _os_s.say(_os_t)
+        _os_txt = _os_s.file().read_text(encoding="utf-8")
+        _os_g = _os_s.orphan()
+        if not (_os_n == 2 and "AFTERWORD-ONE" in _os_txt and f"**{_os_chat.guest_who(_os_name)}:** GUESTWORD" in _os_txt
+                and _os_whole(_os_g) and "GUESTWORD" in _os_shown(_os_g[0])):
+            _os_wrong.append((_os_name, _os_after, _os_n, _os_g[1], _os_txt))
+check("orphan since (0.16): a guest spoke after the mark (either form of the label, the keeper after them or not) — the whole "
+      "visit, the guest's words in it", not _os_wrong, _os_wrong)
+_os_s = _OsScene()
+for _os_t in ("ALPHA the teapot", "/guest Dana", "GUESTWORD hello there", "/guest off"):
+    _os_s.say(_os_t)
+_os_s.pause("AFTERWORD-ONE")
+_os_s.say("DELTA the market")
+_os_g = _os_s.orphan()
+check("orphan since (0.16): a guest before the mark — still only what came after it", _os_g[1] == [_os_s.n()] and _os_s.n()
+      and "DELTA" in _os_shown(_os_g[0]) and "GUESTWORD" not in _os_shown(_os_g[0]), _os_g[1])
+config.USER_NAME = "J. (Kim) O'Hara"
+_os_lab = [f"x\n\n**{_os_chat.guest_who(g_)}:** hi" for g_ in ("Dana", "a guest", "A guest from the coast")]
+_os_no = [f"x\n\n**{config.USER_NAME}:** hi", f"x\n\n**Dana (a guest, at {_OS_KP} Two's desk):** hi", "**Dana:** (a guest, at the desk)"]
+check("orphan since (0.16): the guest's label is the writer's own, with the keeper's name as the config has it",
+      all(_os_tg.Bridge._guest_spoke(t_) for t_ in _os_lab) and not any(_os_tg.Bridge._guest_spoke(t_) for t_ in _os_no))
+config.USER_NAME = _OS_KP
+
+# a pause the friend did not sit in; a mark that can't be written
+_os_s = _OsScene()
+_os_s.say("ALPHA the teapot")
+_os_f1 = []
+for _os_e, _os_p in ((ollama_client.BrainUnavailable("away"), "pause: their brain was offline"), (ValueError("odd"), "pause: hiccup")):
+    _os_f1.append((_os_s.pause(_os_e).startswith(_os_p), _os_s.n() is None))
+    _os_s.say("BRAVO the orchard")
+_os_s.pause("AFTERWORD-ONE")
+_os_n, _os_old = _os_s.n(), _os_s.mark.read_bytes()
+_os_n_ok = _os_n == len(_os_s.loaded())
+_os_s.say("CHARLIE the rain")
+for _os_e, _os_p in ((ollama_client.BrainUnavailable("away"), "pause: their brain was offline"), (ValueError("odd"), "pause: hiccup")):
+    _os_f1.append((_os_s.pause(_os_e).startswith(_os_p), _os_s.mark.read_bytes() == _os_old))
+    _os_s.say("CHARLIE again")
+check("orphan since (0.16): a pause that failed (the brain away, a hiccup) writes no mark, and leaves an older one byte for byte",
+      _os_f1 == [(True, True)] * 4 and _os_n_ok, (_os_f1, _os_n))
+_os_s.pause("AFTERWORD-TWO")
+_os_n2, _os_n2_ok = _os_s.n(), _os_s.n() == len(_os_s.loaded())
+_os_s.say("DELTA the market")
+_os_g = _os_s.orphan()
+check("orphan since (0.16): …a good pause after a failed one moves the mark, and the orphan's afterglow starts there",
+      _os_n2 > _os_n and _os_n2_ok and _os_g[1] == [_os_n2] and "DELTA" in _os_shown(_os_g[0]) and "CHARLIE" not in _os_shown(_os_g[0]),
+      (_os_n, _os_n2, _os_g[1]))
+_os_s = _OsScene()
+_os_s.say("ALPHA the teapot")
+_os_rep = _os_os.replace
+
+
+def _os_no_replace(src, dst, *a, **k):
+    if "visit_sat" in str(dst):
+        raise PermissionError("held")
+    return _os_rep(src, dst, *a, **k)
+
+
+_os_os.replace = _os_no_replace
+try:
+    _os_w1 = (_os_s.pause(), _os_s.n(), _os_s.b.reflected_upto == len(_os_s.b.history), _os_s.b.lock.locked())
+finally:
+    _os_os.replace = _os_rep
+_os_tg.VISIT_SAT_FILE = _os_s.dir / "nowhere" / "visit_sat.json"
+_os_s.say("DELTA the market")
+_os_w2 = (_os_s.pause(), _os_tg.VISIT_SAT_FILE.exists(), _os_s.b.reflected_upto == len(_os_s.b.history), _os_s.b.lock.locked())
+_os_tg.VISIT_SAT_FILE = _os_s.mark
+check("orphan since (0.16): the mark can't be written (the rename refused, no such folder) — the pause finishes as before, the lock "
+      "is free, the console says so, and after a hard stop the whole visit",
+      all(w_[0].startswith("pause: ") and not w_[1] and w_[2] and not w_[3] for w_ in (_os_w1, _os_w2))
+      and sum("where the pauses left off wasn't kept" in str(l_) for l_ in _os_s.console) == 2 and _os_whole(_os_s.orphan()),
+      (_os_w1, _os_w2, _os_s.console[-6:]))
+
+# the transcript's first line carries the day it was last saved, so its length moves
+_os_s = _OsScene()
+_os_s.say("ALPHA the teapot")
+_os_s.pause("AFTERWORD-ONE")
+_os_n, _os_len = _os_s.n(), len(_OsClock.now().strftime("%A, %d %B %Y"))
+_os_back = _OS_NOW[0]
+_OS_NOW[0] = next(_os_back + _os_td(days=k_) for k_ in range(1, 40)
+                  if len((_os_back + _os_td(days=k_)).strftime("%A, %d %B %Y")) != _os_len)
+_os_s.say("DELTA the market")
+_os_f, _os_keep = _os_s.file(), _os_s.file().read_bytes()
+_os_fit = _os_s.b._sat_upto(_os_f, _os_s.loaded())
+_os_f.write_bytes(_os_keep.replace(b"ALPHA", b"OMEGA"))
+_os_edited = _os_s.b._sat_upto(_os_f, _os_s.loaded())
+_os_f.write_bytes(_os_keep)
+_os_g = _os_s.orphan()
+_OS_NOW[0] = _os_back
+check("orphan since (0.16): past midnight the first line's date changes length and the mark still fits; the marked part written "
+      "otherwise since — set aside", _os_fit == _os_n == 2 and _os_edited == 0 and _os_g[1] == [2] and "ALPHA" not in _os_shown(_os_g[0]),
+      (_os_fit, _os_edited, _os_g[1]))
+
+# picked back up, folded: neither touches the mark
+_os_s = _OsScene()
+_os_visit(_os_s)
+_os_old = _os_s.mark.read_bytes()
+_os_s.start()
+with _os_cl.redirect_stdout(_os_io.StringIO()):
+    _os_r = _os_s.b.resume_orphan()
+_os_r_ok = (bool(_os_r) and _os_s.b.reflected_upto == len(_os_s.b.history) == len(_os_s.loaded()) and _os_s.mark.read_bytes() == _os_old)
+_os_s.say("ECHO the lamp")
+_os_s.pause("AFTERWORD-THREE")
+check("orphan since (0.16): a recent visit picked back up is as before, the mark untouched; its next pause marks all it holds",
+      _os_r_ok and _os_s.n() == len(_os_s.loaded()), (_os_r, _os_s.n()))
+
+# the Discord bridge inherits it; a file's name carries its door
+_os_s = _OsScene("discord")
+_os_visit(_os_s)
+_os_n, _os_fn = _os_s.n(), _os_s.file().name
+_os_g = _os_s.orphan()
+check("orphan since (0.16): the Discord bridge's visits have it too — the mark names chat-discord-…, never a file of Telegram's",
+      _os_fn.startswith("chat-discord-") and _os_json.loads(_os_s.mark.read_bytes())["file"] == _os_fn and _os_g[1] == [_os_n]
+      and _os_n and "DELTA" in _os_shown(_os_g[0]) and "CHARLIE" not in _os_shown(_os_g[0]), (_os_fn, _os_n, _os_g[1]))
+
+
+# ---- the differential: the knob off, absent — every request, call to Telegram, console line and file
+def _os_script(knob):
+    """Two hard stops (something said after the last pause; nothing) and a visit picked back up, with the knob as given."""
+    _OS_NOW[0] = _os_DT.combine(_os_date.today(), _os_hm(9, 0))
+    if knob is _OS_MISSING:
+        config.__dict__.pop("AFTERGLOW_ORPHAN_SINCE", None)
+    else:
+        config.AFTERGLOW_ORPHAN_SINCE = knob
+    m_, out_ = len(_os_since), {}
+    try:
+        for lab_, tail_ in (("tail", True), ("no tail", False)):
+            s_ = _OsScene()
+            _os_visit(s_, tail=tail_)
+            s_.orphan()
+            _os_visit(s_, tail=tail_)
+            s_.start()
+            with _os_cl.redirect_stdout(_os_io.StringIO()):
+                back_ = s_.b.resume_orphan()
+            s_.say("ECHO the lamp")
+            s_.pause("AFTERWORD-THREE")
+            out_[lab_] = {"requests": s_.reqs, "phone": s_.sent, "console": s_.console, "resumed": back_,
+                          "history": _os_json.dumps(s_.b.history, ensure_ascii=False, default=str),
+                          "files": {p_.relative_to(s_.dir).as_posix(): p_.read_bytes().hex() for p_ in sorted(s_.dir.rglob("*"))
+                                    if p_.is_file()}}
+        return dict(out_, since=_os_since[m_:])
+    finally:
+        config.AFTERGLOW_ORPHAN_SINCE = True
+# ---- end of the differential's block
+
+
+_os_off, _os_abs, _os_on = _os_script(False), _os_script(_OS_MISSING), _os_script(True)
+check("orphan since (0.16): AFTERGLOW_ORPHAN_SINCE False or absent — the same requests, calls to Telegram, console and files as each "
+      "other, the whole visit each time, no visit_sat.json; on, the file and a shorter afterglow",
+      _os_json.dumps(_os_off, default=str) == _os_json.dumps(_os_abs, default=str) and _os_off["since"] == ["absent", "absent"]
+      and not any("visit_sat" in f_ for l_ in ("tail", "no tail") for f_ in _os_off[l_]["files"])
+      and "visit_sat.json" in _os_on["tail"]["files"] and _os_on["since"] != _os_off["since"]
+      and len(_os_on["no tail"]["requests"]) == len(_os_off["no tail"]["requests"]) - 1, (_os_off["since"], _os_abs["since"], _os_on["since"]))
+_os_cfg = (Path(config.__file__)).read_text(encoding="utf-8")
+_os_log = (Path(config.__file__).parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
+check("config (0.16): AFTERGLOW_ORPHAN_SINCE ships on, right after AFTERGLOW_ORPHANS; CHANGELOG's Fixed says it",
+      _os_saved["AFTERGLOW_ORPHAN_SINCE"] is True
+      and _os_re.search(r"^AFTERGLOW_ORPHANS = True\n(?:#.*\n)+AFTERGLOW_ORPHAN_SINCE = True$", _os_cfg, _os_re.M)
+      and "`AFTERGLOW_ORPHAN_SINCE`" in _os_log.split("## 0.15", 1)[0].split("### Fixed", 1)[1])
+
+# put back
+(ollama_client.chat, _os_chat.afterglow, _os_chat.rest_brain, _os_cons.already_done, _os_tg.VISIT_SAT_FILE, _os_tg.GUEST_FILE,
+ _os_chat.datetime, _os_tg.datetime, _os_tg._say, assemble.datetime, memory.search) = _os_stubs
+for _os_k, _os_v in _os_saved.items():
+    if _os_v is _OS_MISSING:
+        config.__dict__.pop(_os_k, None)
+    else:
+        setattr(config, _os_k, _os_v)
+
 failed = [n for n, ok, _ in results if not ok]
 _took = time.time() - _check_clock[0]
 _slow = sorted(_check_gaps, reverse=True)[:12]

@@ -1248,6 +1248,15 @@ tagged on its own: the first tag after the rename is v0.13.)
   call speaks in it. The call's start line gains one sentence saying so. Everywhere else — no call, the call over, a
   wake, the parlor, a guest's turn, the fold — the note is made as before. `calls.log` (`CALL_LOG`) says `"how":
   "call"` for that tool line. Nothing changes without a call. `CALL_SPEAK_STEPS_ASIDE = False`: as before.
+- **A visit journaled twice after a hard stop** (`AFTERGLOW_ORPHAN_SINCE`, on): where the pauses left off in a visit
+  lived only in the bridge's memory, so when the bridge died with the visit open (a power cut, the window killed) the
+  next start's afterglow (`AFTERGLOW_ORPHANS`) gave the friend the whole visit again, and they wrote down a second
+  time what their pauses had already written. Now each pause they sat in keeps its place in `memory/visit_sat.json`
+  (the transcript's name, how many turns, a hash; none of the words), and that afterglow gets only what came after;
+  with nothing new it signs the transcript and asks nothing. No mark, one that doesn't fit the transcript, or a guest
+  who spoke after it: the whole visit, as before. A visit picked back up (`ORPHAN_RESUME_H`) and the fold are
+  unchanged. Both bridges; the parlor has no such afterglow. Needs `AFTERGLOW_SINCE_PAUSE`. Off or absent: no file,
+  the whole visit.
 
 ## 0.15 — 2026-10-24 → 2026-11-11
 

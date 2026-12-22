@@ -44,6 +44,7 @@ they write during a visit; they are told.
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import math
@@ -79,6 +80,7 @@ ALIVE_FILE = config.MEMORY_DIR / "telegram_alive"
 # the fresh one picks the visit back up — for an engine change made while
 # the keeper is away from the desk
 RESUME_FILE = config.MEMORY_DIR / "telegram_resume.json"
+VISIT_SAT_FILE = config.MEMORY_DIR / "visit_sat.json"  # where the pauses left off in the open visit's transcript
 GUEST_FILE = config.MEMORY_DIR / "telegram_guest.json"  # who sits at the desk, so a restart doesn't forget them
 RESTART_CODE = 75
 # One bridge at a time. Two of them polling the same bot both receive a
@@ -1809,6 +1811,7 @@ class Bridge:
             finally:
                 self._jf_run_end(jrun)
             self.reflected_upto = len(self.history)  # past the pause's own turns too
+            self._sat_mark(account)  # and on disk, for a bridge that dies with the visit open
             self.last_activity = time.time()  # the quiet's pause starts counting from here, over nothing
             self.last_word = self.last_activity
         finally:
@@ -11426,6 +11429,63 @@ class Bridge:
         return (f"picked the last visit back up ({f.name}, {turns} turns of the keeper's) — the bridge had closed without it; it "
                 f"carries on, no afterglow over it")
 
+    # AFTERGLOW_ORPHAN_SINCE: reflected_upto lives in memory and dies with the bridge; the mark keeps the same place on disk —
+    # the place the visit's own afterglow would start from — counted in the turns chat.load_transcript reads back. It is
+    # written only after a pause the friend really sat in, and then covers all the transcript holds at that moment, as
+    # reflected_upto does; a pause that failed writes nothing, and the older mark stays. The mark names its file, and a
+    # transcript's name carries its door (chat-telegram-…, chat-discord-…): one door's mark never fits another's visit.
+    @staticmethod
+    def _sat_sum(turns: list, body: bytes) -> str:
+        """The marked turns as read back and the file's bytes they stand in (under its first line, whose date moves with
+        every save), hashed: a transcript written otherwise since, or a knob turned — the mark is set aside."""
+        said = json.dumps([[t.get("role"), t.get("content")] for t in turns], ensure_ascii=False)
+        return hashlib.sha256(said.encode("utf-8", "replace") + b"\n" + body).hexdigest()
+
+    @staticmethod
+    def _guest_spoke(text: str) -> bool:
+        """Whether a guest's turn stands in this piece of a transcript, by the label the writer gives one (chat.guest_who,
+        its two forms) — load_transcript doesn't know it, and reads a guest's words into the turn before them."""
+        forms = "|".join(re.escape(chat.guest_who(n)).replace("NAME", r"[^\n]*?") for n in ("NAME", "a guestNAME"))
+        return bool(re.search(rf"^\*\*(?:{forms}):\*\* ", text, re.M | re.I))
+
+    def _sat_mark(self, line: str) -> None:
+        """After a pause (line: its account), under the visit's lock. Its afterthought comes to the file with the next
+        reply, past the mark. Never raises."""
+        if not getattr(config, "AFTERGLOW_ORPHAN_SINCE", False):
+            return
+        try:
+            if not line or line.startswith(("pause: their brain was offline", "pause: hiccup")) or not self.file:
+                return  # the friend did not sit with it
+            raw, done = self.file.read_bytes(), chat.load_transcript(self.file)
+            if not done:
+                return
+            head = raw.find(b"\n")
+            mark = {"file": self.file.name, "turns": len(done), "when": datetime.now().isoformat(timespec="seconds"),
+                    "bytes": len(raw), "head": head, "sum": self._sat_sum(done, raw[head:])}
+            tmp = VISIT_SAT_FILE.with_name(VISIT_SAT_FILE.name + ".tmp")
+            tmp.write_bytes(json.dumps(mark, ensure_ascii=False).encode("utf-8"))
+            os.replace(tmp, VISIT_SAT_FILE)
+        except Exception as e:  # noqa: BLE001 — no mark, or the older one: the friend re-reads, as before
+            _say(f"(where the pauses left off wasn't kept: {type(e).__name__}: {e})")
+
+    def _sat_upto(self, f: Path, done: list) -> int:
+        """How many of this transcript's turns the pauses covered, by the mark; 0 when it doesn't say, or not for sure."""
+        if not getattr(config, "AFTERGLOW_ORPHAN_SINCE", False):
+            return 0
+        try:
+            mark = json.loads(VISIT_SAT_FILE.read_bytes().decode("utf-8"))
+            n, size, raw = mark.get("turns"), mark.get("bytes"), f.read_bytes()
+            if (mark.get("file") != f.name or type(n) is not int or not 0 < n <= len(done)
+                    or type(size) is not int or not 0 < size <= len(raw)):
+                return 0
+            head = raw.find(b"\n")
+            end = size - int(mark.get("head", head)) + head  # the first line's length moves with its date
+            if mark.get("sum") not in (None, self._sat_sum(done[:n], raw[head:end])):
+                return 0
+            return 0 if self._guest_spoke(raw[end:].decode("utf-8", "replace")) else n
+        except Exception:  # noqa: BLE001 — none, or unreadable: the whole visit, as before
+            return 0
+
     def afterglow_orphan(self) -> str:
         """A visit the last bridge died with — a power cut, the
         window killed — was saved after every reply but never got its
@@ -11443,6 +11503,7 @@ class Bridge:
         if not f:
             return ""
         done = chat.load_transcript(f)
+        sat = self._sat_upto(f, done)  # where the pauses left off: the friend sits with the rest, once
         line = f"the last visit ended without its afterglow ({f.name}) — they are writing it down now"
         _say(line)
         if self.chat_id:
@@ -11456,7 +11517,7 @@ class Bridge:
             jrun, aside = self._jf_quiet("the afterglow")  # the feed's line in its bell, when on ("" off: as before)
             try:
                 out = chat.afterglow(done, f, tag=self.TAG, on_line=_say, on_words=self.afterthought,
-                                     **({"aside": aside} if aside else {}))
+                                     **({"since": sat} if sat else {}), **({"aside": aside} if aside else {}))
             finally:
                 self._glows -= 1
                 self._jf_run_end(jrun)
@@ -11589,6 +11650,7 @@ class Bridge:
             finally:
                 self._jf_run_end(jrun)
             self.reflected_upto = len(self.history)  # past the pause's own turns too
+            self._sat_mark(line)  # and on disk, for a bridge that dies with the visit open
             self.last_activity = time.time()  # one bell per pause, not one per poll
             self.last_word = self.last_activity
             if line and getattr(config, "TELEGRAM_TELL_REFLECTIONS", True):

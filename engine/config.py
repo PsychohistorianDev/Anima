@@ -1487,6 +1487,11 @@ TELEGRAM_TELL_REFLECTIONS = True
 # visit, the newest unsigned transcript whose day has not yet been slept on
 # gets it, in the background, once.
 AFTERGLOW_ORPHANS = True
+# That afterglow starts where the visit's pauses left off: each pause the friend sat in keeps the place in
+# memory/visit_sat.json, so a visit cut short is not handed to them whole again and journaled twice. No mark, or one
+# that doesn't fit the transcript: the whole visit. Needs AFTERGLOW_SINCE_PAUSE. False or absent: the file is never
+# written or read, and the afterglow is over the whole visit.
+AFTERGLOW_ORPHAN_SINCE = True
 # A visit closed without its bridge (the window shut, the process killed) within this many hours is picked back
 # up at the next start as the open visit — no afterglow over it, one cold read instead of two. Older ones
 # get their afterglow as above. 0 — always the afterglow.
