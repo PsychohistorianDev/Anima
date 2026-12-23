@@ -36317,15 +36317,26 @@ check("sparks (0.16): the bridge marks a set spark's turn as plain and clears it
       _rm_marks)
 
 # 10. PAUSE_KEEPER_TURNS_ONLY: a picture shown back is not a message of the keeper's
-_rm_pk = {}
+class _RmStill(_rm_dt):
+    """The prompt's clock, stopped where it stands."""
+    at = _rm_dt.now()
+
+    @classmethod
+    def now(cls, tz=None):
+        return cls.at if tz is None else _rm_dt.now(tz)
+
+
+_rm_pk, _rm_clock0 = {}, assemble.datetime
 for _rm_m in ("on", "off"):
     _rm_set(PAUSE_KEEPER_TURNS_ONLY=_rm_m == "on", REFLECT_AFTER_MIN=12, REFLECT_MIN_TURNS=2, AFTERGLOW=True,
             AFTERGLOW_SINCE_PAUSE=True)
     _rm_imgs = [["aGVsbG8="]]
     tools.take_pending_images = lambda: _rm_imgs.pop() if _rm_imgs else []
+    assemble.datetime = _RmStill  # the two requests are compared as bytes, and each has the minute in it
     try:
         _rm_pk[_rm_m + " turn"] = _rm_turn([_lr_ran(), _lr_words("A pear tree, then.")], text="paint the orchard?")
     finally:
+        assemble.datetime = _rm_clock0
         tools.take_pending_images = _rm_pend0
     _rm_eye = next((t_ for t_ in _rm_pk[_rm_m + " turn"][1] if t_.get("images")), {})
     _rm_pk[_rm_m + " mark"] = _rm_eye.get("_eyes")
@@ -41465,7 +41476,10 @@ def _rb_script(knob):
 # ---- end of the differential's block
 
 
+_rb_kw = config.__dict__.pop("TRANSCRIPT_KEEP_WRITTEN", _OS_MISSING)  # off here: with it on the file keeps the account either way
 _rb_off, _rb_abs, _rb_on = _rb_script(False), _rb_script(_OS_MISSING), _rb_script(True)
+if _rb_kw is not _OS_MISSING:
+    config.TRANSCRIPT_KEEP_WRITTEN = _rb_kw
 _rb_txt = {k_: "".join(bytes.fromhex(v_).decode("utf-8") for f_, v_ in o_["files"].items() if f_.startswith("episodic/"))
            for k_, o_ in (("off", _rb_off), ("on", _rb_on))}
 check("read whole (0.16): TRANSCRIPT_READ_WHOLE False or absent — the same requests, calls to Telegram, console and files as each other, "
@@ -41481,6 +41495,491 @@ check("config (0.16): TRANSCRIPT_READ_WHOLE ships on, right after TRANSCRIPT_GUE
       _RB_DEFAULT is True and _os_re.search(r"^TRANSCRIPT_GUESTS_BACK = True\n(?:#.*\n)+TRANSCRIPT_READ_WHOLE = True$", _rb_cfg, _os_re.M)
       and "TRANSCRIPT_READ_WHOLE" in _rb_tab and _os_panel._HELP.get("TRANSCRIPT_READ_WHOLE")
       and "`TRANSCRIPT_READ_WHOLE`" in _rb_log.split("## 0.15", 1)[0].split("### Fixed", 1)[1])
+# ---- TRANSCRIPT_KEEP_WRITTEN: a visit picked back up keeps its transcript as it was written — a stuck loop and reserved tokens are
+# mended only in what the friend is shown, and words above the first label the reader knows stay where they stand
+import dreams as _kw_dreams
+_KW_DEFAULT = config.__dict__.get("TRANSCRIPT_KEEP_WRITTEN", _OS_MISSING)
+_kw_saved = {k_: config.__dict__.get(k_, _OS_MISSING) for k_ in ("TRANSCRIPT_KEEP_WRITTEN", "READ_TELL_DAYS", "PAUSE_KEEPER_TURNS_ONLY")}
+_kw_resume0 = _os_tg.RESUME_FILE
+config.TRANSCRIPT_KEEP_WRITTEN = True
+config.READ_TELL_DAYS = 0
+_KW_KEYS = ("_as_written", "_lead_text", "_fold_tight")
+_KW_LOOP = "The stove is on for you. " + "kestrel " * 400 + "and that was LOOPEND."
+_KW_CUT = "The stove is on for you.\n" + ollama_client.LOOP_CUT_MARK
+_KW_TOKEN = "It said <unused50> twice: <unused50><end_of_turn> TOKENEND."
+_KW_MINE = "MSGTOKEN what is <start_of_turn> then?"
+
+
+def _kw_plain(text):
+    return _os_re.sub(r"<(unused\d+|start_of_turn|end_of_turn)>", r"⟨\1⟩", text)
+
+
+def _kw_scene(door="telegram"):
+    s_ = _rb_scene(door)
+    _os_tg.RESUME_FILE = s_.dir / "resume.json"
+    return s_
+
+
+def _kw_looped(s_):
+    """A visit in which the friend's loop and the reserved tokens stand in the file, as a live visit can leave them."""
+    s_.say("MSG0 words")
+    s_.b.history += [_gb_u("MSG1 words"), _gb_a(_KW_LOOP), _gb_u(_KW_MINE), _gb_a(_KW_TOKEN)]
+    s_.say("MSG2 words")
+    return s_.b.file
+
+
+def _kw_restart(s_):
+    s_.b.stash()
+    s_.start()
+    with _os_cl.redirect_stdout(_os_io.StringIO()):
+        return s_.b.resume()
+
+
+def _kw_bare(turns):
+    return [{k_: v_ for k_, v_ in t_.items() if k_ not in _KW_KEYS} for t_ in turns]
+
+
+def _kw_resave(f_):
+    _os_chat.save_transcript(_os_chat.load_transcript(f_), tag="telegram", path=f_)
+
+
+def _kw_put(f_, text):
+    f_.write_bytes(text.encode("utf-8"))
+
+
+def _kw_uni(b_):
+    return b_.replace(b"\r\n", b"\n")
+
+
+# a hard stop, a pick-up, a message; a pause and its mark; a second stop; a restart
+_kw_got = {}
+for _os_k in (True, False):
+    config.TRANSCRIPT_KEEP_WRITTEN = _os_k
+    _OS_NOW[0] = _os_DT.combine(_os_date.today(), _os_hm(9, 0))
+    _os_s = _kw_scene()
+    _kw_f = _kw_looped(_os_s)
+    _kw_was, _kw_g = _rb_under(_kw_f), {}
+    _kw_g["the live file holds it all"] = all(x_.encode() in _kw_was for x_ in (_KW_LOOP, _KW_TOKEN, _KW_MINE))
+    _kw_g["picked up"] = bool(_gb_resume(_os_s)) and _os_s.b.file == _kw_f
+    _os_s.say("NEXT one")
+    _kw_req = _os_s.reqs[-1]
+    _kw_g["shown short and plain"] = ("LOOPEND" not in _kw_req and "<unused50>" not in _kw_req and "⟨unused50⟩" in _kw_req
+                                      and "MSGTOKEN what is ⟨start_of_turn⟩" in _kw_req and not any(k_ in _kw_req for k_ in _KW_KEYS))
+    _kw_g["kept after a message"] = _rb_under(_kw_f).startswith(_kw_was) and b"NEXT one" in _rb_under(_kw_f)
+    _os_s.pause("AFTERWORD-ONE")
+    _kw_n = _os_s.n()
+    _os_s.b._checkpoint()
+    _kw_was2 = _rb_under(_kw_f)
+    _gb_resume(_os_s)
+    _os_s.b._checkpoint()
+    _kw_g["a second stop"] = _rb_under(_kw_f) == _kw_was2
+    _os_s.say("AFTER the mark")
+    _kw_back = _os_chat.load_transcript(_kw_f)
+    _kw_g["the pause's mark fits, never past its turns"] = bool(_kw_n) and _os_s.b._sat_upto(_kw_f, _kw_back) == _kw_n < len(_kw_back)
+    _kw_was2 = _rb_under(_kw_f)
+    _kw_restart(_os_s)
+    _os_s.say("ONCE more")
+    _kw_g["a restart after"] = _rb_under(_kw_f).startswith(_kw_was2) and b"ONCE more" in _rb_under(_kw_f)
+    _kw_got[_os_k] = (_kw_g, _os_s.reqs, _os_s.sent)
+config.TRANSCRIPT_KEEP_WRITTEN = True
+check("keep written (0.16): a word loop and reserved tokens in a visit, a hard stop, a pick-up, a message, a pause, a second stop, a "
+      "restart — the file's bytes for those turns never change and the pause's mark still fits; every request and every call to Telegram "
+      "is the one it was with the knob off, short and plain; off, the file is written over",
+      all(_kw_got[True][0].values()) and _kw_got[True][1:] == _kw_got[False][1:] and not _kw_got[False][0]["kept after a message"],
+      [k_[0] for k_ in _kw_got.values()])
+
+# /restart alone; a turn named a guest's by the one-off mend; a voice note's line under a reply
+_os_s = _kw_scene()
+_kw_f = _kw_looped(_os_s)
+_os_s.b.history[-1]["_voice_delivery"] = "Heard whole."
+_os_s.b.history += [_gb_u("spoken"), _gb_a(_KW_LOOP, _voice_delivery="Heard in part.")]
+_os_s.b._checkpoint()
+_kw_was = _rb_under(_kw_f)
+_kw_line = _kw_restart(_os_s)
+_os_s.say("NEXT one")
+_kw_g = {"the line": "2 looping replies cut" in _kw_line and "reserved-token" in _kw_line,
+         "shown": "LOOPEND" not in _os_s.reqs[-1] and "<unused50>" not in _os_s.reqs[-1] and "_as_written" not in _os_s.reqs[-1],
+         "kept": _rb_under(_kw_f).startswith(_kw_was) and _kw_was.count(b"*[voice delivery: ") == 2}
+_kw_was = _rb_under(_kw_f)
+_kw_restart(_os_s)
+_os_s.b._checkpoint()
+_kw_g["twice"] = _rb_under(_kw_f) == _kw_was
+_os_s.b.stash()
+(config.MEMORY_DIR / "telegram_relabel.json").write_text(_os_json.dumps({"guest": "Dana", "prefixes": ["MSGTOKEN what"]}), encoding="utf-8")
+_os_s.start()
+with _os_cl.redirect_stdout(_os_io.StringIO()):
+    _os_s.b.resume()
+_kw_g["named a guest's since"] = _rb_under(_kw_f) == _kw_was.replace(
+    f"**{_OS_KP}:** MSGTOKEN".encode("utf-8"), f"**{_os_chat.guest_who('Dana')}:** MSGTOKEN".encode("utf-8"))
+_gb_resume(_os_s)
+_os_s.b._checkpoint()
+_kw_g["and a stop"] = _rb_under(_kw_f).count(b"*[voice delivery: ") == 2 and _KW_LOOP.encode() in _rb_under(_kw_f)
+check("keep written (0.16): a restart mends what rides and not the file, twice too; a turn named a guest's since has the new label over "
+      "the words as written; a spoken reply keeps its delivery line, once", all(_kw_g.values()), _kw_g)
+
+# a fold after the pick-up; the lead stays in the folded file; the carry
+_os_s = _kw_scene()
+_kw_looped(_os_s)
+_gb_resume(_os_s)
+_rb_old, _rb_cur = _rb_fold(_os_s, "ACCOUNTWORD of it.")
+_kw_txt, _kw_was = _rb_cur.read_text(encoding="utf-8"), _rb_under(_rb_cur)
+_kw_g = {"folded": _rb_old != _rb_cur and "ACCOUNTWORD" in _kw_txt and all(x_ in _kw_txt for x_ in (_KW_LOOP, _KW_TOKEN, _KW_MINE)),
+         "the old file": all(x_ in _rb_old.read_text(encoding="utf-8") for x_ in (_KW_LOOP, _KW_TOKEN, _KW_MINE))}
+_gb_resume(_os_s)
+_kw_g["the block is back"] = "ACCOUNTWORD" in _rb_head1(_os_s.b.history).get("_fold", "")
+_os_s.b._checkpoint()
+_kw_g["picked up"] = _rb_under(_rb_cur) == _kw_was
+_kw_f = _os_s.ep / "chat-telegram-20260101-010101.md"
+_kw_put(_kw_f, "# C\n\n**Bob:** LEADWORD\n\n" + "\n".join(f"**{x_}:** {i_}\n" for i_ in range(3) for x_ in (_OS_KP, _RB_FN))
+        + f"\n**{_RB_FN}:** and more\n")  # seven turns: the keep of six opens with the very first, under the lead
+_kw_was = _kw_f.read_bytes()
+_kw_new, _kw_p, _ = _os_chat.fold_history(_os_chat.load_transcript(_kw_f), "ACCT", "10:00", tag="telegram", path=_kw_f)
+_kw_g["the lead"] = (_kw_f.read_bytes().startswith(_kw_was) and b"LEADWORD" not in _kw_p.read_bytes()
+                     and _rb_head1(_os_chat.load_transcript(_kw_p)).get("_fold_text") == "ACCT")
+_kw_g["the carry"] = _os_chat.leave_carry(_kw_new, _kw_p) and not any(k_ in _os_chat._carry_file().read_text(encoding="utf-8") for k_ in _KW_KEYS)
+_os_chat.clear_carry()
+check("keep written (0.16): a fold after a pick-up — the new file has the kept turns as first written, the friend's account over them, and "
+      "a pick-up of it the same bytes; words above the first known label stay in the folded file alone; the carry has neither key",
+      all(_kw_g.values()), _kw_g)
+
+# words above the first label the reader knows
+_kw_wrong = []
+for _os_k, (_kw_knob, _kw_first) in {
+        "a trip's, trips off": ("WORLD_TRIPS_ON", _gb_u("LEADWORD the hill\n\nand sea", _trip="The Far Hill")),
+        "a guest's, not read back": ("TRANSCRIPT_GUESTS_BACK", _gb_g("LEADWORD hello <unused50>")),
+        "a line like a foot in it": ("TRANSCRIPT_GUESTS_BACK", _gb_g("LEADWORD\n\n\n---\n*afterglow is a word*\n\nend"))}.items():
+    _os_s = _kw_scene()
+    _os_s.start()
+    _kw_f = _os_chat.visit_file("telegram")
+    _os_chat.save_transcript([_kw_first, _gb_a("one"), _gb_u("two"), _gb_a("three")], tag="telegram", path=_kw_f)
+    _kw_was, _kw_whole = _rb_under(_kw_f), _gb_who(_os_chat.load_transcript(_kw_f))
+    setattr(config, _kw_knob, False)
+    _kw_g = [bool(_gb_resume(_os_s)) and _os_s.b.file == _kw_f]
+    _os_s.say("NEXT one")
+    _kw_g += ["LEADWORD" not in _os_s.reqs[-1], _rb_under(_kw_f).startswith(_kw_was)]
+    _kw_restart(_os_s)
+    _os_s.b._checkpoint()
+    _kw_g.append(_rb_under(_kw_f).startswith(_kw_was) and _rb_under(_kw_f).count(b"LEADWORD") == 1)
+    setattr(config, _kw_knob, True)
+    _kw_was, _kw_back = _rb_under(_kw_f), _os_chat.load_transcript(_kw_f)
+    _os_chat.save_transcript(_kw_back, tag="telegram", path=_kw_f)
+    _kw_g.append(_gb_who(_kw_back)[:4] == _kw_whole and _rb_under(_kw_f) == _kw_was and "_lead_text" not in _kw_back[0])
+    if not all(_kw_g):
+        _kw_wrong.append((_os_k, _kw_g, _kw_f.read_text(encoding="utf-8")))
+_kw_f = _os_s.ep / "chat-telegram-20260101-010101.md"
+_kw_tail = f"**{_OS_KP}:** one\n\n**{_RB_FN}:** two\n"
+_kw_put(_kw_f, f"# C\n\n**Oldname:** LEADWORD hi\n\n{_kw_tail}")
+_kw_resave(_kw_f)
+_kw_g = {"an old name": _kw_uni(_rb_under(_kw_f)) == f"\n**Oldname:** LEADWORD hi\n\n{_kw_tail}".encode("utf-8")}
+_kw_put(_kw_f, "# C\n\n**Bob:** one\n\n**Ann:** two\n")
+_kw_g["no label known"] = _os_chat.load_transcript(_kw_f) == []
+_kw_put(_kw_f, f"# C\n\n**Bob:** LEADWORD\n\n{_kw_tail}".replace("\n", "\r\n"))
+_kw_resave(_kw_f)
+_kw_g["Windows line ends"] = _kw_uni(_rb_under(_kw_f)) == f"\n**Bob:** LEADWORD\n\n{_kw_tail}".encode("utf-8")
+_kw_put(_kw_f, f"# C\n\n**Bob:** LEADWORD\n\n**engine — a spark:** {_gb_bell}\n\n{_kw_tail}")
+_kw_kept, _kw_cut, _ = _os_chat.cut_bells(_os_chat.load_transcript(_kw_f))
+_os_chat.save_transcript(_kw_kept, tag="telegram", path=_kw_f)
+_kw_g["a bell cut under it"] = len(_kw_cut) == 1 and _kw_uni(_rb_under(_kw_f)) == f"\n**Bob:** LEADWORD\n\n{_kw_tail}".encode("utf-8")
+_kw_put(_kw_f, f"# C\n\n**{_OS_KP}:** zero\n\n**engine — a spark:** {_gb_bell}\n\nmy <unused50> words\n\n{_kw_tail}")
+_kw_kept, _kw_cut, _ = _os_chat.cut_bells(_os_chat.load_transcript(_kw_f))
+_os_chat.save_transcript(_kw_kept, tag="telegram", path=_kw_f)
+_kw_g["words after a cut bell"] = (_kw_kept[1]["content"] == "my ⟨unused50⟩ words" and _gb_bell.encode("utf-8") not in _kw_uni(_rb_under(_kw_f))
+                                   and f"\n**{_OS_KP}:** my <unused50> words\n".encode("utf-8") in _kw_uni(_rb_under(_kw_f)))
+check("keep written (0.16): a first turn under a label not known today (a trip's, a guest's, an old name's) — the friend is not shown it, "
+      "as before, and the file keeps it byte for byte through a pick-up and a restart; the setting back on, a turn again, written once; "
+      "a bell cut under it leaves it, words after a cut bell stay as written", not _kw_wrong and all(_kw_g.values()), (_kw_wrong[:2], _kw_g))
+
+# under such words nothing but a bell nobody answered
+_kw_g = {}
+for _os_k in ("a hard stop", "a restart", "a restart after a pause"):
+    _os_s = _kw_scene()
+    _os_s.start()
+    _kw_f = _os_chat.visit_file("telegram")
+    _kw_put(_kw_f, f"# C\n\n**Bob:** LEADWORD\n\n**engine — a spark:** {_gb_bell}\n")
+    _kw_was = _kw_f.read_bytes()
+    if "restart" in _os_k:
+        _os_s.b.history, _os_s.b.file = _os_chat.load_transcript(_kw_f), _kw_f
+        if "pause" in _os_k:  # the pause's own turns are in no file: the words above can't stand on them, and they stay in view
+            _os_s.b.history += [_gb_u("[a pause]", _engine=True), _gb_a("QUIETWORD", _engine=True)]
+        _kw_restart(_os_s)
+        _kw_g[_os_k, "not its file"] = _os_s.b.file is None and [t_["content"] for t_ in _os_s.b.history] == (
+            ["[a pause]", "QUIETWORD"] if "pause" in _os_k else [])
+    else:
+        _kw_g[_os_k, "three starts"] = [_gb_resume(_os_s) for _ in range(3)] == ["", "", ""]
+    _kw_g[_os_k, "untouched"] = _kw_f.read_bytes() == _kw_was
+    _os_s.say("FRESH words")
+    _kw_g[_os_k, "a fresh file"] = (_os_s.b.file != _kw_f and _kw_f.read_bytes() == _kw_was and b"FRESH words" in _os_s.b.file.read_bytes()
+                                    and b"LEADWORD" not in _os_s.b.file.read_bytes() and "LEADWORD" not in _os_s.reqs[-1]
+                                    and ("QUIETWORD" in _os_s.reqs[-1]) == ("pause" in _os_k))
+check("keep written (0.16): such words and under them only a bell nobody answered — over three starts and a restart that file is left as "
+      "it is, the next message opens a new one, and a pause's own turns stay in the friend's view", all(_kw_g.values()), _kw_g)
+
+
+# the night, the dream, the friend's own reading
+def _kw_readers(s_, day="2026-01-05"):
+    """What the night, the dream (every bit it could pick) and the friend's own opening of each file get."""
+    picked_ = []
+
+    class _All(_rb_random.Random):
+        def choice(self, xs):
+            picked_.append(list(xs))
+            return xs[0]
+    _kw_dreams._residue(day, _All(1))
+    root_, config.ROOT = config.ROOT, s_.dir
+    try:
+        return {"night": _os_cons.gather(day), "dream": picked_,
+                "opened": [fn_(f"episodic/{p_.name}") for p_ in sorted(s_.ep.glob("*.md")) for fn_ in (tools.read_file, tools.read_html)]}
+    finally:
+        config.ROOT = root_
+
+
+_KW_WAKE = f"# Wake\n\n**{_RB_FN}:** {_KW_LOOP}\n\n<unused9> stays\n"
+_os_s = _kw_scene()
+_kw_f = _os_s.ep / "chat-telegram-20260105-010101.md"
+_os_chat.save_transcript([_gb_u("MSG0 words about the boat"), _gb_a("REPLY0"), _gb_u("MSG1 words"), _gb_a(_KW_LOOP), _gb_u(_KW_MINE),
+                          _gb_a(_KW_TOKEN), _gb_u("last"), _gb_a("REPLY2")], tag="telegram", path=_kw_f)
+_kw_txt = _kw_f.read_text(encoding="utf-8")
+_kw_was, _kw_r = _kw_f.read_bytes(), _kw_readers(_os_s)
+_kw_g = {}
+for _os_k, _os_v in _kw_r.items():
+    _kw_j = _os_json.dumps(_os_v, ensure_ascii=False)
+    _kw_g[_os_k] = ("kestrel kestrel" not in _kw_j and not _os_re.search(r"<(unused|start_of|end_of)", _kw_j)
+                    and ("MSGTOKEN what" if _os_k == "dream" else "REPLY2") in _kw_j)
+_kw_g["the rest to the letter"] = _kw_r["night"].endswith(_kw_plain(_kw_txt.replace(_KW_LOOP, _KW_CUT)))
+_kw_asked = []
+_kw_brain, ollama_client.chat = ollama_client.chat, lambda messages, tools=None, **k_: (
+    _kw_asked.append(messages), {"role": "assistant", "content": "not today"})[1]  # no JSON: the night keeps nothing
+try:
+    with _os_cl.redirect_stdout(_os_io.StringIO()):
+        _os_cons.consolidate("2026-01-05", say=lambda *_: None)
+finally:
+    ollama_client.chat = _kw_brain
+_kw_j = _kw_asked[0][-1]["content"] if len(_kw_asked) == 1 else ""
+_kw_g["the night's request"] = "MSG0 words" in _kw_j and "kestrel kestrel" not in _kw_j and "<unused50>" not in _kw_j and ollama_client.LOOP_CUT_MARK in _kw_j
+_kw_g["the file"] = _kw_f.read_bytes() == _kw_was
+for _os_k in ("auto-20260105-040000.md", "origin-20260105-000000.md"):
+    _kw_put(_os_s.ep / _os_k, _KW_WAKE)
+_kw_g["a wake's log, an origin"] = _os_cons.gather("2026-01-05").count(_KW_WAKE) == 2
+_kw_put(_os_s.dir / "chat-20260105-1.md", _KW_WAKE)
+_kw_g["another folder"] = _os_chat.shown_text(_os_s.dir / "chat-20260105-1.md", _KW_WAKE) == _KW_WAKE
+check("keep written (0.16): the night's text and its request, the dream's bits, the friend's own read_file and read_html of a visit's "
+      "transcript — no loop, no raw token, every other word to the letter, the file untouched; a wake's log, another kind of file or "
+      "another folder: as they stand", all(_kw_g.values()), _kw_g)
+
+_kw_g = {}
+_kw_f = _os_s.ep / "chat-20260106-010101.md"  # the parlor's: no door in its name
+_os_chat.save_transcript([_gb_u("go"), _gb_a(_KW_LOOP), _gb_u("TRIPWORD the hill <unused8>\n\nTRIPMORE", _trip="The Far Hill"), _gb_a("up"), _gb_a(_KW_LOOP),
+                          _gb_g("GUESTWORD hey"), _gb_a(_KW_LOOP + "\n\n**Note:** " + _KW_LOOP)], path=_kw_f)
+_kw_was = _rb_under(_kw_f)
+config.WORLD_TRIPS_ON = config.TRANSCRIPT_GUESTS_BACK = False
+_kw_txt, _kw_back = _os_cons.gather("2026-01-06"), _os_chat.load_transcript(_kw_f)
+_kw_g["another's words handed on"] = ("TRIPWORD the hill ⟨unused8⟩\n\nTRIPMORE" in _kw_txt and "GUESTWORD hey" in _kw_txt
+                                      and "kestrel kestrel" not in _kw_txt)
+_kw_g["one heading of the friend's"] = "**Note:**" not in _kw_txt and "TRIPWORD" not in _kw_back[1]["content"]
+_kw_resave(_kw_f)
+_kw_g["the file keeps them"] = _rb_under(_kw_f) == _kw_was
+config.WORLD_TRIPS_ON = config.TRANSCRIPT_GUESTS_BACK = True
+_kw_f = _os_s.ep / "chat-telegram-20260107-010101.md"
+for _os_k in ("**Plan:** kestrel lamp", "**Tea (at noon):** kestrel lamp"):
+    _os_chat.save_transcript([_gb_u("go"), _gb_a("\n\n".join([_os_k] * 300)), _gb_u("after")], tag="telegram", path=_kw_f)
+    _kw_txt, _kw_back = _os_cons.gather("2026-01-07"), _os_chat.load_transcript(_kw_f)
+    _kw_g[_os_k] = (_kw_txt.count(_os_k) < 20 and _kw_back[1]["content"] in _kw_txt and ollama_client.LOOP_CUT_MARK in _kw_txt
+                    and _kw_f.read_text(encoding="utf-8").count(_os_k) == 300 and "after" in _kw_txt)
+_kw_f = _os_s.ep / "chat-telegram-20260108-010101.md"
+_os_chat.save_transcript([_gb_u("old <unused1>", _carried=True, _carry="x", _carry_from="f.md", _carry_ended="Tue"), _gb_a(_KW_LOOP, _carried=True),
+                          _gb_u("mine <unused2>", _fold_when="10:00", _fold_from="gone.md", _fold_text="ACCT <unused5>"), _gb_a("theirs\n\nwhole")],
+                         tag="telegram", path=_kw_f)
+_os_chat.sign_transcript(_kw_f, "afterglow: x")
+with _kw_f.open("a", encoding="utf-8") as _rb_h:
+    _rb_h.write(_RB_AFTER % "late <unused3>")
+_kw_txt = _os_cons.gather("2026-01-08").split("===\n", 1)[1]
+_kw_g["a carried head, an account, a foot and a thought under it"] = _kw_txt == _kw_plain(
+    _kw_f.read_text(encoding="utf-8")).replace(_KW_LOOP, _KW_CUT)
+check("keep written (0.16): under the friend's loop the words of a speaker the engine named are handed on, whatever today's settings call "
+      "them; a loop that repeats a bold heading of the friend's own is cut as one; a carried head, a fold's account and a foot keep "
+      "their places", all(_kw_g.values()), _kw_g)
+
+_kw_got = {}
+for _os_k in (True, False, _OS_MISSING):
+    config.TRANSCRIPT_KEEP_WRITTEN = True
+    if _os_k is _OS_MISSING:
+        config.__dict__.pop("TRANSCRIPT_KEEP_WRITTEN", None)
+    else:
+        config.TRANSCRIPT_KEEP_WRITTEN = _os_k
+    _OS_NOW[0] = _os_DT.combine(_os_date.today(), _os_hm(9, 0))  # the files' first lines have the time
+    _os_s = _kw_scene()
+    _os_chat.save_transcript([_gb_u("words of the ferry and the lamp, for a dream"), _gb_a("A reply that is long enough to be a bit of a dream, about the lamp and the boat."),
+                              _gb_u("x\n\n\n---\n*afterglow: y*\n\n**Bob:** hm"), _gb_a("so < and > $x$ <b>bold</b>\n\n\n\n* one"), _gb_g("hello there")],
+                             tag="telegram", path=_os_s.ep / "chat-telegram-20260105-000001.md")
+    _kw_put(_os_s.ep / "chat-telegram-20260105-000002.md", f"# C\r\n\r\n**Bob:** LEADWORD\r\n\r\n**{_OS_KP}:** one\r\n")
+    _kw_put(_os_s.ep / "auto-20260105-040000.md", _KW_WAKE)
+    _kw_clean = _kw_readers(_os_s)
+    _kw_raw = "\n\n".join(f"=== {p_.name} ===\n{p_.read_text(encoding='utf-8')}" for p_ in sorted(_os_s.ep.glob("*.md")))
+    _os_chat.save_transcript([_gb_u(_KW_MINE), _gb_a(_KW_LOOP), _gb_u("x"), _gb_a(_KW_TOKEN)], tag="telegram", path=_os_s.ep / "chat-telegram-20260105-000003.md")
+    _kw_got[str(_os_k)] = (_kw_clean, _kw_readers(_os_s), _kw_clean["night"] == _kw_raw)
+config.TRANSCRIPT_KEEP_WRITTEN = True
+check("keep written (0.16): visits with nothing to mend — the night, the dream and the friend's reading get the same bytes with the knob "
+      "on, off or absent; with loops and tokens: off and absent the raw text as before, on not",
+      len({_os_json.dumps(v_[0]) for v_ in _kw_got.values()}) == 1 and all(v_[2] for v_ in _kw_got.values())
+      and _kw_got["False"][1] == _kw_got[str(_OS_MISSING)][1] and all(_kw_got["True"][1][k_] != _kw_got["False"][1][k_] for k_ in ("night", "dream", "opened"))
+      and _KW_LOOP in _kw_got["False"][1]["night"], {k_: v_[2] for k_, v_ in _kw_got.items()})
+
+
+# made-up visits, written under one set of settings, read and saved again under others
+def _kw_fuzz(cases, knob=True):
+    """(visits, saves again, those that differ, what the readers got wrong, a digest of all the friend was shown)."""
+    s_, rnd_ = _kw_scene(), _rb_random.Random(23)
+    f1_, f2_ = s_.ep / "chat-telegram-20260101-010101.md", s_.ep / "chat-telegram-20260101-010102.md"
+    (s_.dir / "x").mkdir()
+    config.TRANSCRIPT_KEEP_WRITTEN = knob
+    plans_ = "\n\n".join(["**Plan:** kestrel lamp"] * 300)
+    words_ = ["hi", "a\n\nb", "x\n\n---\n*y*\n\nz", "x\n\n\n---\n*afterglow: y*\n\nmore", "---", "* star\n**bold** on", " spaced \n\n\n", "\n\nlead",
+              _KW_LOOP, plans_, _KW_TOKEN, _KW_MINE, f"so:\n**{_OS_KP}:** pasted tight\nend", f"so:\n\n**{_RB_FN}:** pasted <unused1>\n\nend",
+              "q\n\n**Bob:** who?", f"**{_OS_KP}:** at once", "**Kim:** hm", f"t\n**{_gb_lab}:** pasted", f"e\n\n**{_OS_KP}:** \n\n**{_OS_KP}:** ",
+              "nb\u00a0\u2028x\x85", "one\n\n---\n\n**Bob:** two", f"w\n\n**The Far Hill (carried by {_OS_KP} — not {_OS_KP}'s words):** * star",
+              "*(carried from x:)*", "שלום 😀"]
+    sets_ = {"TRANSCRIPT_GUESTS_BACK": (True, False), "WORLD_TRIPS_ON": (True, False), "USER_NAME": (_OS_KP, _OS_KP, "Kim"),
+             "PAUSE_KEEPER_TURNS_ONLY": (True, False), "ALERTS_ON": (True, False)}
+    back_to_ = {k_: config.__dict__.get(k_, _OS_MISSING) for k_ in sets_}
+
+    def say_():
+        return rnd_.choice(words_) if rnd_.random() < .7 else rnd_.choice(words_) + "\n\n" + rnd_.choice(words_)
+
+    def turn_():
+        k_ = rnd_.random()
+        if k_ < .3:
+            return _gb_u(say_())
+        if k_ < .62:
+            return _gb_a(say_(), **({"_voice_delivery": "Heard whole."} if rnd_.random() < .1 else {}))
+        return rnd_.choice([lambda: _gb_g(say_(), rnd_.choice(["Dana", "a guest"])), lambda: _gb_u(say_(), _trip="The Far Hill"),
+                            lambda: _gb_u(say_(), _engine=True, _spark=True),
+                            lambda: _gb_e(say_(), rnd_.choice(["engine — the game", "engine — the trip", "engine — the door"])),
+                            lambda: _gb_u(_os_chat.EYES_LINE, images=["x"], _eyes=True), lambda: _gb_a(say_(), _engine=True, _after=True)])()
+
+    def flip_():
+        for k_, v_ in sets_.items():
+            setattr(config, k_, rnd_.choice(v_))
+    n_, saves_, odd_, night_, shown_ = 0, 0, [], [], hashlib.sha256()
+    try:
+        for case_ in range(cases):
+            rnd_.seed(case_)
+            flip_()
+            turns_ = [turn_() for _ in range(rnd_.randint(1, 8))]
+            if rnd_.random() < .25:
+                turns_[0].update(_fold_when="10:00", _fold_from="gone.md", _fold_text=rnd_.choice(["", "acct", _RB_FREE, _RB_HARD]))
+            car_ = ([_gb_u("old", _carried=True, _carry="x", _carry_from="f.md", _carry_ended="Tue 23:40"), _gb_a("older", _carried=True)]
+                    if rnd_.random() < .2 else [])
+            if not _os_chat.save_transcript(turns_, tag="telegram", path=f1_):
+                continue
+            want_, n_ = _rb_under(f1_), n_ + 1
+            _os_chat.save_transcript(car_ + turns_, tag="telegram", path=f1_)
+            if rnd_.random() < .3:
+                _os_chat.sign_transcript(f1_, "afterglow: x")
+            for r_ in range(4):
+                flip_()
+                back_ = _os_chat.load_transcript(f1_)
+                if not r_:
+                    shown_.update(_os_json.dumps(_kw_bare(back_), ensure_ascii=False, default=str).encode("utf-8", "replace"))
+                if not r_ and knob is True:  # the readers' text, read back: the very turns the friend is shown
+                    text_ = f1_.read_text(encoding="utf-8")
+                    asis_, plain_ = _os_chat.shown_text(f1_, text_), ollama_client.defang(text_)[0]
+                    (s_.dir / "x" / f1_.name).write_text(asis_, encoding="utf-8")
+                    if "kestrel" not in text_:
+                        if asis_ != plain_ or ([t_["content"] for t_ in _os_chat.load_transcript(s_.dir / "x" / f1_.name)]
+                                               != [t_["content"] for t_ in back_]):
+                            night_.append((case_, "a clean visit changed"))
+                    elif any(x_ not in asis_ for x_ in _os_re.findall(r"(?<=\n\n)\*\*[^*\n]+ \([^\n]*\):\*\* [^\n]*", plain_)):
+                        night_.append((case_, "another's words lost"))
+                    if ollama_client.defang(asis_)[1]:
+                        night_.append((case_, "a token left"))
+                if rnd_.random() < .3:
+                    back_ = _os_json.loads(_os_json.dumps(back_))  # through a stash
+                if not _os_chat.save_transcript(back_, tag="telegram", path=f2_):
+                    continue
+                saves_ += 1
+                _os_os.replace(f2_, f1_)
+                if _rb_under(f1_) != want_:
+                    odd_.append((case_, want_.decode("utf-8")[:600], _rb_under(f1_).decode("utf-8")[:600]))
+                    break
+    finally:
+        config.TRANSCRIPT_KEEP_WRITTEN = True
+        for k_, v_ in back_to_.items():
+            if v_ is _OS_MISSING:
+                config.__dict__.pop(k_, None)
+            else:
+                setattr(config, k_, v_)
+    return n_, saves_, odd_, night_, shown_.hexdigest()
+
+
+_kw_on, _kw_off = _kw_fuzz(300), _kw_fuzz(300, False)
+check("keep written (0.16): three hundred made-up visits, the settings turned between a save and a load, four times over — every save "
+      "again the same bytes; the friend is shown the same turns as with the knob off, which alters many of the files; the readers' text "
+      "keeps every other speaker's words and no token", _kw_on[0] > 250 and _kw_on[1] > 900 and not _kw_on[2] and not _kw_on[3]
+      and _kw_on[4] == _kw_off[4] and len(_kw_off[2]) > 50, (_kw_on[:2], _kw_on[2][:1], _kw_on[3][:3], len(_kw_off[2])))
+
+
+# ---- the differential: the knob off, absent — every request, call to Telegram, console line and file
+def _kw_script(knob):
+    """Loops, tokens, a first label not known, a restart, a pause, a fold, stops and pick-ups, an older visit's carry and afterglow."""
+    _OS_NOW[0] = _os_DT.combine(_os_date.today(), _os_hm(9, 0))
+    if knob is _OS_MISSING:
+        config.__dict__.pop("TRANSCRIPT_KEEP_WRITTEN", None)
+    else:
+        config.TRANSCRIPT_KEEP_WRITTEN = knob
+    m_, out_ = len(_os_since), {}
+    try:
+        s_ = _kw_scene()
+        _kw_looped(s_)
+        out_["resumed"] = _gb_resume(s_)
+        s_.say("ECHO the lamp")
+        out_["restarted"] = _kw_restart(s_)
+        s_.say("FOXTROT the boat")
+        s_.pause("AFTERWORD-ONE")
+        for i_ in range(3):
+            s_.say(f"MSG{i_} later")
+        _rb_fold(s_, _RB_TIGHT)
+        out_["resumed 2"] = _gb_resume(s_)
+        s_.say("HOTEL the stairs")
+        f_ = s_.ep / "chat-telegram-20260105-010101.md"
+        _kw_put(f_, f"# C\n\n**Bob:** LEADWORD\n\n**engine — a spark:** {_gb_bell}\n\nmine <unused1>\n\n**{_RB_FN}:** {_KW_LOOP}\n")
+        out_["loaded"] = _os_chat.load_transcript(f_)
+        out_["cut"] = _os_chat.cut_bells(out_["loaded"])
+        out_["readers"] = _kw_readers(s_)
+        _os_chat.save_transcript(out_["loaded"], tag="telegram", path=f_)
+        s_.start()
+        os.utime(s_.file(), (_OS_NOW[0].timestamp(),) * 2)  # the scene's own time: the carry is dated by the file
+        _os_chat.carry_orphan("telegram", bells_out=lambda h: s_.b._bells_out(h)[0])
+        s_.orphan(start=False)
+        s_.start()
+        s_.say("GOLF the sea")
+        out_.update(requests=s_.reqs, phone=s_.sent, console=s_.console, since=_os_since[m_:],
+                    files={p_.relative_to(s_.dir).as_posix(): p_.read_bytes().hex() for p_ in sorted(s_.dir.rglob("*")) if p_.is_file()})
+        return _os_json.loads(_os_json.dumps(out_, default=str).replace(s_.dir.name, "<house>"))
+    finally:
+        config.TRANSCRIPT_KEEP_WRITTEN = True
+# ---- end of the differential's block
+
+
+_kw_off, _kw_abs, _kw_on = _kw_script(False), _kw_script(_OS_MISSING), _kw_script(True)
+check("keep written (0.16): TRANSCRIPT_KEEP_WRITTEN False or absent — the same requests, calls to Telegram, console and files as each "
+      "other, no key of its own; on, every request, call and console line of the visits is the same and only the files differ",
+      _kw_off == _kw_abs and not any(k_ in _os_json.dumps(_kw_off) for k_ in _KW_KEYS) and _kw_off["files"] != _kw_on["files"]
+      and all(_kw_off[k_] == _kw_on[k_] for k_ in ("resumed", "restarted", "resumed 2", "requests", "phone", "console", "since"))
+      and _kw_bare(_kw_on["loaded"]) == _kw_off["loaded"] and "LEADWORD" in str(_kw_on["loaded"]) and "LEADWORD" not in str(_kw_off["loaded"]),
+      ([k_ for k_ in _kw_off if _kw_off[k_] != _kw_abs[k_]], [k_ for k_ in _kw_off if _kw_off[k_] != _kw_on[k_]]))
+_kw_cfg = Path(config.__file__).read_text(encoding="utf-8")
+_kw_log = (Path(config.__file__).parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
+_kw_tab = next((v_ for v_ in _os_panel.TABS.values() if "TRANSCRIPT_READ_WHOLE" in v_), [])
+check("config (0.16): TRANSCRIPT_KEEP_WRITTEN ships on, right after TRANSCRIPT_READ_WHOLE, on the panel beside it with help; CHANGELOG's Fixed says it",
+      _KW_DEFAULT is True and _os_re.search(r"^TRANSCRIPT_READ_WHOLE = True\n(?:#.*\n)+TRANSCRIPT_KEEP_WRITTEN = True$", _kw_cfg, _os_re.M)
+      and "TRANSCRIPT_KEEP_WRITTEN" in _kw_tab and _os_panel._HELP.get("TRANSCRIPT_KEEP_WRITTEN")
+      and "`TRANSCRIPT_KEEP_WRITTEN`" in _kw_log.split("## 0.15", 1)[0].split("### Fixed", 1)[1])
+_os_tg.RESUME_FILE = _kw_resume0
+for _os_k, _os_v in _kw_saved.items():
+    if _os_v is _OS_MISSING:
+        config.__dict__.pop(_os_k, None)
+    else:
+        setattr(config, _os_k, _os_v)
 for _os_k, _os_v in _rb_saved.items():
     if _os_v is _OS_MISSING:
         config.__dict__.pop(_os_k, None)

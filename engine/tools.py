@@ -6119,7 +6119,7 @@ def read_html(source: str) -> str:
         return f"(refused: {e})"
     if not p.exists() or not p.is_file():
         return f"(no such file: {source} — list_shared shows what's waiting)"
-    raw = p.read_text(encoding="utf-8", errors="replace")
+    raw = _visit_shown(p, p.read_text(encoding="utf-8", errors="replace"))
     text = _html_to_text(raw) if "<" in raw[:1000] else raw
     if len(text) > 15000:
         text = text[:15000] + "\n(…cut here — it's long)"
@@ -6135,6 +6135,12 @@ _BINARY_HINTS = {
     ".pdf": "read_pdf", ".epub": "read_epub",
     ".mp4": "watch", ".mov": "watch", ".mkv": "watch", ".webm": "watch", ".m4v": "watch",
 }
+
+
+def _visit_shown(p: Path, text: str) -> str:
+    """TRANSCRIPT_KEEP_WRITTEN: a visit's transcript the friend opens — their stuck loops cut, as the night gets it."""
+    import consolidate
+    return consolidate.visit_text(p, text)
 
 
 def read_file(path: str) -> str:
@@ -6158,7 +6164,7 @@ def read_file(path: str) -> str:
     raw = p.read_bytes()
     if b"\x00" in raw[:4000]:
         return f"({p.name} is a binary file — I can only read it as text, and it isn't)"
-    text = raw.decode("utf-8", errors="replace")
+    text = _visit_shown(p, raw.decode("utf-8", errors="replace"))
     if len(text) > 20000:
         text = text[:20000] + "\n(…cut here — it's long)"
     try:

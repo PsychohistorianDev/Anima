@@ -30,6 +30,14 @@ import memory
 import ollama_client
 
 
+def visit_text(f: Path, text: str) -> str:
+    """TRANSCRIPT_KEEP_WRITTEN: a visit's transcript as the friend is shown it (chat.shown_text); any other file as it is."""
+    if getattr(config, "TRANSCRIPT_KEEP_WRITTEN", False) is not True or not f.name.startswith("chat-"):
+        return text
+    import chat
+    return chat.shown_text(f, text)
+
+
 def gather(day: str) -> str:
     """Everything that happened on `day`, as one text block."""
     parts: list[str] = []
@@ -38,7 +46,7 @@ def gather(day: str) -> str:
         parts.append(f"=== JOURNAL {day} ===\n{j.read_text(encoding='utf-8')}")
     stamp = day.replace("-", "")
     for f in sorted(config.EPISODIC_DIR.glob(f"*-{stamp}-*.md")):
-        parts.append(f"=== {f.name} ===\n{f.read_text(encoding='utf-8')}")
+        parts.append(f"=== {f.name} ===\n{visit_text(f, f.read_text(encoding='utf-8'))}")
     return "\n\n".join(parts)
 
 

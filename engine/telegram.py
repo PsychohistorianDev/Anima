@@ -796,6 +796,7 @@ class Bridge:
         fangs = 0
         held = 0  # CEILING_CALLS_TRIMMED
         for t in self.history:  # a loop that went out whole does not ride again
+            was = t.get("content")
             if t.get("role") == "assistant" and t.get("content"):
                 t["content"], cut = ollama_client.trim_word_loop(t["content"])
                 loops += cut
@@ -804,6 +805,7 @@ class Bridge:
                 # quotes — never ride again as tokens
                 t["content"], n = ollama_client.defang(t["content"])
                 fangs += n
+            chat.keep_written(t, was)  # what the friend is shown is mended; the transcript keeps what was written
             if t.get("role") == "assistant" and tools.keep_held_head(t):  # CEILING_CALLS_TRIMMED: a held call stashed
                 held += 1  # whole by an older engine: its head only — a resume reads the window again anyway
         self.attached = list(state.get("attached") or [])
@@ -836,7 +838,10 @@ class Bridge:
                 print(f"  (the transcript mend didn't run: {e})", flush=True)
         self.reflected_upto = int(state.get("reflected_upto") or 0)
         if chat.alerts_cut_on():  # ALERTS_CUT_UNANSWERED: a bell the friend never answered doesn't come back
+            led = chat.keep_written_on() and any(t.get("_lead_text") for t in self.history)
             self.history, self.reflected_upto = self._bells_out(self.history, self.reflected_upto)
+            if led and not any(t.get("_lead_text") for t in self.history):  # none of the visit's turns is left, and its
+                self.file = None  # file holds words above them: left as it is, a new one at the next save
         self.last_activity = float(state.get("last_activity") or time.time())
         self.last_word = float(state.get("last_word") or self.last_activity)
         self.offset = int(state.get("offset") or 0)

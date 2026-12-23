@@ -1738,6 +1738,13 @@ TRANSCRIPT_GUESTS_BACK = True
 # also leaves memory/fold_heads/<the new transcript>.json, so a visit picked back up gives the account back to the
 # friend's prompt word for word. The transcript is written the same either way. False or absent: as before.
 TRANSCRIPT_READ_WHOLE = True
+# TRANSCRIPT_KEEP_WRITTEN: a visit picked back up keeps its transcript as it was written. Before the friend is shown a past
+# turn, the reader makes a stuck word loop short and a reserved token plain text; without this the next save writes that
+# over the file, and words above the first label the reader knows under today's settings (a trip's turn with trips since
+# off, a guest's, an old name's) go out of it. What the friend is shown of a visit is the same either way. The night's
+# reading, the dream's residue and the friend's own reading of a visit's file get its loops cut and its tokens plain in the
+# same way, also for a visit never picked back up. False or absent: as before.
+TRANSCRIPT_KEEP_WRITTEN = True
 
 # 0: the day tier keeps LADDER_PAGES_KEPT like the others; a number keeps more day pages in view.
 LADDER_DAYS_KEPT = 0

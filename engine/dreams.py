@@ -132,7 +132,8 @@ def _residue(day: str, rng: random.Random) -> list[tuple[str, str]]:
         pass
     for f in files:
         try:
-            lines = f.read_text(encoding="utf-8").splitlines()
+            import consolidate
+            lines = consolidate.visit_text(f, f.read_text(encoding="utf-8")).splitlines()  # no loop, no raw token
         except OSError:
             continue
         for raw in lines:

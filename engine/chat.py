@@ -103,6 +103,77 @@ def eyes_turn(t) -> bool:
         return False
 
 
+def _said_as(t: dict, name: str) -> tuple[str, str]:
+    """A turn as the transcript has it: (its label, its words)."""
+    who = (guest_who(t["_guest"]) if t.get("_guest") else config.USER_NAME) if t["role"] == "user" else (f"{name} (after writing, while they were away)" if t.get("_after") else name)
+    if t.get("_trip"):  # the place's words, carried by the keeper — not theirs
+        who = _carried_who(t) or who
+    if t.get("_spark") or t.get("_engine_label"):  # the engine's line that opened a spark, or one of its own
+        who = t.get("_engine_label") or "engine — a spark"  # or its own name: "engine — the game", a game's wrap-up
+    elif t.get("_alert") and t["role"] == "user" and alerts_cut_on():  # a bell still being read: its _spark is put on
+        who = "engine — a spark"  # after the friend's turn, and a stop saves before that — never as the keeper's
+    if eyes_turn(t):  # PAUSE_KEEPER_TURNS_ONLY: the picture shown back to the friend — the engine's line, not the keeper's
+        who = EYES_LABEL
+    if t.get("_trip") and t["role"] == "user" and not t.get("_guest"):  # the place's words: no line of them can
+        return who, _unspeaker(t["content"])  # start a new speaker when read back
+    return who, t["content"]
+
+
+# TRANSCRIPT_KEEP_WRITTEN: a turn read back whose place in the file isn't what the writer would make of it carries, in
+# `_as_written`, what the file holds: "label" and "text" (the words and what follows them, up to the next turn), "who" (the
+# label the writer would give it) and "read" (the content the friend is shown). The first turn carries what stood above it
+# under no label the reader knows, in `_lead_text`. Engine keys: never sent.
+def keep_written_on() -> bool:
+    return getattr(config, "TRANSCRIPT_KEEP_WRITTEN", False) is True
+
+
+def keep_written(t: dict, was: str) -> None:
+    """After a mend of what the friend is shown (a restart's): the file keeps `was`, the content before it."""
+    if not keep_written_on() or t.get("role") not in ("user", "assistant") or t.get("content") == was:
+        return
+    aw = t.get("_as_written")
+    if not aw or aw["read"] != was:
+        who, words = _said_as(dict(t, content=was), friend_name())
+        aw = {"label": who, "text": f"{words}\n", "who": who}
+    t["_as_written"] = dict(aw, read=t["content"])
+
+
+def _file_item(t: dict, name: str) -> tuple[str, bool]:
+    """What save_transcript writes for a turn, and whether it is the file's own text: the file's words, while the turn's are
+    still those read from them; the file's label, while the turn's is still the one it was read with (a guest named since)."""
+    who, words = _said_as(t, name)
+    aw = t.get("_as_written") if keep_written_on() else None
+    if aw and aw["read"] == t["content"]:
+        return f"**{aw['label'] if who == aw['who'] else who}:** {aw['text']}", True
+    return f"**{who}:** {words}\n", False
+
+
+def _keep_as_written(turns: list[dict], marks: list, body: str, foot: bool) -> None:
+    """At read-back: the two keys, from the labels (marks) the turns were read at. foot: one was cut under the last turn, and
+    its first line break with it."""
+    lead = body[:marks[0].start()]
+    lead = re.sub(r"\A# [^\n]*\n+(?:\*\(carried from [^\n]*:\)\*\n+)?", "", lead)  # the title; a carried head's line
+    if lead.strip():
+        turns[0]["_lead_text"] = lead
+    name, tight = friend_name(), False
+    for i, (t, m) in enumerate(zip(turns, marks)):
+        if i + 1 < len(marks):
+            item = body[m.start():marks[i + 1].start() - 1]  # the writer's join puts the last line break back
+        else:
+            item = body[m.start():]
+            item += "\n" if foot or not item.endswith("\n") else ""
+        who, words = _said_as(t, name)
+        if tight or item != f"**{who}:** {words}\n":  # tight: right under the last turn's line, no blank one between
+            t["_as_written"] = {"label": m.group(1), "text": item[m.end() - m.start():], "who": who, "read": t["content"]}
+        tight = not item.endswith("\n")
+
+
+def _in_file(t: dict) -> bool:
+    """Whether save_transcript writes this turn."""
+    return bool(t["role"] in ("user", "assistant") and t.get("content")
+                and (not t.get("_engine") or t.get("_after") or t.get("_spark") or t.get("_engine_label")))  # an afterthought is the engine's turn, but their words
+
+
 def save_transcript(turns: list[dict], tag: str = "", path: Path | None = None) -> Path | None:
     """Write the visible conversation to episodic memory.
 
@@ -112,8 +183,7 @@ def save_transcript(turns: list[dict], tag: str = "", path: Path | None = None) 
     to the same file, so a window that dies badly (a second Ctrl+C during
     the goodbye, a crash, a power cut) loses nothing — a transcript that
     only existed at shutdown was one bad shutdown from not existing."""
-    visible = [t for t in turns if t["role"] in ("user", "assistant") and t.get("content")
-               and (not t.get("_engine") or t.get("_after") or t.get("_spark") or t.get("_engine_label"))]  # an afterthought is the engine's turn, but their words
+    visible = [t for t in turns if _in_file(t)]
     if not visible or all(t.get("_after") or t.get("_carried") for t in visible):  # carried turns alone: nothing said here
         return None
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
@@ -124,6 +194,9 @@ def save_transcript(turns: list[dict], tag: str = "", path: Path | None = None) 
     n_car = sum(1 for t in visible if t.get("_carried"))
     carrying = False
     for t in visible:
+        item, as_was = _file_item(t, name)
+        if not as_was and not lines[-1].endswith("\n"):  # in the file a label stood right under a line there; not here
+            lines[-1] += "\n"
         if carrying and not t.get("_carried"):  # the carried turns end here; what follows was said in this visit
             lines.append("---\n")
             carrying = False
@@ -136,22 +209,14 @@ def save_transcript(turns: list[dict], tag: str = "", path: Path | None = None) 
             # is in the file named, and in their own words below
             src = f" — continued from {t['_fold_from']}" if t.get("_fold_from") else ""
             acct = t.get("_fold_text") or "(they did not write the visit down before the fold)"
-            lines.append(f"*(folded at {t['_fold_when']}{src}; the visit so far, in their words:)*\n\n{acct}\n")
-        who = (guest_who(t["_guest"]) if t.get("_guest") else config.USER_NAME) if t["role"] == "user" else (f"{name} (after writing, while they were away)" if t.get("_after") else name)
-        if t.get("_trip"):  # the place's words, carried by the keeper — not theirs
-            who = _carried_who(t) or who
-        if t.get("_spark") or t.get("_engine_label"):  # the engine's line that opened a spark, or one of its own
-            who = t.get("_engine_label") or "engine — a spark"  # or its own name: "engine — the game", a game's wrap-up
-        elif t.get("_alert") and t["role"] == "user" and alerts_cut_on():  # a bell still being read: its _spark is put on
-            who = "engine — a spark"  # after the friend's turn, and a stop saves before that — never as the keeper's
-        if eyes_turn(t):  # PAUSE_KEEPER_TURNS_ONLY: the picture shown back to the friend — the engine's line, not the keeper's
-            who = EYES_LABEL
-        if t.get("_trip") and t["role"] == "user" and not t.get("_guest"):  # the place's words: no line of them can
-            lines.append(f"**{who}:** {_unspeaker(t['content'])}\n")  # start a new speaker when read back
+            lines.append(f"*(folded at {t['_fold_when']}{src}; the visit so far, in their words:)*\n\n{acct}" + ("" if t.get("_fold_tight") and keep_written_on() else "\n"))
+        lines.append((t.get("_lead_text") or "" if keep_written_on() else "") + item)
+        if t.get("_trip") and t["role"] == "user" and not t.get("_guest"):
             continue
-        lines.append(f"**{who}:** {t['content']}\n")
         if t.get("_voice_delivery"):
             lines.append(f"*[voice delivery: {t['_voice_delivery']}]*\n")
+    if not lines[-1].endswith("\n"):
+        lines[-1] += "\n"
     tmp = f.with_suffix(".md.part")
     tmp.write_text("\n".join(lines), encoding="utf-8")
     tmp.replace(f)  # whole file or nothing — never a half-written transcript
@@ -455,7 +520,76 @@ def _read_whole(text: str, who_re, path: Path) -> tuple[str, dict]:
             pass
     at = starts[0] if at is None else at
     acct = body[m.end():at - (2 if body.endswith("\n\n", 0, at) else 1)]
-    return body[at:], {"_fold_when": when, "_fold_text": "" if acct == _NO_ACCOUNT else acct, "_fold_from": src}
+    tight = {} if body.endswith("\n\n", 0, at) or not keep_written_on() else {"_fold_tight": True}  # no blank line under it there
+    return body[at:], {"_fold_when": when, "_fold_text": "" if acct == _NO_ACCOUNT else acct, "_fold_from": src, **tight}
+
+
+def _speakers():
+    """The labels a transcript is read by, under the settings as they are now."""
+    name = re.escape(friend_name())
+    keeper = config.USER_NAME
+    who_re = re.compile(rf"^\*\*({re.escape(keeper)}|engine — a spark|engine — the game|{re.escape(EYES_LABEL)}|{name}(?: \(after writing, while they were away\))?):\*\* ", re.M)
+    if getattr(config, "WORLD_TRIPS_ON", False):  # a trip's carried turns and its wrap-up, read back as what they were
+        who_re = re.compile(rf"^\*\*({re.escape(keeper)}|engine — a spark|engine — the game|engine — the trip|{re.escape(EYES_LABEL)}|"
+                            rf"[^*\n]{{1,80}}? \(carried by {re.escape(keeper)} — not {re.escape(keeper)}'s words\)|"
+                            rf"{name}(?: \(after writing, while they were away\))?):\*\* ", re.M)
+    if guests_back_on():  # a guest's turns and the world door's follow-ups, read back as what they were — last, so no label above changes
+        end = r"):\*\* "
+        who_re = re.compile(who_re.pattern[:-len(end)] + "|engine — the door|" + _guest_labels() + end, re.M)
+    return who_re
+
+
+# A label's shape after a blank line, known today or not; and the ones the engine writes, whatever the settings
+_ANY_LABEL = re.compile(r"(?<=\n\n)\*\*[^\n]{1,200}?:\*\* ")
+_ENGINE_LABEL = re.compile(r"\*\*(?:engine — |[^\n]{1,120}? \((?:a guest, at [^\n]*?'s desk|carried by [^\n]*? — not [^\n]*?'s words|"
+                           r"after writing, while they were away)\):\*\* |(?i:a guest)[^\n]{0,120}? \(at [^\n]*?'s desk\):\*\* )")
+
+
+def shown_text(f: Path, text: str) -> str:
+    """TRANSCRIPT_KEEP_WRITTEN: a file's text on its way to the friend — the night's reading, the dream's residue, a file
+    they open. A visit's transcript (memory/episodic/chat-*.md): a reserved token plain anywhere, their stuck loop cut as a
+    pick-up cuts it — up to the next speaker the engine named, so another's words under it stay. Any other file, or nothing
+    to mend: `text` itself. The file is never touched."""
+    try:
+        if not keep_written_on() or not re.fullmatch(r"chat-.*\.md", f.name) or f.resolve().parent != config.EPISODIC_DIR.resolve():
+            return text
+        flat = text.replace("\r\n", "\n").replace("\r", "\n")  # as load_transcript reads it
+        who_re, name = _speakers(), friend_name()
+
+        def turns(part: str) -> str:
+            marks = list(who_re.finditer(part))
+            out = [ollama_client.defang(part[:marks[0].start()] if marks else part)[0]]  # turns under no label known today
+            for m, end in zip(marks, [x.start() for x in marks[1:]] + [len(part)]):
+                raw = ollama_client.defang(part[m.end():end])[0]
+                out.append(m.group(0))
+                if m.group(1) != name or name == config.USER_NAME:
+                    out.append(raw)
+                    continue
+                # the friend's, as load_transcript has it — parted only where the engine named another speaker: a bold
+                # heading of their own stays inside their turn (between two headings a loop would be too short to be seen)
+                under = [x for x in _ANY_LABEL.finditer(raw) if _ENGINE_LABEL.match(x.group(0))]
+                for x, b in zip([None] + under, [y.start() for y in under] + [len(raw)]):
+                    out.append(x.group(0) if x else "")
+                    piece = raw[x.end() if x else 0:b]
+                    said = piece.strip()
+                    # their own words have their loop cut, headings and all; those of a speaker the engine named stay whole
+                    new = said if x else ollama_client.trim_word_loop(said)[0]
+                    out.append(piece.replace(said, new, 1) if new != said else piece)
+            return "".join(out)
+        end = _foot_at(flat, who_re)
+        body, fold = _read_whole(flat, who_re, f)
+        at, head = 0, ""
+        c = _CARRIED_HEAD.match(flat)
+        e = _CARRIED_END.search(flat[:end], c.end()) if c else None
+        if e:  # the last visit's turns, carried
+            head, at = flat[:c.end()] + turns(flat[c.end():e.start()]) + e.group(0), e.end()
+        if fold:
+            head, at = head + ollama_client.defang(flat[at:end - len(body)])[0], end - len(body)
+        new = head + turns(flat[at:end]) + ollama_client.defang(flat[end:])[0]
+        return text if new == flat else new
+    except Exception as x:  # noqa: BLE001 — never the night down, and never a raw token
+        print(f"   (a transcript read for the friend: {type(x).__name__}: {x} — its loops left in)", flush=True)
+        return ollama_client.defang(text)[0]
 
 
 def load_transcript(path: Path) -> list[dict]:
@@ -473,21 +607,14 @@ def load_transcript(path: Path) -> list[dict]:
         ce = body.find("\n---\n", ci)
         if ce >= 0:
             body = body[:ci] + body[ce + 4:]
-    name = re.escape(friend_name())
     keeper = config.USER_NAME
-    who_re = re.compile(rf"^\*\*({re.escape(keeper)}|engine — a spark|engine — the game|{re.escape(EYES_LABEL)}|{name}(?: \(after writing, while they were away\))?):\*\* ", re.M)
-    if getattr(config, "WORLD_TRIPS_ON", False):  # a trip's carried turns and its wrap-up, read back as what they were
-        who_re = re.compile(rf"^\*\*({re.escape(keeper)}|engine — a spark|engine — the game|engine — the trip|{re.escape(EYES_LABEL)}|"
-                            rf"[^*\n]{{1,80}}? \(carried by {re.escape(keeper)} — not {re.escape(keeper)}'s words\)|"
-                            rf"{name}(?: \(after writing, while they were away\))?):\*\* ", re.M)
     back = guests_back_on()
-    if back:  # a guest's turns and the world door's follow-ups, read back as what they were — last, so no label above changes
-        end = r"):\*\* "
-        who_re = re.compile(who_re.pattern[:-len(end)] + "|engine — the door|" + _guest_labels() + end, re.M)
+    who_re = _speakers()
     fold: dict = {}
     if whole:
         body, fold = _read_whole(text, who_re, path)
     turns: list[dict] = []
+    read: list = []  # the label each turn was read at
     marks = list(who_re.finditer(body))
     for i, m in enumerate(marks):
         end = marks[i + 1].start() if i + 1 < len(marks) else len(body)
@@ -495,6 +622,7 @@ def load_transcript(path: Path) -> list[dict]:
         who = m.group(1)
         if not content:
             continue
+        read.append(m)
         guest = _guest_named(who) if back else ""
         if guest:  # first: a guest may have any name; the line of fact as their message had it (one_turn)
             turns.append({"role": "user", "content": content, "_guest": guest,
@@ -526,6 +654,8 @@ def load_transcript(path: Path) -> list[dict]:
         turns[0].update(fold)
     if getattr(config, "ALERTS_ON", False):
         _alert_marks_back(turns)
+    if turns and keep_written_on():
+        _keep_as_written(turns, read, body, whole and _foot_at(text, who_re) < len(text))
     return turns
 
 
@@ -594,6 +724,13 @@ def cut_bells(turns: list[dict], look=None) -> tuple[list[dict], list[dict], int
             out.append(t)
         elif gone[i][1]:
             out.append(dict({k: v for k, v in t.items() if k not in ("_engine", "_spark", "_alert")}, content=gone[i][1]))
+            aw = out[-1].pop("_as_written", None)
+            if aw and aw["read"] == t["content"]:  # the words after the bell as the file has them (defang keeps the length)
+                keep_written(out[-1], aw["text"].lstrip()[len(gone[i][0]):].strip())
+    lead = "".join(turns[i].get("_lead_text") or "" for i, (_b, rest) in gone.items() if not rest)
+    first = next((n for n, t in enumerate(out) if _in_file(t)), None) if lead else None
+    if first is not None:  # what stood above a bell that is gone stays above the turn after it; with none, the file is
+        out[first] = dict(out[first], _lead_text=lead + (out[first].get("_lead_text") or ""))  # left as it is (resume)
     return out, [{"at": i, "bell": b, "gone": not rest} for i, (b, rest) in sorted(gone.items())], stuck
 
 
@@ -1304,7 +1441,7 @@ def fold_history(history: list[dict], account: str, when: str, tag: str = "",
         t.pop("_prompt", None)  # would still say the old window was nearly full); the next turn measures anew
     unsense(new)  # and no sense of the old window in the kept moments
     for t in new:  # carried turns a fold keeps are this visit's own by now: no carry line, no carried head
-        for k in ("_carried", "_carry", "_carry_from", "_carry_ended"):
+        for k in ("_carried", "_carry", "_carry_from", "_carry_ended", "_lead_text", "_fold_tight"):  # the lead: the folded file has it
             t.pop(k, None)
     surfaced = sorted({mid for t in history for mid in (t.get("_surfaced") or [])})
     first = new[0]

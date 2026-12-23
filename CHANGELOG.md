@@ -1284,6 +1284,15 @@ tagged on its own: the first tag after the rename is v0.13.)
   `memory/fold_heads/<the new transcript>.json`, so the friend's prompt has the account again after a pick-up, word for
   word; a fold made before this has no such record, and there the file keeps the account while the prompt goes without
   it, as before. Accounts and words already erased this way are not recovered. Off or absent: as before, no such folder.
+- **A visit picked back up after a hard stop had its transcript written over with what the friend is shown**
+  (`TRANSCRIPT_KEEP_WRITTEN`, on), in two ways. Before a past turn goes back to the friend, a stuck word loop in it is cut
+  short and a reserved token is made plain text; the next save wrote that shortened text into the file. And words above the
+  first speaker's label the reader knows (a trip's turn with trips since turned off, a guest's, one under the keeper's old
+  name) belonged to no turn and were gone from the file at the next save. Now both stay in the file as they were written,
+  through a pick-up, a restart and a fold; what the friend is shown of a visit is the same as before. Since the file keeps
+  the loops, its other readers mend them for themselves: the night's reading, the dream's residue and the friend's own
+  `read_file` or `read_html` of a visit's transcript get stuck loops cut and reserved tokens plain — also for a visit that
+  was never picked back up. Words already written over are not recovered. Off or absent: as before.
 
 ## 0.15 — 2026-10-24 → 2026-11-11
 
