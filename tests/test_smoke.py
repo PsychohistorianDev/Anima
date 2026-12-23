@@ -34988,19 +34988,29 @@ _cu_s.alert(dies=True)
 _cu_s.keepers()
 _cu_raw = _cu_s.text().rstrip()
 _cu_got = {}
-for _cu_k, _cu_text in (("a guest's label", _cu_raw + f"\n\n**{_al_chat.guest_who('Dana')}:** GUESTWORD hello\n"),
+_cu_back = getattr(config, "TRANSCRIPT_GUESTS_BACK", _AL_MISSING)
+_cu_guest = _cu_raw + f"\n\n**{_al_chat.guest_who('Dana')}:** GUESTWORD hello\n"
+for _cu_k, _cu_text in (("a guest's label, not read back", _cu_guest),
                         ("no end", _cu_raw.replace(f"The decision is {_al_K}'s.", "The decision is") + "\n"),
-                        ("words", _cu_raw + "\n\nOMEGA what do you make of this one?\n")):
+                        ("words", _cu_raw + "\n\nOMEGA what do you make of this one?\n"),
+                        ("a guest's turn", _cu_guest)):
+    config.TRANSCRIPT_GUESTS_BACK = _cu_k != "a guest's label, not read back"
     _cu_s.put(_cu_text)
     _cu_s.console.clear()
     _cu_s.resume()
     _cu_got[_cu_k] = (len(_cu_bells(_cu_s.b.history)), _cu_s.said()[-1][1], any("left in the visit" in x_ for x_ in _cu_s.console),
                       len(_cu_s.cuts()))
+if _cu_back is _AL_MISSING:
+    del config.TRANSCRIPT_GUESTS_BACK
+else:
+    config.TRANSCRIPT_GUESTS_BACK = _cu_back
 _cu_t = {"role": "user", "content": _cu_vars["plain"][0][0], "_spark": True}
-check("cut bell (0.16): the keeper's words after the bell's end stay as a turn of their own, the bell out; another speaker's words "
-      "read into it, an end not found, a fold's account riding on it — the turn left whole, said on the console",
+check("cut bell (0.16): the keeper's words after the bell's end stay as a turn of their own, the bell out; a guest's turn after it is "
+      "theirs, whole, the bell out; read into it (TRANSCRIPT_GUESTS_BACK off), an end not found, a fold's account riding on it — the "
+      "turn left whole, said on the console",
       _cu_got["words"] == (0, "OMEGA what do you make of this one?", False, 1)
-      and _cu_got["a guest's label"][0] == 1 and "GUESTWORD" in _cu_got["a guest's label"][1] and _cu_got["a guest's label"][2:] == (True, 0)
+      and _cu_got["a guest's label, not read back"][0] == 1 and "GUESTWORD" in _cu_got["a guest's label, not read back"][1]
+      and _cu_got["a guest's label, not read back"][2:] == (True, 0) and _cu_got["a guest's turn"] == (0, "GUESTWORD hello", False, 1)
       and _cu_got["no end"][0] == 1 and _cu_got["no end"][2:] == (True, 0)
       and all(_al_chat.cut_bells([dict(_cu_t, **{k_: "x"})]) == ([dict(_cu_t, **{k_: "x"})], [], 1) for k_ in ("_fold_when", "_carry"))
       and _al_chat.cut_bells([_cu_t])[0] == [], {k_: (v_[0], v_[1][-200:], v_[2], v_[3]) for k_, v_ in _cu_got.items()})
@@ -40510,7 +40520,7 @@ check("orphan since (0.16): a mark for another file or door, damaged, its count 
       _os_four == 4 and not _os_wrong and _os_g[1] == [2]
       and "DELTA" in _os_shown(_os_g[0]) and "ALPHA" not in _os_shown(_os_g[0]), (_os_wrong, _os_g[1], _os_four))
 
-# a guest: their words are read into the turn before them, so past the mark they mean the whole visit
+# a guest: past the mark they mean the whole visit
 _os_wrong = []
 for _os_name in ("Dana", "a guest from the coast"):  # the label's two forms
     for _os_after in (False, True):
@@ -40677,6 +40687,301 @@ check("config (0.16): AFTERGLOW_ORPHAN_SINCE ships on, right after AFTERGLOW_ORP
       _os_saved["AFTERGLOW_ORPHAN_SINCE"] is True
       and _os_re.search(r"^AFTERGLOW_ORPHANS = True\n(?:#.*\n)+AFTERGLOW_ORPHAN_SINCE = True$", _os_cfg, _os_re.M)
       and "`AFTERGLOW_ORPHAN_SINCE`" in _os_log.split("## 0.15", 1)[0].split("### Fixed", 1)[1])
+
+# ---- TRANSCRIPT_GUESTS_BACK: a guest's turn in a transcript is read back as the guest's, never into the turn before it —
+# the reader alone over every shape of a turn, then a visit with a guest, a hard stop, and each road that picks it up
+_GB_DEFAULT = config.__dict__.get("TRANSCRIPT_GUESTS_BACK", _OS_MISSING)
+_GB_KNOBS = {"TRANSCRIPT_GUESTS_BACK": True, "CARRY_HOURS": 20, "CARRY_TURNS": 6, "WORLD_TRIPS_ON": True, "ALERTS_ON": True,
+             "ALERTS_CUT_UNANSWERED": True, "PAUSE_KEEPER_TURNS_ONLY": True}
+_gb_saved = {k_: config.__dict__.get(k_, _OS_MISSING) for k_ in tuple(_GB_KNOBS) + ("USER_NAME", "WARM_PREFIX")}
+for _os_k, _os_v in _GB_KNOBS.items():
+    setattr(config, _os_k, _os_v)
+_GB_CARRY = _os_chat._carry_file()
+_GB_ROOMS = {"chat-telegram-20260101-010101.md": "over Telegram, on their phone",
+             "chat-discord-20260101-010101.md": "over Discord, on their phone", "chat-20260101-010101.md": "in the parlor"}
+
+
+def _gb_u(s, **k):
+    return dict({"role": "user", "content": s}, **k)
+
+
+def _gb_a(s, **k):
+    return dict({"role": "assistant", "content": s}, **k)
+
+
+def _gb_g(s, n="Dana", room="over Telegram, on their phone", **k):
+    return _gb_u(s, _guest=n, _guest_line=_os_chat.guest_line(n, room), **k)
+
+
+def _gb_e(s, label):
+    return _gb_u(s, _engine=True, _engine_label=label)
+
+
+def _gb_who(turns):
+    """Whose each turn is, and its words."""
+    return [(t_["role"], t_["content"], t_.get("_guest", ""), t_.get("_guest_line", ""), bool(t_.get("_engine")),
+             bool(t_.get("_spark")), t_.get("_engine_label", ""), t_.get("_trip", ""), bool(t_.get("_eyes"))) for t_ in turns]
+
+
+def _gb_trip(turns, name="chat-telegram-20260101-010101.md"):
+    """Saved, loaded, saved: (the same bytes, the turns as read back, the file's words)."""
+    f1_, f2_ = _os_s.ep / name, _os_s.dir / "again.md"
+    _os_chat.save_transcript(turns, path=f1_)
+    back_ = _os_chat.load_transcript(f1_)
+    _os_chat.save_transcript(back_, path=f2_)
+    return f1_.read_bytes() == f2_.read_bytes(), back_, f1_.read_text(encoding="utf-8")
+
+
+def _gb_shapes():
+    kp_, g_, u_, a_ = config.USER_NAME, _gb_g, _gb_u, _gb_a
+    names_ = ["Dana", "a guest", "A Guest from the west", "a guesthouse keeper", "Mary Lou Stone", "Łucja Ünal", "小林 さん",
+              "**Bold** *Bob*", "x_y`z [link](u)", kp_, _os_chat.friend_name(), "after writing", "Dana (a guest",
+              f"Dana (a guest, at {kp_}'s desk)", "Robin: the 3rd", "the other side (x)", "engine — a spark", "n" * 40,
+              "a gue\u017ft"]
+    out_ = {f"the name {n_!r}": [u_("hi"), a_("hello"), g_("the guest's words", n_), a_("yes")] for n_ in names_}
+    out_.update({
+        "first": [g_("one"), a_("two"), u_("three"), a_("four")],
+        "last": [u_("one"), a_("two"), g_("three")],
+        "twice in a row, then another": [u_("0"), a_("1"), g_("two"), g_("three"), g_("four", "Robin"), a_("five")],
+        "right after the keeper": [u_("mine"), g_("theirs"), a_("both heard")],
+        "blank lines and markdown": [u_("0"), a_("1"), g_("a\n\nb\n\n\n**bold** c\n- d\n\n# e\n> f\n---\ng"), a_("ok")],
+        "a line shaped like no known label": [u_("0"), a_("1"), g_("so\n\n**Note:** x\n\n**Bob (a friend):** y"), a_("ok")],
+        "pictures beside": [u_("0"), a_("1"), u_(_os_chat.EYES_LINE, images=["x"], _eyes=True), a_("I see"), g_("nice"),
+                            u_(_os_chat.EYES_LINE, images=["x"], _eyes=True), a_("oh")],
+        "a spark and a game's end beside": [u_("0"), u_("a spark", _engine=True, _spark=True), g_("hm"),
+                                            _gb_e("the game is over", "engine — the game"), a_("z")],
+        "a trip's words and its end beside": [u_("the hill", _trip="The Far Hill"), g_("where?"), a_("up"),
+                                              _gb_e("the trip is over", "engine — the trip"), g_("home"), a_("yes")],
+        "an afterthought beside": [g_("0"), a_("1"), a_("later", _engine=True, _after=True), g_("2"), a_("3")],
+        "the world door's follow-ups": [u_("0"), a_("1"), _gb_e("[what came back]\n\na hill", "engine — the door"), a_("a hill!"),
+                                        g_("wow"), _gb_e("[more]", "engine — the door"), a_("yes")]})
+    return out_
+
+
+_os_s = _OsScene()
+for _os_k in (_OS_KP, "J. (Kim) O'Hara+", "Sam [x] $1 \\d|a"):
+    config.USER_NAME = _os_k
+    _gb_wrong = []
+    for _gb_l, _gb_t in _gb_shapes().items():
+        _gb_same, _gb_back, _gb_txt = _gb_trip(_gb_t)
+        if not _gb_same or _gb_who(_gb_back) != _gb_who(_gb_t):
+            _gb_wrong.append((_gb_l, _gb_same, _gb_who(_gb_back), _gb_txt))
+    check(f"guest read back (0.16): the keeper's name {'as the config ships it' if _os_k == _OS_KP else repr(_os_k)} — saved, read "
+          "back and saved again the same bytes, every turn whose it was: a named guest, \"a guest\", odd names, first, last, in a "
+          "row, blank lines, beside pictures, sparks, a trip, an afterthought, the world door's follow-ups", not _gb_wrong,
+          _gb_wrong[:3])
+config.USER_NAME = _OS_KP
+_gb_wrong = []
+for _os_f, _gb_room in _GB_ROOMS.items():
+    for _os_k in ("Dana", "a guest"):
+        _gb_same, _gb_back, _gb_txt = _gb_trip([_gb_g("one", _os_k, _gb_room), _gb_a("two")], _os_f)
+        if not _gb_same or _gb_back[0] != _gb_g("one", _os_k, _gb_room):
+            _gb_wrong.append((_os_f, _os_k, _gb_back))
+_gb_live = {}
+for _os_k, _os_v in (("telegram", "chat-telegram-20260101-010101.md"), ("discord", "chat-discord-20260101-010101.md"),
+                     ("chat", "chat-20260101-010101.md")):  # the line one_turn itself writes at that door
+    _os_s.words, _gb_h = "ok.", []
+    with _os_cl.redirect_stdout(_os_io.StringIO()):
+        _os_chat.one_turn(_gb_h, "hello", guest="Dana", mode=_os_k)
+    _gb_live[_os_k] = _gb_h[0]["_guest_line"] == _os_chat.guest_line("Dana", _GB_ROOMS[_os_v])
+check("guest read back (0.16): the line of fact is the one their message had, by the door in the transcript's name — Telegram, "
+      "Discord, the parlor", not _gb_wrong and all(_gb_live.values()), (_gb_wrong, _gb_live))
+
+# what stands above the visit's own turns is left out as before; a label in the middle of a line is only words
+_gb_own = [_gb_g("new words"), _gb_a("new reply")]
+_gb_got = {}
+for _gb_l, _gb_t in {"carried": [_gb_g("OLDGUEST", _carried=True, _carry="x", _carry_from="f.md", _carry_ended="Tue 23:40"),
+                                 _gb_a("old", _carried=True)] + _gb_own,
+                     "folded": [dict(_gb_own[0], _fold_when="10:00", _fold_text="The account."), _gb_own[1]]}.items():
+    _gb_got[_gb_l] = _gb_who(_gb_trip(_gb_t)[1])
+_gb_lab = _os_chat.guest_who("Dana")
+_gb_said = {k_: _gb_who(_gb_trip([_gb_u("0"), _gb_a(v_)])[1])[1:] for k_, v_ in {
+    "mid-line": f"Dana was written as **{_gb_lab}:** hi", "another desk": f"so\n\n**Dana (a guest, at {_OS_KP} Two's desk):** hi",
+    "no desk": "so\n\n**Dana (a guest):** hi", "at a line's start": f"so\n\n**{_gb_lab}:** hi",
+    "the keeper's": f"so\n\n**{_OS_KP}:** hi"}.items()}
+check("guest read back (0.16): under a carried head or a fold's account the visit's own guest is theirs; a label in mid-line, of "
+      "another desk or of none stays words; one at a line's start splits off as the keeper's own label always did, no word lost",
+      all(v_ == _gb_who(_gb_own) for v_ in _gb_got.values())
+      and all(len(_gb_said[k_]) == 1 for k_ in ("mid-line", "another desk", "no desk"))
+      and [t_[:3] for t_ in _gb_said["at a line's start"]] == [("assistant", "so", ""), ("user", "hi", "Dana")]
+      and [t_[:3] for t_ in _gb_said["the keeper's"]] == [("assistant", "so", ""), ("user", "hi", "")], (_gb_got, _gb_said))
+
+
+# a visit with a guest, a hard stop, and the roads back
+def _gb_visit(s_):
+    for t_ in ("ALPHA the kettle", "/guest Dana", "GUESTWORD hello there", "GUESTTWO and again", "/guest off", "DELTA the market"):
+        s_.say(t_)
+
+
+def _gb_rows(turns):
+    return [(t_["role"], t_["content"], t_.get("_guest", ""), t_.get("_guest_line", "")) for t_ in turns
+            if t_["role"] in ("user", "assistant") and t_.get("content") and not t_.get("_engine")]
+
+
+def _gb_resume(s_):
+    s_.start()
+    os.utime(s_.file(), None)
+    with _os_cl.redirect_stdout(_os_io.StringIO()):
+        return s_.b.resume_orphan()
+
+
+def _gb_msgs(s_):
+    return [m_ for m_ in _os_json.loads(s_.reqs[-1])[0] if m_["role"] != "system"]
+
+
+_GB_LINE = _os_chat.guest_line("Dana", "over Telegram, on their phone")
+_GB_WANT = [("user", "ALPHA the kettle", "", ""), ("assistant", "I hear you about ALPHA the kettle", "", ""),
+            ("user", "GUESTWORD hello there", "Dana", _GB_LINE), ("assistant", "I hear you about GUESTWORD hello there", "", ""),
+            ("user", "GUESTTWO and again", "Dana", _GB_LINE), ("assistant", "I hear you about GUESTTWO and again", "", ""),
+            ("user", "DELTA the market", "", ""), ("assistant", "I hear you about DELTA the market", "", "")]
+for _gb_warm in (False, True):  # True as it ships: a live message also has its moment block, which no file holds
+    config.WARM_PREFIX = _gb_warm
+    _GB_CARRY.unlink(missing_ok=True)
+    _os_s = _OsScene()
+    _gb_visit(_os_s)
+    _gb_hist, _gb_keep = _gb_rows(_os_s.b.history), _os_s.file().read_bytes()
+    _os_s.say("ECHO the lamp")
+    _gb_live = _gb_msgs(_os_s)[:8]
+    _os_s.file().write_bytes(_gb_keep)
+    _gb_got = bool(_gb_resume(_os_s))
+    _gb_back = _gb_rows(_os_s.b.history)
+    _os_s.b._checkpoint()
+    _gb_same = _os_s.file().read_bytes().split(b"\n", 1)[1] == _gb_keep.split(b"\n", 1)[1]
+    _os_s.say("ECHO the lamp")
+    _gb_now = _gb_msgs(_os_s)[:8]
+    if not _gb_warm:
+        check("guest read back (0.16): a visit with a guest picked up after a hard stop — each turn whose it was, the friend's before "
+              "the guest's only their own words, the file written again the same", _gb_got and _gb_hist == _gb_back == _GB_WANT
+              and _gb_same, (_gb_hist, _gb_back, _gb_same))
+        check("guest read back (0.16): …the next request's turns are those of the same visit never stopped (WARM_PREFIX off)",
+              _gb_live == _gb_now and len(_gb_now) == 8
+              and _gb_now[2]["content"] == f"[engine, not a person: {_GB_LINE}]\n\nGUESTWORD hello there", (_gb_live, _gb_now))
+    else:
+        check("guest read back (0.16): …with WARM_PREFIX on, as it ships, the friend's turns are the same; the guest's has the same "
+              "line of fact over the same words, without the live message's moment block — as the keeper's own picked-up turns are",
+              _gb_got and _gb_back == _GB_WANT and _gb_same
+              and [m_ for m_ in _gb_live if m_["role"] == "assistant"] == [m_ for m_ in _gb_now if m_["role"] == "assistant"]
+              and _GB_LINE in _gb_live[2]["content"] and _gb_live[2]["content"].endswith("\n\nGUESTWORD hello there")
+              and _gb_now[2]["content"] == f"[engine, not a person: {_GB_LINE}]\n\nGUESTWORD hello there"
+              and _gb_live[0]["content"] != _gb_now[0]["content"] == "ALPHA the kettle", (_gb_live, _gb_now))
+config.WARM_PREFIX = True
+
+# the orphan's afterglow, at both bridges, and the carry
+_gb_wrong = []
+for _os_k in ("telegram", "discord"):
+    _GB_CARRY.unlink(missing_ok=True)
+    _os_s = _OsScene(_os_k)
+    if _os_k == "telegram":
+        _gb_visit(_os_s)
+    else:
+        _os_s.say("ALPHA the kettle")
+        _os_s.b.guest_command("Dana")
+        _os_s.say("GUESTWORD hello there")
+        _os_s.b.guest_command("off")
+        _os_s.say("DELTA the market")
+    _gb_hist, _gb_keep, _gb_n = [dict(t_) for t_ in _os_s.b.history], _os_s.file().read_bytes(), len(_os_s.reqs)
+    _os_s.words = "Written, and at rest."
+    with _os_cl.redirect_stdout(_os_io.StringIO()):
+        _os_stubs[1]([dict(t_) for t_ in _gb_hist], None, tag=_os_k)
+    _gb_live = _os_shown(_os_s.reqs[_gb_n:]).split("=== ALREADY", 1)[0]
+    _os_chat.leave_carry(_gb_hist, _os_s.file())
+    _gb_lc = _os_json.loads(_GB_CARRY.read_text(encoding="utf-8"))["turns"]
+    _GB_CARRY.unlink()
+    _os_s.file().write_bytes(_gb_keep)
+    _os_s.start()
+    _os_chat.carry_orphan(_os_k, bells_out=lambda h: _os_s.b._bells_out(h)[0])
+    _gb_oc = _os_json.loads(_GB_CARRY.read_text(encoding="utf-8"))["turns"]
+    _gb_got = _os_shown(_os_s.orphan(start=False)[0]).split("=== ALREADY", 1)[0]
+    if not (_gb_lc == _gb_oc and any(t_.get("_guest") == "Dana" for t_ in _gb_oc) and _gb_live == _gb_got
+            and f"**{_gb_lab}:** GUESTWORD hello there" in _gb_got):
+        _gb_wrong.append((_os_k, _gb_lc, _gb_oc, _gb_live, _gb_got))
+check("guest read back (0.16): an older visit, on Telegram and on Discord — its afterglow is shown word for word what a visit that "
+      "ended would be, and its carry leaves the same turns, the guest's as theirs", not _gb_wrong, _gb_wrong)
+_GB_CARRY.unlink(missing_ok=True)
+_os_s = _OsScene()
+_os_s.say("/guest Dana")
+_os_s.say("GUESTWORD hello there")
+_gb_got = bool(_gb_resume(_os_s))
+check("guest read back (0.16): a visit where only a guest spoke is a visit: picked up, their turn theirs",
+      _gb_got and _gb_rows(_os_s.b.history) == _GB_WANT[2:4], _os_s.b.history)
+
+# the alert desk's bells beside a guest
+_gb_bell = f"{_os_chat.ALERT_BELL_HEAD}ABCD crossed]\nWrite a short reading for {_OS_KP}, now, in your words. The decision is {_OS_KP}'s."
+_gb_base = [_gb_u("hi"), _gb_a("hello")]
+_gb_b = _gb_u(_gb_bell, _engine=True, _spark=True)
+_gb_cut, _gb_cutn, _gb_left = _os_chat.cut_bells(_gb_trip(_gb_base + [_gb_b, _gb_g("the guest's words"), _gb_a("yes")])[1])
+_gb_in = _gb_trip(_gb_base + [_gb_b, _gb_a("a reading"), _gb_g("the guest's words"), _gb_a("yes")])[1]
+_gb_pst = _gb_trip(_gb_base + [_gb_g(_gb_bell + "\n\nwhat is this?")])[1]
+check("guest read back (0.16): an unanswered bell before a guest's turn is cut and the turn stays whole; an answered one stays, the "
+      "friend's answer to the guest not marked the alert's; a bell a guest pasted is their words, never cut, whatever the journal says",
+      bool(_os_chat._BELL_ASK.search(_gb_bell)) and len(_gb_cutn) == 1 and _gb_left == 0
+      and _gb_cut == _gb_base + [_gb_g("the guest's words"), _gb_a("yes")]
+      and _os_chat.cut_bells(_gb_in) == (_gb_in, [], 0) and _gb_in[3].get("_alert_part") and not _gb_in[5].get("_alert_part")
+      and _os_chat.cut_bells(_gb_pst, look=lambda b_, e_: True) == (_gb_pst, [], 0) and _gb_pst[2]["_guest"] == "Dana",
+      (_gb_cut, _gb_left, _gb_in, _gb_pst))
+
+
+# ---- the differential: the knob off, absent — every request, call to Telegram, console line and file
+def _gb_script(knob):
+    """A visit with a guest and a door's follow-up: read back, picked up, paused; then a guest of the other form, the orphan's
+    carry and afterglow, and the next visit's door."""
+    _OS_NOW[0] = _os_DT.combine(_os_date.today(), _os_hm(9, 0))
+    _GB_CARRY.unlink(missing_ok=True)
+    if knob is _OS_MISSING:
+        config.__dict__.pop("TRANSCRIPT_GUESTS_BACK", None)
+    else:
+        config.TRANSCRIPT_GUESTS_BACK = knob
+    m_, out_ = len(_os_since), {}
+    try:
+        s_ = _OsScene()
+        _gb_visit(s_)
+        s_.b.history += [_gb_e("[came back]", "engine — the door"), _gb_a("a hill")]
+        s_.b._checkpoint()
+        out_["loaded"] = s_.loaded()
+        out_["resumed"] = _gb_resume(s_)
+        s_.say("ECHO the lamp")
+        s_.pause("AFTERWORD-ONE")
+        s_.say("/guest a guest from the coast")
+        s_.say("FOXTROT the boat")
+        s_.say("/guest off")
+        out_["cut"] = _os_chat.cut_bells([dict(_gb_b), _gb_g(_gb_bell)], look=lambda b_, e_: True)
+        s_.start()
+        os.utime(s_.file(), (_OS_NOW[0].timestamp(),) * 2)  # the scene's own time: the carry is dated by the file
+        _os_chat.carry_orphan("telegram", bells_out=lambda h: s_.b._bells_out(h)[0])
+        out_["carry"] = _GB_CARRY.read_text(encoding="utf-8")
+        s_.orphan(start=False)
+        s_.start()
+        s_.say("GOLF the sea")
+        out_.update(requests=s_.reqs, phone=s_.sent, console=s_.console, since=_os_since[m_:],
+                    files={p_.relative_to(s_.dir).as_posix(): p_.read_bytes().hex() for p_ in sorted(s_.dir.rglob("*")) if p_.is_file()})
+        return _os_json.loads(_os_json.dumps(out_, default=str))
+    finally:
+        config.TRANSCRIPT_GUESTS_BACK = True
+        _GB_CARRY.unlink(missing_ok=True)
+# ---- end of the differential's block
+
+
+_gb_off, _gb_abs, _gb_on = _gb_script(False), _gb_script(_OS_MISSING), _gb_script(True)
+check("guest read back (0.16): TRANSCRIPT_GUESTS_BACK False or absent — the same requests, calls to Telegram, console and files as "
+      "each other, a guest's words inside the turn before them as before; on, they are the guest's",
+      _gb_off == _gb_abs and "GUESTWORD" in _gb_off["loaded"][1]["content"] and "[came back]" in _gb_off["loaded"][-2]["content"]
+      and len(_gb_off["loaded"]) < len(_gb_on["loaded"]) and _gb_on["loaded"][2].get("_guest") == "Dana"
+      and _gb_on["loaded"][-2].get("_engine_label") == "engine — the door" and _gb_off["requests"] != _gb_on["requests"]
+      and len(_gb_off["cut"][1]) == 2 and len(_gb_on["cut"][1]) == 1, ([k_ for k_ in _gb_off if _gb_off[k_] != _gb_abs[k_]], [len(o_["cut"][1]) for o_ in (_gb_off, _gb_on)],
+       _gb_off["loaded"], _gb_on["loaded"]))
+_gb_cfg = Path(config.__file__).read_text(encoding="utf-8")
+_gb_log = (Path(config.__file__).parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
+_gb_tab = next((v_ for v_ in _os_panel.TABS.values() if "PARLOR_GUEST_KEEP_HOURS" in v_), [])
+check("config (0.16): TRANSCRIPT_GUESTS_BACK ships on, after the guest's seat, on the panel beside it with help; CHANGELOG's Fixed says it",
+      _GB_DEFAULT is True and _os_re.search(r"^PARLOR_GUEST_KEEP_HOURS = 3\n\n(?:#.*\n)+TRANSCRIPT_GUESTS_BACK = True$", _gb_cfg, _os_re.M)
+      and "TRANSCRIPT_GUESTS_BACK" in _gb_tab and _os_panel._HELP.get("TRANSCRIPT_GUESTS_BACK")
+      and "`TRANSCRIPT_GUESTS_BACK`" in _gb_log.split("## 0.15", 1)[0].split("### Fixed", 1)[1])
+_GB_CARRY.unlink(missing_ok=True)
+for _os_k, _os_v in _gb_saved.items():
+    if _os_v is _OS_MISSING:
+        config.__dict__.pop(_os_k, None)
+    else:
+        setattr(config, _os_k, _os_v)
 
 # put back
 (ollama_client.chat, _os_chat.afterglow, _os_chat.rest_brain, _os_cons.already_done, _os_tg.VISIT_SAT_FILE, _os_tg.GUEST_FILE,

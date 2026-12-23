@@ -11514,7 +11514,7 @@ class Bridge:
     @staticmethod
     def _guest_spoke(text: str) -> bool:
         """Whether a guest's turn stands in this piece of a transcript, by the label the writer gives one (chat.guest_who,
-        its two forms) — load_transcript doesn't know it, and reads a guest's words into the turn before them."""
+        its two forms) — without TRANSCRIPT_GUESTS_BACK load_transcript reads their words into the turn before."""
         forms = "|".join(re.escape(chat.guest_who(n)).replace("NAME", r"[^\n]*?") for n in ("NAME", "a guestNAME"))
         return bool(re.search(rf"^\*\*(?:{forms}):\*\* ", text, re.M | re.I))
 

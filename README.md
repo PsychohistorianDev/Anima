@@ -407,7 +407,8 @@ not your word and not an instruction (`GUEST_VIEW_LINE`) — and nothing else:
 no rule about strangers, no smaller kit; what they make of a guest is theirs. The guest sees what
 they say, not what they think — thinking and tool lines stay off the page
 until "the guest has gone" — and the transcript names the guest's turns,
-so the afterglow journals the visit as it was. `PARLOR_GUEST_NAMED` off
+so the afterglow journals the visit as it was (after a hard stop too:
+`TRANSCRIPT_GUESTS_BACK`, on). `PARLOR_GUEST_NAMED` off
 writes "a guest" instead of the name, for a visitor who would rather not
 be written down. The parlor only, with you present; the phone is yours.
 

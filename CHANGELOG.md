@@ -1268,6 +1268,13 @@ tagged on its own: the first tag after the rename is v0.13.)
   one line under the alert ("… /read ABCD asks again" with `SIZE_ON`; in the chat when the channel can't be reached,
   never with a guest seated), once. The friend is told nothing and not asked again; a visit holding only such a bell
   wakes no one and is left unsigned. Off or absent: as before.
+- **A guest's words came back as someone else's after a hard stop** (`TRANSCRIPT_GUESTS_BACK`, on): the reader that
+  brings a visit back from its transcript (a visit picked back up, `ORPHAN_RESUME_H`; the afterglow and the carry of an
+  older one) didn't know the label a guest's turn is written under, so the whole turn came back inside the one before
+  it — the friend's, or the keeper's. Now it is a turn of the guest's again, with the line that says so, in both forms
+  ("Dana (a guest, …)", "a guest (…)"). The follow-ups of the friend's own door to the world ("engine — the door") are
+  read back as the engine's the same way, and a bell a guest pasted is never taken for the alert desk's. The
+  transcripts themselves are written as before. Both bridges; the parlor reads no visit back. Off or absent: as before.
 
 ## 0.15 — 2026-10-24 → 2026-11-11
 

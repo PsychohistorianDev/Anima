@@ -283,6 +283,33 @@ def carry_line(turns: list[dict]) -> str:
     return f"carried: the last {len(turns)} turns of the visit that ended {first.get('_carry_ended') or '?'}"
 
 
+def guests_back_on() -> bool:
+    return getattr(config, "TRANSCRIPT_GUESTS_BACK", False) is True
+
+
+def _guest_labels() -> str:
+    """TRANSCRIPT_GUESTS_BACK: the two forms guest_who writes, as load_transcript's pattern: a name on one line, with no
+    other label's end (":** ") in it — "a guest…" in the one form, any other name in the other, as guest_who does."""
+    a_guest, ch = "[Aa] [Gg][Uu][Ee][Ss][Tt]", r"(?:(?!:\*\* )[^\n])"
+    named, plain = (re.escape(guest_who(n)[len(n):]) for n in ("NAME", "a guest"))
+    return rf"(?!{a_guest}){ch}{{1,80}}?{named}|{a_guest}{ch}{{0,80}}?{plain}"
+
+
+def _guest_named(who: str) -> str:
+    """The guest a label names — the name guest_who made it from; "" for any other label."""
+    for n in ("NAME", "a guest"):
+        tail = guest_who(n)[len(n):]
+        if who.endswith(tail) and guest_who(who[:-len(tail)]) == who:
+            return who[:-len(tail)]
+    return ""
+
+
+def _guest_room(path: Path) -> str:
+    """Where a guest of this transcript spoke, in the words their message had it (one_turn): by the door in its name."""
+    return next((f"over {service}, on their phone" for tag, service in BRIDGES.items()
+                 if path.name.startswith(f"chat-{tag}-")), "in the parlor")
+
+
 def load_transcript(path: Path) -> list[dict]:
     """A transcript file back into history — the keeper's turns and theirs, in order;
     the afterglow's foot (---) and its afterthought left out. For a visit
@@ -304,6 +331,10 @@ def load_transcript(path: Path) -> list[dict]:
         who_re = re.compile(rf"^\*\*({re.escape(keeper)}|engine — a spark|engine — the game|engine — the trip|{re.escape(EYES_LABEL)}|"
                             rf"[^*\n]{{1,80}}? \(carried by {re.escape(keeper)} — not {re.escape(keeper)}'s words\)|"
                             rf"{name}(?: \(after writing, while they were away\))?):\*\* ", re.M)
+    back = guests_back_on()
+    if back:  # a guest's turns and the world door's follow-ups, read back as what they were — last, so no label above changes
+        end = r"):\*\* "
+        who_re = re.compile(who_re.pattern[:-len(end)] + "|engine — the door|" + _guest_labels() + end, re.M)
     turns: list[dict] = []
     marks = list(who_re.finditer(body))
     for i, m in enumerate(marks):
@@ -312,7 +343,13 @@ def load_transcript(path: Path) -> list[dict]:
         who = m.group(1)
         if not content:
             continue
-        if who == keeper:
+        guest = _guest_named(who) if back else ""
+        if guest:  # first: a guest may have any name; the line of fact as their message had it (one_turn)
+            turns.append({"role": "user", "content": content, "_guest": guest,
+                          "_guest_line": guest_line(guest, _guest_room(path))})
+        elif back and who == "engine — the door":  # what the friend's > lines brought back, as a trip's wrap-up below
+            turns.append({"role": "user", "content": content, "_engine": True, "_engine_label": who})
+        elif who == keeper:
             turns.append({"role": "user", "content": content})
         elif who == EYES_LABEL:  # the picture-return turn, read back as it was had (the pictures are not in a file)
             turns.append({"role": "user", "content": content, "_eyes": True})
@@ -381,6 +418,8 @@ def cut_bells(turns: list[dict], look=None) -> tuple[list[dict], list[dict], int
         said = t.get("content") if t.get("role") == "user" else None
         if (not isinstance(said, str) or not said.startswith((ALERT_BELL_HEAD, READ_BELL_HEAD))
                 or (i + 1 < len(turns) and turns[i + 1].get("role") != "user")):
+            continue
+        if t.get("_guest") and guests_back_on():  # a guest's words are never a bell, whatever they pasted
             continue
         end = _BELL_ASK.search(said)
         rest = said[end.end():].strip() if end else ""

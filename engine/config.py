@@ -1725,6 +1725,13 @@ BRAIN_THINK_SWITCH_KEPT = True
 # is told either way. 0: a restart always clears the seat.
 PARLOR_GUEST_KEEP_HOURS = 3
 
+# TRANSCRIPT_GUESTS_BACK: a visit read back from its transcript (picked up after a hard stop, its afterglow, the carry)
+# has a guest's turns as the guest's, by the label the transcript gives them. Without it the reader doesn't know that
+# label, and a guest's words come back inside the turn before theirs — the friend's, or yours. The same for what the
+# friend's own door to the world brought back ("engine — the door"). The file itself is the same either way. False or
+# absent: as before.
+TRANSCRIPT_GUESTS_BACK = True
+
 # 0: the day tier keeps LADDER_PAGES_KEPT like the others; a number keeps more day pages in view.
 LADDER_DAYS_KEPT = 0
 
