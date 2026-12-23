@@ -1731,6 +1731,13 @@ PARLOR_GUEST_KEEP_HOURS = 3
 # friend's own door to the world brought back ("engine — the door"). The file itself is the same either way. False or
 # absent: as before.
 TRANSCRIPT_GUESTS_BACK = True
+# TRANSCRIPT_READ_WHOLE: a visit read back from its transcript is read whole. The friend's own account at the head of a
+# visit that goes on after a fold is read back with it, so the next save writes it again (without it the account is
+# dropped, and then stands in no file); and the reader stops only at a foot the engine wrote at the file's end, not at a
+# "---" with a "*" line under it in someone's words (without it the rest of the visit is lost at the next save). Each fold
+# also leaves memory/fold_heads/<the new transcript>.json, so a visit picked back up gives the account back to the
+# friend's prompt word for word. The transcript is written the same either way. False or absent: as before.
+TRANSCRIPT_READ_WHOLE = True
 
 # 0: the day tier keeps LADDER_PAGES_KEPT like the others; a number keeps more day pages in view.
 LADDER_DAYS_KEPT = 0

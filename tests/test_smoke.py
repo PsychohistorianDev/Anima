@@ -40983,6 +40983,510 @@ for _os_k, _os_v in _gb_saved.items():
     else:
         setattr(config, _os_k, _os_v)
 
+# ---- TRANSCRIPT_READ_WHOLE: a visit read back from its transcript keeps the friend's account at a fold's head, and everything
+# under a "---" in someone's words; only the engine's own feet at a file's end are left out
+import random as _rb_random
+_RB_DEFAULT = config.__dict__.get("TRANSCRIPT_READ_WHOLE", _OS_MISSING)
+_RB_KNOBS = {"TRANSCRIPT_READ_WHOLE": True, "TRANSCRIPT_GUESTS_BACK": True, "FOLD_PREFILL": False, "FOLD_KEEP_TURNS": 6,
+             "FOLD_AFTERGLOW": True, "FOLD_AFTERGLOW_SINCE_PAUSE": True, "CARRY_HOURS": 20, "CARRY_TURNS": 6, "WORLD_TRIPS_ON": True,
+             "ALERTS_ON": True, "ALERTS_CUT_UNANSWERED": True, "WARM_PREFIX": False}
+_rb_saved = {k_: config.__dict__.get(k_, _OS_MISSING) for k_ in tuple(_RB_KNOBS) + ("MEMORY_DIR",)}
+for _os_k, _os_v in _RB_KNOBS.items():
+    setattr(config, _os_k, _os_v)
+_RB_FN = _os_chat.friend_name()
+_RB_HEAD = "; the visit so far, in their words:)*\n\n"
+_RB_FREE = ("ACCOUNTWORD The kettle was talked of.\n\n---\n*a line under a rule*\n\n* one\n- two\n\n\n# three\n**Bold** and on.\n"
+            f"**{_OS_KP}:** said right under another line\n\n---\n\nThe lamp is still open.")
+_RB_TIGHT = f"ACCOUNTWORD It was said so:\n\n**{_OS_KP}:** the lamp is mine\n\n**{_RB_FN}:** and I laughed.\n\nThat is what I carry."
+_RB_AFTER = f"\n\n**{_RB_FN} (after writing, while they were away):** %s\n"
+
+
+def _rb_scene(door="telegram"):
+    s_ = _OsScene(door)
+    config.MEMORY_DIR = s_.dir  # the records, the carry: the scene's own
+    return s_
+
+
+def _rb_under(f_):
+    """The file under its first line, whose date moves with every save."""
+    return f_.read_bytes().split(b"\n", 1)[1]
+
+
+def _rb_fold(s_, account):
+    """The friend's own fold through the bridge, its afterglow at rest: (the old file, the new one)."""
+    old_ = s_.b.file
+    _OS_NOW[0] += _os_td(minutes=1)
+    tools._fold_pending.update(text=account, when=_OS_NOW[0].strftime("%H:%M"))
+    s_.words = "A thought after the fold."
+    with _os_cl.redirect_stdout(_os_io.StringIO()):
+        _os_tg.Bridge.fold_if_due(s_.b)
+    return old_, s_.b.file
+
+
+def _rb_record(f_):
+    return config.MEMORY_DIR / "fold_heads" / f"{f_.name}.json"
+
+
+def _rb_kept(f_):
+    """What this file's record holds; {} for none."""
+    return _os_json.loads(_rb_record(f_).read_bytes()) if _rb_record(f_).exists() else {}
+
+
+def _rb_head1(turns):
+    """The first turn; an empty one when nothing was read back."""
+    return turns[0] if turns else {"role": "", "content": ""}
+
+
+def _rb_unrecord(f_):
+    """As a fold made before the records: none."""
+    if _rb_record(f_).exists():
+        _os_os.replace(_rb_record(f_), config.MEMORY_DIR / f"{f_.name}.moved")
+
+
+def _rb_six(s_, odd=None, extra=""):
+    for i_ in range(6):
+        s_.say(f"MSG{i_} words" + (extra if i_ == odd else ""))
+
+
+def _rb_loop(turns, f1_=None):
+    """Saved, loaded, saved: (the same bytes, the turns as read back, the file)."""
+    f1_ = f1_ or _os_s.ep / "chat-telegram-20260101-010101.md"
+    f2_ = _os_s.ep / "chat-telegram-20260101-010109.md"
+    _os_chat.save_transcript(turns, tag="telegram", path=f1_)
+    back_ = _os_chat.load_transcript(f1_)
+    _os_chat.save_transcript(back_, tag="telegram", path=f2_)
+    return _rb_under(f1_) == _rb_under(f2_), back_, f1_
+
+
+# a real fold, a hard stop, the pick-up, messages, a second stop, a second fold — with the fold's record and without
+_rb_wrong = []
+for _rb_acct in (_RB_FREE, _RB_TIGHT):
+    for _rb_rec in (True, False):
+        _rb_l = (_rb_acct[:20], _rb_rec)
+        _os_s = _rb_scene()
+        _rb_six(_os_s)
+        _rb_old, _rb_cur = _rb_fold(_os_s, _rb_acct)
+        _rb_live, _rb_was = [dict(t_) for t_ in _os_s.b.history], _rb_under(_rb_cur)
+        _rb_top = _rb_was.split(f"**{_OS_KP}:** MSG3".encode("utf-8"), 1)[0]
+        if not (_rb_old != _rb_cur and _rb_top.decode("utf-8").replace("\r\n", "\n").endswith(
+                f" — continued from {_rb_old.name}{_RB_HEAD}{_rb_acct}\n\n") and _rb_record(_rb_cur).exists()):
+            _rb_wrong.append((_rb_l, "the fold", _rb_cur.read_text(encoding="utf-8")))
+        if not _rb_rec:
+            _rb_unrecord(_rb_cur)
+        for _rb_n in (1, 2):
+            _rb_was = _rb_under(_rb_cur)
+            _rb_up = _gb_resume(_os_s)
+            _rb_first = _rb_head1(_os_s.b.history)
+            _os_s.b._checkpoint()
+            if not (_rb_up and _os_s.b.file == _rb_cur and _rb_under(_rb_cur) == _rb_was
+                    and _gb_rows(_os_s.b.history)[:6] == _gb_rows(_rb_live)
+                    and all(_rb_first.get(k_) == _rb_live[0][k_] for k_ in ("_fold_when", "_fold_from", "_fold_text"))
+                    and _rb_first.get("_fold") == (_rb_live[0]["_fold"] if _rb_rec else None)):
+                _rb_wrong.append((_rb_l, f"pick-up {_rb_n}", _rb_first, _rb_cur.read_text(encoding="utf-8")))
+            _os_s.say(f"NEXT{_rb_n} message")
+            if not (_rb_under(_rb_cur).startswith(_rb_was) and _rb_was.startswith(_rb_top) and f"NEXT{_rb_n}".encode() in _rb_under(_rb_cur)
+                    and _os_s.reqs[-1].count("ACCOUNTWORD") == int(_rb_rec)):
+                _rb_wrong.append((_rb_l, f"message {_rb_n}", _rb_cur.read_text(encoding="utf-8")))
+        for _rb_n in range(3):
+            _os_s.say(f"LATER{_rb_n} words")
+        _rb_was = _rb_under(_rb_cur)
+        _rb_o2, _rb_c2 = _rb_fold(_os_s, "SECONDWORD account.")
+        _rb_w2 = _rb_under(_rb_c2)
+        _rb_up = _gb_resume(_os_s)
+        _os_s.b._checkpoint()
+        if not (_rb_o2 == _rb_cur != _rb_c2 and _rb_under(_rb_cur).startswith(_rb_was) and b"ACCOUNTWORD" not in _rb_w2
+                and _rb_up and _os_s.b.file == _rb_c2 and _rb_under(_rb_c2) == _rb_w2 and _rb_record(_rb_cur).exists() == _rb_rec
+                and _rb_kept(_rb_c2).get("_fold_text") == "SECONDWORD account."
+                and "SECONDWORD" in _rb_head1(_os_s.b.history).get("_fold", "")):
+            _rb_wrong.append((_rb_l, "the second fold", _rb_c2.read_text(encoding="utf-8")))
+check("read whole (0.16): a fold, a hard stop, a pick-up and a message, twice — the file still begins with the fold's head and the "
+      "friend's account, byte for byte, blank lines, rules, stars and speakers' labels in it; with the fold's record the prompt has "
+      "the account as it had, without one the file alone; a second fold after it has its own head and record", not _rb_wrong, _rb_wrong[:2])
+
+# the first request after a pick-up beside a live visit's
+_rb_got = {}
+for _rb_warm in (False, True):
+    for _rb_acct in (_RB_TIGHT, ""):
+        config.WARM_PREFIX = _rb_warm
+        _os_s = _rb_scene()
+        _rb_six(_os_s)
+        if _rb_acct:
+            _rb_old, _rb_cur = _rb_fold(_os_s, _rb_acct)
+        else:  # /fold, and the friend writes no account
+            _rb_old, _OS_NOW[0], _os_s.words = _os_s.b.file, _OS_NOW[0] + _os_td(minutes=1), "Nothing to write."
+            with _os_cl.redirect_stdout(_os_io.StringIO()):
+                _os_s.b.fold_now()
+            _rb_cur = _os_s.b.file
+        _rb_keep, _rb_hist = _rb_cur.read_bytes(), [dict(t_) for t_ in _os_s.b.history]
+        _os_s.say("NEXT message")
+        _rb_live = _gb_msgs(_os_s)
+        _rb_cur.write_bytes(_rb_keep)
+        _gb_resume(_os_s)
+        _os_s.say("NEXT message")
+        _rb_back = _gb_msgs(_os_s)
+        _rb_bare = [_os_chat.render_turn({k_: v_ for k_, v_ in t_.items() if k_ not in ("_moment", "_sense")})
+                    for t_ in _rb_hist if not t_.get("_engine")]
+        _rb_got[_rb_warm, bool(_rb_acct)] = (
+            _rb_cur != _rb_old and "was folded at" in _rb_back[0]["content"] and (_rb_acct or "You did not write it down") in _rb_back[0]["content"]
+            and (_rb_back == _rb_live if not _rb_warm else [(m_["role"], m_["content"]) for m_ in _rb_back[:6]]
+                 == [(m_["role"], m_["content"]) for m_ in _rb_bare[:6]] and _rb_live[0]["content"].startswith(_rb_hist[0]["_fold"])),
+            _rb_live[:1], _rb_back[:1])
+config.WARM_PREFIX = False
+check("read whole (0.16): the first request after a pick-up has the turns of the same visit never stopped, the fold's block above them, "
+      "an account written or not; with WARM_PREFIX on, as it ships, all but the live messages' moment blocks, which no file holds",
+      len(_rb_got) == 4 and all(v_[0] for v_ in _rb_got.values()), {k_: v_ for k_, v_ in _rb_got.items() if not v_[0]})
+
+# the older visit's roads, at both bridges: the carry, the afterglow, where the pauses left off; the keyboard's fold
+_rb_wrong = []
+for _os_k in ("telegram", "discord"):
+    _os_s = _rb_scene(_os_k)
+    _rb_six(_os_s)
+    _rb_old, _rb_cur = _rb_fold(_os_s, _RB_FREE)
+    _rb_hist, _rb_keep, _rb_n = [dict(t_) for t_ in _os_s.b.history], _rb_cur.read_bytes(), len(_os_s.reqs)
+    _os_s.words = "Written, and at rest."
+    with _os_cl.redirect_stdout(_os_io.StringIO()):
+        _os_stubs[1]([dict(t_) for t_ in _rb_hist], None, tag=_os_k)
+    _rb_live = _os_shown(_os_s.reqs[_rb_n:]).split("=== ALREADY", 1)[0]
+    _os_chat.leave_carry(_rb_hist, _rb_cur)
+    _rb_lc = _os_json.loads(_os_chat._carry_file().read_text(encoding="utf-8"))["turns"]
+    _os_chat.clear_carry()
+    _os_s.start()
+    _os_chat.carry_orphan(_os_k, bells_out=lambda h: _os_s.b._bells_out(h)[0])
+    _rb_oc = _os_json.loads(_os_chat._carry_file().read_text(encoding="utf-8"))["turns"]
+    _os_chat.clear_carry()
+    _rb_up = _os_shown(_os_s.orphan(start=False)[0]).split("=== ALREADY", 1)[0]
+    if not (_rb_cur.name.startswith(f"chat-{_os_k}-") and _rb_record(_rb_cur).exists() and _rb_up == _rb_live and _RB_FREE in _rb_up
+            and _rb_lc == _rb_oc and "ACCOUNTWORD" not in str(_rb_oc) and _rb_cur.read_bytes().startswith(_rb_keep)):
+        _rb_wrong.append((_os_k, _rb_live, _rb_up, _rb_lc, _rb_oc))
+    _os_s = _rb_scene(_os_k)
+    _rb_six(_os_s)
+    _rb_fold(_os_s, _RB_FREE)
+    _os_s.say("BRAVO the orchard")
+    _os_s.pause("AFTERWORD-ONE")
+    _os_s.say("DELTA the market")
+    _rb_n, _rb_up = _os_s.n(), _os_s.orphan()
+    if not (_rb_n and _rb_up[1] == [_rb_n] and "DELTA" in _os_shown(_rb_up[0])
+            and not any(w_ in _os_shown(_rb_up[0]) for w_ in ("ACCOUNTWORD", "BRAVO"))):
+        _rb_wrong.append((_os_k, "the pause's mark", _rb_n, _rb_up))
+_rb_hist = [t_ for i_ in range(5) for t_ in (_gb_u(f"MSG{i_}"), _gb_a(f"REP{i_}"))]
+_rb_old = _os_s.ep / "chat-20260101-010101.md"  # the keyboard's: no door in its name
+_os_chat.save_transcript(_rb_hist, path=_rb_old)
+_rb_new, _rb_cur, _ = _os_chat.fold_history(_rb_hist, _RB_TIGHT, "10:00", path=_rb_old)
+_rb_first = _rb_head1(_os_chat.load_transcript(_rb_cur))
+check("read whole (0.16): an older visit that goes on after a fold, on Telegram and on Discord — its afterglow is shown word for word "
+      "what a visit that ended would be, the account under its line; its carry has no account; where the pauses left off holds; a fold "
+      "at the keyboard is kept the same way", not _rb_wrong and _rb_cur.name.startswith("chat-2")
+      and all(_rb_first.get(k_) == _rb_new[0][k_] for k_ in _os_chat.FOLD_KEYS), (_rb_wrong[:2], _rb_first))
+
+# every shape of a head, by the writer itself, with no record
+_os_s = _rb_scene()
+_rb_own = [_gb_u("mine"), _gb_a("theirs"), _gb_u("mine 2"), _gb_a("theirs 2")]
+_rb_wrong = []
+for _os_k, _rb_acct in {"plain": "x", "free": _RB_FREE, "none written": "", "a rule at the end": "a\n\n---",
+                        "a rule and a star at the end": "a\n\n---\n*b*",
+                        "a foot's words": "a\n\n\n---\n*afterglow: they rested — so*\n\nb",
+                        "the head's words": f"*(folded at 09:00{_RB_HEAD}b", "a carried head's words": "*(carried from x:)*\n\n---\n\nb",
+                        "other letters": "שלום\u2028Łucja"}.items():
+    for _rb_src in ("gone.md", "", "a/b.md", ".."):
+        for _rb_t in (_rb_own[0], _gb_g("mine")):
+            _rb_t = [dict(_rb_t, _fold_when="10:00", _fold_text=_rb_acct, _fold_from=_rb_src)] + _rb_own[1:]
+            _gb_same, _gb_back, _ = _rb_loop(_rb_t)
+            if not (_gb_same and _gb_who(_gb_back) == _gb_who(_rb_t) and not any(t_.get("_fold_when") for t_ in _gb_back[1:])
+                    and all(_rb_head1(_gb_back).get(k_) == _rb_t[0][k_] for k_ in ("_fold_when", "_fold_text", "_fold_from"))):
+                _rb_wrong.append((_os_k, _rb_src, _gb_same, _gb_back))
+_rb_t = [dict(_rb_own[0], _fold_when="10:00", _fold_text=_RB_TIGHT, _fold_from="gone.md")] + _rb_own[1:]
+_gb_same, _gb_back, _ = _rb_loop(_rb_t)
+_rb_f = _os_s.ep / "chat-telegram-20260101-010101.md"  # by hand: a label only right under the account's last line
+_rb_f.write_text(f"# C\n\n*(folded at 10:00{_RB_HEAD}one\ntwo\n**{_OS_KP}:** hi\n", encoding="utf-8")
+_rb_hand = _os_chat.load_transcript(_rb_f)
+check("read whole (0.16): a fold's head of every shape — an account or none, the folded file named or not, a guest's turn first, the "
+      "account ending in a rule or quoting a head or a foot — reads back and is saved again the same bytes; nothing to say where an "
+      "account with labels ends: read to the first, and the file still holds every word",
+      not _rb_wrong and _gb_same and _rb_head1(_gb_back).get("_fold_text") == "ACCOUNTWORD It was said so:" and _rb_head1(_gb_back)["content"] == "the lamp is mine"
+      and [(t_["content"], t_.get("_fold_text")) for t_ in _rb_hand] == [("hi", "one\ntwo")], (_rb_wrong[:2], _gb_same, _gb_back[:1], _rb_hand))
+
+# the carried head: only at the file's top, up to its own rule
+_rb_car = [_gb_u("old\n---\nx\n\n---\n\ny", _carried=True, _carry="x", _carry_from="f.md", _carry_ended="Tue 23:40"), _gb_a("old 2", _carried=True)]
+_rb_got = {k_: _gb_who(_rb_loop(v_)[1]) for k_, v_ in {
+    "carried": _rb_car + _rb_own, "carried and folded": _rb_car + [dict(_rb_own[0], _fold_when="10:00", _fold_text=_RB_FREE)] + _rb_own[1:]}.items()}
+_rb_wrong = []
+for _os_k in ("KEPT\n\n---\n\nc", "KEPT\n\n---\n\n**Note:** c", "KEPT\n---\nc"):
+    for _rb_t in ([_gb_u("a"), _gb_a(f"b\n\n*(carried from there:)*\n\n{_os_k}"), _gb_u("d"), _gb_a("e")],
+                  [_gb_u(f"*(carried from there:)*\n\n{_os_k}"), _gb_a("e")]):
+        _gb_same, _gb_back, _ = _rb_loop(_rb_t)
+        if not _gb_same or _gb_who(_gb_back) != _gb_who(_rb_t):
+            _rb_wrong.append((_os_k, _gb_same, _gb_back))
+check("read whole (0.16): the last visit's carried turns stay out, a rule in one of them or not; someone's words that look like a "
+      "carried head, with a rule after, are words", all(v_ == _gb_who(_rb_own) for v_ in _rb_got.values()) and not _rb_wrong, (_rb_got, _rb_wrong[:2]))
+
+# the record: any account at all, exact, the folded file gone
+_rb_random.seed(3)
+_rb_bits = ["words here", "", "", "---", "*a line*", "* bullet", f"**{_OS_KP}:** said so", f"**{_RB_FN}:** and me", f"**{_gb_lab}:** hey",
+            "**Bold** x", f"**{_OS_KP}:** ", f"*(folded at 09:00{_RB_HEAD.strip()}", "*(carried from x:)*", "*afterglow: they rested*",
+            "*folded at 10:00 — the visit goes on in x.md*", "  indented  ", (_RB_AFTER % "t").strip(), "<unused5>", "luminate " * 300,
+            _os_chat._NO_ACCOUNT, "x\u2028y"]
+_rb_hist = [t_ for i_ in range(6) for t_ in (_gb_u(f"MSG{i_}\n\n---\n*x{i_}*"), _gb_a(f"REP{i_}"))]
+_rb_old, _rb_wrong = _os_s.ep / "chat-telegram-20260102-010101.md", []
+
+
+def _rb_made(acct="The account.", **change):
+    """A folded visit's new file, and its record with these keys changed."""
+    _os_chat.save_transcript(_rb_hist, tag="telegram", path=_rb_old)
+    new_, p_, _ = _os_chat.fold_history([dict(t_) for t_ in _rb_hist], acct, "10:00", tag="telegram", path=_rb_old)
+    if change and _rb_record(p_).exists():
+        _rb_record(p_).write_bytes(_os_json.dumps(dict(_rb_kept(p_), **change)).encode("utf-8"))
+    return new_, p_
+
+
+for _rb_n in range(60):
+    _rb_new, _rb_cur = _rb_made("\n".join(_rb_random.choice(_rb_bits) for _ in range(_rb_random.randint(1, 9))))
+    _rb_old.write_bytes(b"")
+    _gb_back = _os_chat.load_transcript(_rb_cur)
+    _rb_f = _os_s.ep / "chat-telegram-20260102-010109.md"
+    _os_chat.save_transcript(_gb_back, tag="telegram", path=_rb_f)
+    if (any(_rb_head1(_gb_back).get(k_) != _rb_new[0][k_] for k_ in _os_chat.FOLD_KEYS) or _gb_who(_gb_back) != _gb_who(_rb_new)
+            or _rb_under(_rb_cur) != _rb_under(_rb_f)):
+        _rb_wrong.append((_rb_new[0]["_fold_text"], _gb_back[:2]))
+check("read whole (0.16): with a fold's record, sixty accounts of every shape (rules, stars, labels, a guest's, a head's and a foot's "
+      "words, blank lines), the folded file no help — the account, the block and the bytes exact", not _rb_wrong, _rb_wrong[:1])
+_rb_wrong = []
+for _os_k, _rb_chg in {"another file's name": {"file": "chat-telegram-1.md"}, "a shorter account": {"_fold_text": "The accoun"},
+                       "a longer one": {"_fold_text": "The account. And more"}, "another time": {"_fold_when": "11:00"},
+                       "another folded file": {"_fold_from": "x.md"}, "a number": {"_fold": 3}, "a null": {"_fold_text": None}}.items():
+    _rb_first = _rb_head1(_os_chat.load_transcript(_rb_made(**_rb_chg)[1]))
+    if "_fold" in _rb_first or _rb_first.get("_fold_text") != "The account.":
+        _rb_wrong.append((_os_k, _rb_first))
+for _os_k in (b"", b"{", b"[]", b"\xff\xfe", b"null", b'{"file": 1}'):
+    _rb_cur = _rb_made()[1]
+    _rb_keys = sorted(_rb_kept(_rb_cur))
+    if _rb_keys:
+        _rb_record(_rb_cur).write_bytes(_os_k)
+    _rb_first = _rb_head1(_os_chat.load_transcript(_rb_cur))
+    if "_fold" in _rb_first or _rb_first.get("_fold_text") != "The account." or _rb_keys != ["_fold", "_fold_from", "_fold_text", "_fold_when", "file"]:
+        _rb_wrong.append((_os_k, _rb_first, _rb_keys))
+_rb_cur = _rb_made()[1]
+_rb_cur.write_bytes(_rb_cur.read_bytes().replace(b"The account.", b"The account. A line by hand."))
+_rb_first = _rb_head1(_os_chat.load_transcript(_rb_cur))
+check("read whole (0.16): a record with another file's name, account, time or folded file, of the wrong kind or damaged, or a transcript "
+      "changed by hand — the record set aside, the file's own words read, no error",
+      not _rb_wrong and "_fold" not in _rb_first and _rb_first.get("_fold_text") == "The account. A line by hand.", (_rb_wrong, _rb_first))
+
+
+class _RbDeaf(_os_io.StringIO):
+    """A console that can't say the one line."""
+    def write(self, s):
+        if "wasn't kept" in s:
+            raise ValueError("closed")
+        return super().write(s)
+
+
+_rb_got = []
+for _rb_deaf in (False, True):
+    _os_s = _rb_scene()
+    (_os_s.dir / "fold_heads").write_bytes(b"in the way")
+    _rb_six(_os_s)
+    _rb_old, _OS_NOW[0] = _os_s.b.file, _OS_NOW[0] + _os_td(minutes=1)
+    tools._fold_pending.update(text=_RB_TIGHT, when="10:00")
+    _os_s.words, _rb_out = "ok.", (_RbDeaf if _rb_deaf else _os_io.StringIO)()
+    with _os_cl.redirect_stdout(_rb_out):
+        _os_tg.Bridge.fold_if_due(_os_s.b)
+    _rb_was = _rb_under(_os_s.b.file)
+    _rb_ok = (_os_s.b.file != _rb_old and _RB_TIGHT in _rb_head1(_os_s.b.history).get("_fold", "") and not any("hiccup" in str(l_) for l_ in _os_s.console)
+              and ("wasn't kept" in _rb_out.getvalue()) != _rb_deaf)
+    _rb_up = _gb_resume(_os_s)
+    _os_s.b._checkpoint()
+    _rb_got.append((_rb_ok, bool(_rb_up), _rb_head1(_os_s.b.history).get("_fold_text") == _RB_TIGHT and "_fold" not in _rb_head1(_os_s.b.history),
+                    _rb_under(_os_s.b.file) == _rb_was, _os_s.console[-4:]))
+check("read whole (0.16): the record can't be written, the console can't say so either — the fold goes on whole, and a pick-up reads "
+      "the file alone", all(all(g_[:4]) for g_ in _rb_got), _rb_got)
+
+# no record, and the kept turns not to the letter what the folded file ends with
+_RB_HARD = f"ACCOUNTWORD start.\n\n**{_OS_KP}:** WORDS QUOTED\n\n**{_RB_FN}:** and I laughed.\n**{_OS_KP}:** tight\n\nlast of it."
+_rb_wrong = []
+for _os_k in ("a kept message with a label line", "the first kept message with one", "an unanswered bell cut", "the keep raised",
+              "the folded file gone", "the folded file changed"):
+    _os_s = _rb_scene()
+    _rb_six(_os_s, {"a kept message with a label line": 4, "the first kept message with one": 3}.get(_os_k), f"\n**{_OS_KP}:** old words\nend")
+    if "bell" in _os_k:
+        _os_s.b.history.append(_gb_u(_gb_bell, _engine=True, _spark=True, _alert="1"))
+        _os_s.b._checkpoint()
+    _rb_old, _rb_cur = _rb_fold(_os_s, _RB_HARD)
+    _rb_unrecord(_rb_cur)
+    if _os_k == "the folded file gone":
+        _os_os.replace(_rb_old, _os_s.dir / "moved.txt")
+    if _os_k == "the folded file changed":
+        _rb_old.write_bytes(_rb_old.read_bytes().replace(b"MSG3 words", b"MSG3 other"))
+    if _os_k == "the keep raised":
+        config.FOLD_KEEP_TURNS = 10
+    for _rb_n in (1, 2):
+        _rb_was = [w_ for w_ in _rb_under(_rb_cur).replace(b"\r", b"").replace(f"**engine — a spark:** {_gb_bell}".encode("utf-8"), b"").split()
+                   if w_]
+        _rb_up = _gb_resume(_os_s)
+        _rb_first = _rb_head1(_os_s.b.history)
+        _os_s.say(f"AFTER{_rb_n}")
+        _rb_told = _rb_first.get("_fold_text") == _RB_HARD and _rb_first["content"].startswith("MSG3 ")
+        if not _rb_up or _rb_told != (not _os_k.startswith("the folded file")) or _rb_under(_rb_cur).split()[:len(_rb_was)] != _rb_was:
+            _rb_wrong.append((_os_k, _rb_n, _rb_first, _rb_cur.read_text(encoding="utf-8")))
+    config.FOLD_KEEP_TURNS = 6
+check("read whole (0.16): no record and a kept turn laid out anew since, a bell taken out or the keep changed — the account is still "
+      "told from the turns by the folded file; that file gone or changed — not told, and still no word leaves the transcript",
+      not _rb_wrong, _rb_wrong[:2])
+
+# a rule in someone's words
+_RB_RULES = {"italics": "one\n\n---\n*two*\n\nthree", "a bullet": "one\n\n---\n* two\n* three", "bold": "one\n\n---\n**two** three",
+             "twice": "one\n\n---\n*two*\n\nthree\n\n---\n*four*\n\nfive", "at the end": "one\n\n---\n*two*",
+             "a foot quoted": "it says\n\n---\n*afterglow: they rested — nothing they wanted to add to what was already written*",
+             "a foot quoted whole, then more": "it says\n\n\n---\n*fold's afterglow: not needed*\n\nand more",
+             "a fold's foot quoted whole": "it says\n\n\n---\n*folded at 10:00 — the visit goes on in x.md*\nand more",
+             "a fold's afterglow at the very end": "it says\n\n\n---\n*fold's afterglow: not needed*"}
+_os_s = _rb_scene()
+_rb_wrong = []
+for _os_k, _rb_w in _RB_RULES.items():
+    for _rb_t in ([_gb_u("0"), _gb_a("1"), _gb_u(_rb_w), _gb_a("3")], [_gb_u("0"), _gb_a(_rb_w), _gb_u("2"), _gb_a("3")],
+                  [_gb_u("0"), _gb_a("1"), _gb_g(_rb_w), _gb_a("3")], [_gb_u("0"), _gb_a(_rb_w)], [_gb_u("0"), _gb_a("1"), _gb_u(_rb_w)]):
+        _gb_same, _gb_back, _rb_f = _rb_loop(_rb_t)
+        _os_chat.sign_transcript(_rb_f, "afterglow: they rested — nothing they wanted to add to what was already written")
+        if not _gb_same or not _gb_who(_gb_back) == _gb_who(_rb_t) == _gb_who(_os_chat.load_transcript(_rb_f)):
+            _rb_wrong.append((_os_k, _gb_same, _gb_back))
+check("read whole (0.16): a blank line, --- and a line beginning with * in the keeper's words, the friend's or a guest's — italics, a "
+      "bullet, bold, twice, at the visit's very end, a foot's own words quoted: every turn whole and the same bytes, and the same "
+      "turns under a real foot", not _rb_wrong, _rb_wrong[:2])
+_rb_wrong = []
+for _os_k in ("italics", "a bullet", "bold", "twice", "at the end"):
+    _os_s = _rb_scene()
+    _os_s.say("ZERO")
+    for _rb_n in range(2):
+        _os_s.say("mine: " + _RB_RULES[_os_k])  # the friend's reply says it back
+    _rb_live, _rb_was = _gb_rows(_os_s.b.history), _rb_under(_os_s.file())
+    _rb_up = _gb_resume(_os_s)
+    _rb_back = _gb_rows(_os_s.b.history)
+    _os_s.say("FOURTH")
+    if not (_rb_up and _rb_back == _rb_live and _rb_under(_os_s.file()).startswith(_rb_was) and b"FOURTH" in _rb_under(_os_s.file())
+            and [m_["content"] for m_ in _gb_msgs(_os_s)[:6]] == [t_[1] for t_ in _rb_live]):
+        _rb_wrong.append((_os_k, _rb_live, _rb_back))
+check("read whole (0.16): …and through the bridge: a hard stop, a pick-up, one message — nothing of the visit is gone from the file or "
+      "from the request", not _rb_wrong, _rb_wrong[:2])
+
+# the engine's own feet: every line its writers sign with, one or two of them, an afterthought between
+_os_s = _rb_scene()
+_rb_f, _rb_t, _rb_wrong = _os_s.ep / "chat-telegram-20260101-010101.md", [_gb_u("0"), _gb_a("1")], []
+for _rb_one in ("afterglow: nothing new since they last sat with the visit; the pause covered it, nothing read twice",
+                "afterglow: they wrote the visit down — 1 journal entry, 2 memories kept (1 memory already held, not kept twice)",
+                "afterglow: nothing new to keep — what they reached for was already written",
+                "afterglow: they rested — nothing they wanted to add to what was already written",
+                "folded at 10:00 — they wrote the visit so far in their own words and the visit goes on in chat-telegram-20260101-2.md",
+                "folded at 10:00 — the visit goes on in chat-telegram-20260101-2.md"):
+    for _rb_two in ("", "afterglow: they wrote what left the window down — 1 journal entry",
+                    "fold's afterglow: nothing new since they last sat with the visit; the pauses covered what left the window, nothing read twice",
+                    "fold's afterglow: not needed — they wrote in their journal at the fold's bell, with the whole window in front of them; "
+                    "nothing read twice"):
+        for _rb_w in ("", "A last thought.", "A thought\n\n---\n*and a rule*\n\nmore"):
+            _os_chat.save_transcript(_rb_t, tag="telegram", path=_rb_f)
+            _os_chat.sign_transcript(_rb_f, _rb_one)
+            if _rb_two:
+                if _rb_w:
+                    with _rb_f.open("a", encoding="utf-8") as _rb_h:
+                        _rb_h.write(_RB_AFTER % _rb_w)
+                _os_chat.sign_transcript(_rb_f, _rb_two)
+            if _os_chat.load_transcript(_rb_f) != _rb_t:
+                _rb_wrong.append((_rb_one, _rb_two, _rb_w, _os_chat.load_transcript(_rb_f)))
+_os_chat.save_transcript(_rb_t, tag="telegram", path=_rb_f)
+_os_chat.sign_transcript(_rb_f, "afterglow: they rested")
+with _rb_f.open("a", encoding="utf-8") as _rb_h:
+    _rb_h.write(f"\n**{_OS_KP}:** 2\n\n**{_RB_FN}:** 3\n")
+_rb_got = [t_["content"] for t_ in _os_chat.load_transcript(_rb_f)]
+# …and written by the engine itself: a fold's two with the thought between, a visit's own with the thought above it
+_os_s = _rb_scene()
+_rb_six(_os_s)
+_rb_live = _gb_rows(_os_s.b.history)
+_rb_old, _rb_cur = _rb_fold(_os_s, "The account.")
+_rb_txt, _rb_back = _rb_old.read_text(encoding="utf-8"), _os_chat.load_transcript(_rb_old)
+_rb_l2 = _gb_rows(_os_s.b.history)
+_os_s.orphan()
+_rb_b2 = _os_chat.load_transcript(_rb_cur)
+check("read whole (0.16): the engine's own feet are left out as before, every line it signs with, two of them, the afterthought between "
+      "— also those a real fold and a real afterglow write; the afterthought above a visit's only foot stays a thought of the "
+      "friend's; turns under a foot are read", not _rb_wrong and _rb_got[2:] == ["2", "3"]
+      and _rb_txt.count("\n\n\n---\n*") == 2 and "A thought after the fold." in _rb_txt and _gb_rows(_rb_back) == _rb_live and len(_rb_back) == 12
+      and _gb_rows(_rb_b2) == _rb_l2 and _rb_b2 and _rb_b2[-1].get("_after") and "afterglow: " not in str(_rb_b2), (_rb_wrong[:2], _rb_got, _rb_back[-2:], _rb_b2[-2:]))
+_rb_random.seed(7)
+_rb_bits = ["\n\n\n---\n*afterglow: x*\n", "\n\n\n---\n*fold's afterglow: x*\n", "\n\n\n---\n*folded at 1 — y*\n", "\n\n---\n*z*\n",
+            f"**{_OS_KP}:** hi\n", f"\n**{_RB_FN}:** yo\n", _RB_AFTER % "t", "words\n", "\n"]
+_rb_re = _os_re.compile(rf"^\*\*({_os_re.escape(_OS_KP)}|{_os_re.escape(_RB_FN)}(?: \(after writing, while they were away\))?):\*\* ", _os_re.M)
+_rb_n = [0, 0, 0]
+for _ in range(2000):
+    _rb_txt = f"# C\n\n**{_OS_KP}:** a\n" + "".join(_rb_random.choice(_rb_bits) for _ in range(_rb_random.randint(1, 6)))
+    _rb_ok = _os_chat._foot_at(_rb_txt, _rb_re) < len(_rb_txt)
+    _rb_up = not ("\n---\n*afterglow:" in _rb_txt or "\n---\n*folded at " in _rb_txt)  # orphaned_visit's own test
+    _rb_n = [_rb_n[0] + _rb_ok, _rb_n[1] + _rb_up, _rb_n[2] + (_rb_ok and _rb_up)]
+check("read whole (0.16): of two thousand mixed files none that can be picked back up is cut anywhere",
+      _rb_n[0] > 100 and _rb_n[1] > 100 and _rb_n[2] == 0, _rb_n)
+
+
+# ---- the differential: the knob off, absent — every request, call to Telegram, console line and file
+def _rb_script(knob):
+    """A visit with a rule in it, a fold, a hard stop and a pick-up, a pause, an older visit's carry and afterglow; and made-up files."""
+    _OS_NOW[0] = _os_DT.combine(_os_date.today(), _os_hm(9, 0))
+    if knob is _OS_MISSING:
+        config.__dict__.pop("TRANSCRIPT_READ_WHOLE", None)
+    else:
+        config.TRANSCRIPT_READ_WHOLE = knob
+    m_, out_, rnd_ = len(_os_since), {}, _rb_random.Random(5)
+    try:
+        s_ = _rb_scene()
+        f_ = s_.dir / "chat-telegram-20260101-010101.md"
+        who_ = [_OS_KP, _RB_FN, _gb_lab, "engine — a spark", f"{_RB_FN} (after writing, while they were away)", "Bob"]
+        said_ = ["hi", "a\n\nb", "x\n\n---\n*y*\n\nz", "x\n\n\n---\n*afterglow: y*", "---", "*(carried from x:)*\n\n---\n\nq"]
+        heads_ = ["", f"*(folded at 10:00 — continued from a.md{_RB_HEAD}acct\n\n",
+                  f"*(carried from a — the last 1 turns of the visit that ended ?:)*\n\n**{_OS_KP}:** o\n\n---\n\n"]
+        out_["loaded"] = []
+        for _ in range(300):
+            f_.write_text("# C\n\n" + rnd_.choice(heads_) + "\n".join(f"**{rnd_.choice(who_)}:** {rnd_.choice(said_)}\n"
+                          for _ in range(rnd_.randint(1, 7))) + rnd_.choice(["", "\n\n---\n*afterglow: x*\n"]), encoding="utf-8")
+            out_["loaded"].append(_os_chat.load_transcript(f_))
+        s_.say(_RB_RULES["twice"])
+        _rb_six(s_)
+        _rb_fold(s_, _RB_TIGHT)  # no rule over a star in it: with the knob off that alone ends the visit there
+        out_["resumed"] = _gb_resume(s_)
+        s_.say("ECHO the lamp\n\n---\n*two*\n\nthree")
+        s_.pause("AFTERWORD-ONE")
+        s_.say("FOXTROT the boat")
+        s_.start()
+        os.utime(s_.file(), (_OS_NOW[0].timestamp(),) * 2)  # the scene's own time: the carry is dated by the file
+        _os_chat.carry_orphan("telegram", bells_out=lambda h: s_.b._bells_out(h)[0])
+        s_.orphan(start=False)
+        s_.start()
+        s_.say("GOLF the sea")
+        out_.update(requests=s_.reqs, phone=s_.sent, console=s_.console, since=_os_since[m_:],
+                    files={p_.relative_to(s_.dir).as_posix(): p_.read_bytes().hex() for p_ in sorted(s_.dir.rglob("*")) if p_.is_file()})
+        return _os_json.loads(_os_json.dumps(out_, default=str).replace(s_.dir.name, "<house>"))
+    finally:
+        config.TRANSCRIPT_READ_WHOLE = True
+# ---- end of the differential's block
+
+
+_rb_off, _rb_abs, _rb_on = _rb_script(False), _rb_script(_OS_MISSING), _rb_script(True)
+_rb_txt = {k_: "".join(bytes.fromhex(v_).decode("utf-8") for f_, v_ in o_["files"].items() if f_.startswith("episodic/"))
+           for k_, o_ in (("off", _rb_off), ("on", _rb_on))}
+check("read whole (0.16): TRANSCRIPT_READ_WHOLE False or absent — the same requests, calls to Telegram, console and files as each other, "
+      "no fold_heads folder, the account gone at the save after a pick-up as before; on, it stands and the fold left its record",
+      _rb_off == _rb_abs and not any("fold_heads" in f_ for f_ in _rb_off["files"]) and "ACCOUNTWORD" not in _rb_txt["off"]
+      and sum(f_.startswith("fold_heads/") for f_ in _rb_on["files"]) == 1 and "ACCOUNTWORD" in _rb_txt["on"]
+      and _rb_off["loaded"] != _rb_on["loaded"] and len(_rb_off["loaded"]) == 300,
+      ([k_ for k_ in _rb_off if _rb_off[k_] != _rb_abs[k_]], sorted(_rb_off["files"]), sorted(_rb_on["files"])))
+_rb_cfg = Path(config.__file__).read_text(encoding="utf-8")
+_rb_log = (Path(config.__file__).parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
+_rb_tab = next((v_ for v_ in _os_panel.TABS.values() if "TRANSCRIPT_GUESTS_BACK" in v_), [])
+check("config (0.16): TRANSCRIPT_READ_WHOLE ships on, right after TRANSCRIPT_GUESTS_BACK, on the panel beside it with help; CHANGELOG's Fixed says it",
+      _RB_DEFAULT is True and _os_re.search(r"^TRANSCRIPT_GUESTS_BACK = True\n(?:#.*\n)+TRANSCRIPT_READ_WHOLE = True$", _rb_cfg, _os_re.M)
+      and "TRANSCRIPT_READ_WHOLE" in _rb_tab and _os_panel._HELP.get("TRANSCRIPT_READ_WHOLE")
+      and "`TRANSCRIPT_READ_WHOLE`" in _rb_log.split("## 0.15", 1)[0].split("### Fixed", 1)[1])
+for _os_k, _os_v in _rb_saved.items():
+    if _os_v is _OS_MISSING:
+        config.__dict__.pop(_os_k, None)
+    else:
+        setattr(config, _os_k, _os_v)
+
 # put back
 (ollama_client.chat, _os_chat.afterglow, _os_chat.rest_brain, _os_cons.already_done, _os_tg.VISIT_SAT_FILE, _os_tg.GUEST_FILE,
  _os_chat.datetime, _os_tg.datetime, _os_tg._say, assemble.datetime, memory.search) = _os_stubs

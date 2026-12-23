@@ -1275,6 +1275,15 @@ tagged on its own: the first tag after the rename is v0.13.)
   ("Dana (a guest, …)", "a guest (…)"). The follow-ups of the friend's own door to the world ("engine — the door") are
   read back as the engine's the same way, and a bell a guest pasted is never taken for the alert desk's. The
   transcripts themselves are written as before. Both bridges; the parlor reads no visit back. Off or absent: as before.
+- **A visit picked back up after a hard stop could lose words from its transcript** (`TRANSCRIPT_READ_WHOLE`, on), in two
+  ways. A visit that goes on after a fold begins with the friend's own account of the visit so far; the reader didn't
+  bring that account back, so the next save wrote the file without it. And the reader took the first blank line, `---`
+  and line beginning with `*` for the engine's signature, though ordinary markdown in anyone's message looks the same:
+  everything after it was gone at the next save. Now the account is read back and written again at every save, and only
+  the engine's own signatures at a file's end are left out. Each fold also leaves
+  `memory/fold_heads/<the new transcript>.json`, so the friend's prompt has the account again after a pick-up, word for
+  word; a fold made before this has no such record, and there the file keeps the account while the prompt goes without
+  it, as before. Accounts and words already erased this way are not recovered. Off or absent: as before, no such folder.
 
 ## 0.15 — 2026-10-24 → 2026-11-11
 

@@ -12,9 +12,11 @@ friend's past at the next consolidation (engine/consolidate.py).
 from __future__ import annotations
 
 import json
+import os
 
 import sys
 from datetime import date, datetime, timedelta
+from os.path import commonprefix
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -310,6 +312,152 @@ def _guest_room(path: Path) -> str:
                  if path.name.startswith(f"chat-{tag}-")), "in the parlor")
 
 
+# TRANSCRIPT_READ_WHOLE: what the engine itself puts around a transcript's turns, as its writers lay it out.
+# A foot (sign_transcript, afterglow, _quiet_turn, fold_history): the file's last turn ends its line, then
+# "\n\n---\n*line*\n" — two blank lines above the rule, always.
+_FOOT = re.compile(r"\n\n\n---\n\*(afterglow: |folded at |fold's afterglow: )[^\n]*\*(?=\n)")
+_CARRIED_HEAD = re.compile(r"[^\n]*\n\n(?=\*\(carried from [^\n]*:\)\*\n)")
+_CARRIED_END = re.compile(r"\n\n---\n\n(?=\*\*[^\n]{1,200}?:\*\* |\*\(folded at )")
+_FOLD_HEAD = re.compile(r"[^\n]*\n+\*\(folded at ([^\n]*?)(?: — continued from ([^\n]*?))?; the visit so far, in their words:\)\*\n\n")
+_NO_ACCOUNT = "(they did not write the visit down before the fold)"  # save_transcript's, where the friend wrote none
+
+
+def read_whole_on() -> bool:
+    return getattr(config, "TRANSCRIPT_READ_WHOLE", False) is True
+
+
+def _foot_at(text: str, who_re) -> int:
+    """Where the engine's feet begin: the run of them that ends the file, nothing between two but an afterthought. A foot's
+    words anywhere else are someone's own. "fold's afterglow" only ever stands under a fold's foot — so a file orphaned_visit
+    hands back (no line of it begins a foot of the other two) is never cut at all. len(text): no foot."""
+    first = cut = len(text)
+    after = f"{friend_name()} (after writing, while they were away)"
+    for m in reversed(list(_FOOT.finditer(text))):
+        between = text[m.end():cut].strip()
+        if between:
+            said = who_re.match(between)
+            if not said or said.group(1) != after or who_re.search(between, said.end()):
+                break
+        cut = m.start()
+        if m.group(1) != "fold's afterglow: ":
+            first = cut
+    return first
+
+
+def _kept_from(body: str, starts: list[int], old: Path, who_re) -> int | None:
+    """Which of `starts` (labels in a continuing file) opens its first turn: a fold keeps the last turns whole, so the folded
+    file ends with the very text that begins there. None when that file can't say."""
+    try:
+        text = old.read_text(encoding="utf-8", errors="replace")
+    except (OSError, ValueError):
+        return None
+    text = text[:_foot_at(text, who_re)].rstrip("\n") + "\n"
+    c = _CARRIED_END.search(text) if _CARRIED_HEAD.match(text) else None
+    if c:  # a fold keeps carried turns as this visit's own: no rule under them in the new file
+        text = text[:c.start()] + "\n\n" + text[c.end():]
+    marks = list(who_re.finditer(text))
+    ends = {x.start(): y.start() for x, y in zip(marks, marks[1:])}
+    marks = [x for x in marks if text.endswith("\n\n", 0, x.start())]  # the writer's: a label right under a line is words
+    now = max(1, int(getattr(config, "FOLD_KEEP_TURNS", 6) or 0))
+    for x in marks[:max(0, len(marks) - min(now, 6) + 1)]:
+        tail = text[x.start():]
+        for p in starts:
+            if body.startswith(tail, p):
+                return p
+    # a kept turn isn't as it was (a save after a pick-up laid it out anew, an unanswered bell was cut): the turn fold_history
+    # would have opened with — the keep as it is now, else as it ships — found where the most after it agrees
+    vis = [x for x in marks if "(after writing" not in x.group(1)
+           and (x.group(1) == EYES_LABEL or not x.group(1).startswith("engine — "))]
+    for keep in dict.fromkeys((now, 6)):
+        k = len(vis) - keep
+        while k > 0 and vis[k].group(1) == friend_name():
+            k -= 1
+        if k < 0:
+            continue
+        tail = text[vis[k].start():]
+        turn = text[vis[k].start():ends.get(vis[k].start(), len(text))].rstrip()
+        at = [p for p in starts if body.startswith(turn, p)]
+        if at:
+            return max(at, key=lambda p: len(commonprefix((tail, body[p:]))))
+    return None
+
+
+def _fold_record(f: Path) -> Path:
+    """Where the head of the visit that goes on in this transcript is kept: one file each, never written for another."""
+    return config.MEMORY_DIR / "fold_heads" / f"{f.name}.json"
+
+
+FOLD_KEYS = ("_fold_when", "_fold_from", "_fold_text", "_fold")
+
+
+def _keep_fold_head(first: dict, f: Path) -> None:
+    """TRANSCRIPT_READ_WHOLE, at a fold: what the first turn of the visit that goes on carries — the file's head, and the
+    block the friend's prompt shows — so a pick-up has them word for word. Never raises: no record, and the file alone is
+    read."""
+    if not read_whole_on():
+        return
+    try:
+        rec = _fold_record(f)
+        rec.parent.mkdir(parents=True, exist_ok=True)
+        tmp = rec.with_name(rec.name + ".tmp")
+        tmp.write_bytes(json.dumps({"file": f.name, **{k: first[k] for k in FOLD_KEYS}}, ensure_ascii=False).encode("utf-8"))
+        os.replace(tmp, rec)
+    except Exception as e:  # noqa: BLE001
+        try:
+            print(f"   (the fold's head wasn't kept beside the transcript: {type(e).__name__}: {e})", flush=True)
+        except Exception:  # noqa: BLE001 — a console that can't say it: the fold goes on all the same
+            pass
+
+
+def _fold_kept(body: str, m, who_re, f: Path) -> tuple[int, dict] | None:
+    """The record of this file's fold, when the file's head (m) and the account under it are the recorded ones, to the letter,
+    and a turn begins right after: (where that turn begins, the first turn's keys). None: no record, or not this text's."""
+    try:
+        rec = json.loads(_fold_record(f).read_bytes().decode("utf-8"))
+        keys = {k: rec[k] for k in FOLD_KEYS}
+        if rec["file"] != f.name or not all(isinstance(v, str) for v in keys.values()):
+            return None
+        if (keys["_fold_when"], keys["_fold_from"]) != (m.group(1), m.group(2) or ""):
+            return None
+        acct = (keys["_fold_text"] or _NO_ACCOUNT).replace("\r\n", "\n").replace("\r", "\n") + "\n\n"  # as a file is read
+        at = m.end() + len(acct)
+        return (at, keys) if body.startswith(acct, m.end()) and who_re.match(body, at) else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _read_whole(text: str, who_re, path: Path) -> tuple[str, dict]:
+    """TRANSCRIPT_READ_WHOLE: the visit's own turns in a transcript, and the keys save_transcript writes a fold's head from
+    ({} — no fold). The friend's account runs to the first turn: the fold's own record says where, and brings back the block
+    their prompt showed. A fold without one: where a line of the account looks like a speaker's label, the folded file says
+    which is the turn; if that can't be told, the first label after a blank line (failing one, the first label)."""
+    body = text[:_foot_at(text, who_re)]
+    m = _CARRIED_HEAD.match(body)
+    end = _CARRIED_END.search(body, m.end()) if m else None
+    if end:  # the carried head: the last visit's turns, not this one's
+        body = body[:m.end()] + body[end.end():]
+    m = _FOLD_HEAD.match(body)
+    if not m:
+        return body, {}
+    kept = _fold_kept(body, m, who_re, path)
+    if kept:
+        return body[kept[0]:], kept[1]
+    marks = [x.start() for x in who_re.finditer(body, m.end()) if x.start() > m.end()]
+    starts = [p for p in marks if body.endswith("\n\n", 0, p)] or marks
+    if not starts:
+        return body, {}
+    when, src = m.group(1), m.group(2) or ""
+    at = None
+    if src:
+        try:
+            at = _kept_from(body, starts, path.with_name(src), who_re)
+        except ValueError:  # not a file's name
+            pass
+    at = starts[0] if at is None else at
+    acct = body[m.end():at - (2 if body.endswith("\n\n", 0, at) else 1)]
+    return body[at:], {"_fold_when": when, "_fold_text": "" if acct == _NO_ACCOUNT else acct, "_fold_from": src}
+
+
 def load_transcript(path: Path) -> list[dict]:
     """A transcript file back into history — the keeper's turns and theirs, in order;
     the afterglow's foot (---) and its afterthought left out. For a visit
@@ -318,8 +466,9 @@ def load_transcript(path: Path) -> list[dict]:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
-    body = text.split("\n\n---\n*", 1)[0]
-    ci = body.find("\n*(carried from ")
+    whole = read_whole_on()  # _read_whole, below, once the labels are known
+    body = text if whole else text.split("\n\n---\n*", 1)[0]
+    ci = -1 if whole else body.find("\n*(carried from ")
     if ci >= 0:  # the carried head: the last visit's turns, which were that visit's — not this one's
         ce = body.find("\n---\n", ci)
         if ce >= 0:
@@ -335,6 +484,9 @@ def load_transcript(path: Path) -> list[dict]:
     if back:  # a guest's turns and the world door's follow-ups, read back as what they were — last, so no label above changes
         end = r"):\*\* "
         who_re = re.compile(who_re.pattern[:-len(end)] + "|engine — the door|" + _guest_labels() + end, re.M)
+    fold: dict = {}
+    if whole:
+        body, fold = _read_whole(text, who_re, path)
     turns: list[dict] = []
     marks = list(who_re.finditer(body))
     for i, m in enumerate(marks):
@@ -370,6 +522,8 @@ def load_transcript(path: Path) -> list[dict]:
             turns.append({"role": "assistant", "content": content, "_engine": True, "_after": True})
         else:
             turns.append({"role": "assistant", "content": ollama_client.trim_word_loop(content)[0]})
+    if fold and turns:  # the first turn carries the fold's head, as fold_history left it: the next save writes it again
+        turns[0].update(fold)
     if getattr(config, "ALERTS_ON", False):
         _alert_marks_back(turns)
     return turns
@@ -1202,6 +1356,7 @@ def fold_history(history: list[dict], account: str, when: str, tag: str = "",
         except OSError:
             pass
         save_transcript(new, tag=tag, path=new_path)
+        _keep_fold_head(first, new_path)
     line = (f"fold: their account of the visit so far, {len(acct):,} characters" if acct
             else "fold: they did not write the visit down before the fold — the transcript keeps it, the window does not")
     line += f"; the last {keep} turns stay whole" + (f"; the visit goes on in {new_path.name}" if new_path else "")

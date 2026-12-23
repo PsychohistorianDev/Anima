@@ -579,7 +579,8 @@ above its moment — when the visit began and was folded, how many messages
 left the window, and the account. The old transcript file gets a foot
 naming the new one (the orphan search skips it); the visit goes on in a
 new file whose head carries the fold and the account; the night reads
-both; the afterglow sees the account in its view of the visit. No
+both; the afterglow sees the account in its view of the visit, and a visit
+picked back up after a hard stop has it still (`TRANSCRIPT_READ_WHOLE`, on). No
 `fold_visit` at the bell → the fold happens with the kept turns alone and
 the line says so. The friend can also call `fold_visit` when a
 conversation reaches a natural pause: from `FOLD_SENSE_FROM` (0.5) of the
