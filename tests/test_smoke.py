@@ -42144,6 +42144,11 @@ class _StWorld:
         assert d, f"no button {label!r} in {self.ph.msgs[-3:]}"
         self.press(d)
 
+    def place(self):
+        """The menu's button for a place not there yet; a course with none asks without a menu."""
+        if ["New place"] in self.labels():
+            self.btn("New place")
+
     def store(self, tmp):
         try:
             return _st_json.loads((tmp / "memory/study.json").read_text(encoding="utf-8"))
@@ -42356,7 +42361,7 @@ def _st_sit(w, *pieces, module="Module 1", words="Off you go."):
     if module in [lb for row in w.labels() for lb in row]:
         w.btn(module)
     else:
-        w.btn("Another place")
+        w.place()
         w.say(module)
     for p in pieces:
         w.say(p)
@@ -42522,12 +42527,10 @@ def _st_day_part(c, tmp, config, tg, w, console):
     (tmp / "study/inbox/box.txt").write_bytes(("From the box\n" + _ST_MARK[3] + " waits in the folder.\n").encode())
     (tmp / "study/inbox/notes.pdf").write_bytes(b"%PDF")
     w.btn("Start a sitting")
-    c.ok("where in the course", w.last() == "Where are you in Bread?" and w.labels() == [["Another place"]], ph.msgs[-1])
-    w.btn("Another place")
-    c.ok("name it", w.last() == "Name it as the course does — the module, e.g. \"Module 1\".")
+    c.ok("a course with no module yet: asked at once, exact", w.last() == _ST_WHERE_FIRST and w.labels() == [], ph.msgs[-1])
     n = len(ph.msgs)
     w.say("Module 1")
-    c.ok("the folder's files first, then the pieces asked for", ph.texts(n) == ["Taken from the study folder: 1 file.",
+    c.ok("the folder's files first, then the pieces asked for", ph.texts(n) == ["New place: Module 1.", "Taken from the study folder: 1 file.",
          "That file is not text the house can read (notes.pdf) — paste it instead.",
          "Send the pieces: paste them or send files. Each message is one piece; its first line may be its title. 1 in so far." + _ST_ME_LINE]
          and w.labels() == [["That's all", "Cancel"]], ph.texts(n))
@@ -42659,7 +42662,7 @@ def _st_day_part(c, tmp, config, tg, w, console):
     c.ok("the progress line: sittings, time, days in a row", w.last() == "The study — Baking Basics › Bread.\ncourse 1 of 16 · 2 "
          "sittings · 1 h 2 min in this certificate · 2 days in a row", w.last())
     w.btn("Start a sitting")
-    c.ok("the modules there, the newest first", w.labels() == [["Module 2"], ["Module 1"], ["Another place"]], w.labels())
+    c.ok("the modules there, the newest first", w.labels() == [["Module 2"], ["Module 1"], ["New place"]], w.labels())
     w.btn("Module 1")
     w.say("Folding\nLayers folded on layers make a crumb. " + _ST_MARK[4])
     _st_brain("Good evening, scholar.")
@@ -42773,7 +42776,7 @@ def _st_roads(c, tmp, config, tg, w, console):
     study.set_total(cert, 0)
     w.say("/study")
     w.btn("Start a sitting")
-    w.btn("Another place")
+    w.place()
     w.say("Module 1")
     w.say(_ST_P1)
     w.say("/study")
@@ -42792,7 +42795,7 @@ def _st_roads(c, tmp, config, tg, w, console):
     w.btn("Cancel")
     w.say("/study")
     w.btn("Start a sitting")
-    w.btn("Another place")
+    w.place()
     w.say("Module 2")
     w.btn("That's all")
     c.ok("That's all with none", w.last() == "No pieces yet. Start without any?" and w.labels() == [["Yes, start", "Keep sending"]], w.last())
@@ -42966,11 +42969,11 @@ def _st_corners(c, tmp, config, tg, w, console):
     w.btn("New")
     w.btn("A course")
     w.btn("On its own")
-    _ST_CLOCK[0] += 181
+    _ST_CLOCK[0] += 601
     _st_brain("Hello you.")
     q = len(_ST_REQS)
     w.say("hi love")
-    c.ok("a name not given for three minutes: the keeper's words are the friend's again", len(_ST_REQS) == q + 1 and not study.every_course())
+    c.ok("a name not given for ten minutes: the keeper's words are the friend's again", len(_ST_REQS) == q + 1 and not study.every_course())
     w.btn("On its own")
     w.photo()
     c.ok("a picture for a name", w.last() == "A name is typed — that was not taken.")
@@ -42985,7 +42988,7 @@ def _st_corners(c, tmp, config, tg, w, console):
     study_phone.call_live = was
     # taking pieces: a restart, an edit, a caption, a late one, a voice note
     w.press("st:start")
-    w.btn("Another place")
+    w.place()
     w.say("Module 1")
     w.restart()
     c.ok("a restart while pieces come: said", study_phone.restore_line() == "the study is still taking pieces for Cakes › Module 1, 0 in so far — "
@@ -43366,10 +43369,10 @@ def _st_review(c, tmp, config, tg, w, console):
         w.say("/study")
         w.press(step)
     asked()
-    _ST_CLOCK[0] += 179
+    _ST_CLOCK[0] += 599
     n = len(study.certificates())
     w.say("In time")
-    c.ok("a name within three minutes", len(study.certificates()) == n + 1)
+    c.ok("a name within ten minutes", len(study.certificates()) == n + 1)
     for what, fn in (("a spark of the friend's", lambda: w.quiet(lambda: w.b.turn("[engine: a spark]", spark=True))), ("the wake's word on the phone", lambda: w.b.notice("(a letter)")),
                      ("a turn of the friend's with nothing said", lambda: (_st_brain(_ST_REST), w.quiet(lambda: study_phone._turn(w.b, "[engine: x]", {"_study": "x"}, "x")))),
                      ("a wake with nothing said", lambda: (tmp / "memory/episodic/auto-20310527-1201.md").write_text("x")), ("a restart", w.restart)):
@@ -43479,8 +43482,9 @@ def _st_faults(c, tmp, config, tg, w, console):
          want)
     config.STUDY_ON = True
     _st_shelf(w)
+    _ST_CLOCK[0] += 200  # past STUDY_NUDGE_S: the shelf was not open a moment ago
     entries = ["me_apart", "stash_view", "keeper_marks", "after_turn", "close_for_visit", "command", "me", "part_check", "callback", "take", "fold_before",
-               "fold_after", "blocks_other", "holds", "part_left", "tick", "restore_line", "attached_kept"]
+               "fold_after", "blocks_other", "holds", "part_left", "tick", "restore_line", "attached_kept", "passed_on", "elsewhere"]
     src = Path(tg.__file__).read_text(encoding="utf-8")
     c.ok("every road of the bridge into the study is one of these", sorted(set(_st_re.findall(r'_study\((?:self|None), "(\w+)"', src))) == sorted(entries) and
          len(_st_re.findall(r"import study\b|import study_phone\b", src)) == 1, set(_st_re.findall(r'_study\((?:self|None), "(\w+)"', src)) ^ set(entries))
@@ -43956,7 +43960,7 @@ def _st_taking(w):
     """Pieces being taken for Module 1 of the shelf's one course."""
     _st_shelf(w)
     w.btn("Start a sitting")
-    w.btn("Another place")
+    w.place()
     w.say("Module 1")
 
 
@@ -44763,7 +44767,7 @@ def _st_study_day(pictures):
             line = "Loaves are baked in many small batches."
             _st_shelf(w)
             w.btn("Start a sitting")
-            w.btn("Another place")
+            w.place()
             w.say("Module 1")
             w.say("Intro\n" + line)
             w.photo(caption="a slide")
@@ -44803,6 +44807,299 @@ def _st_study_day(pictures):
             text = text.replace(h, "<house>")
         return _st_json.loads(_st_re.sub(r'\\"(_said_at|_t)\\": [\d.]+', "", text))
 # ---- end of the pictures' block
+
+
+# ---- the first start: a name typed with no button pressed; a message that goes to the friend is never silent; the study's log
+_ST_WHERE_FIRST = "Where are you in Bread? Name it as the course does — the module, e.g. \"Module 1\"."
+_ST_WHERE_NEXT = "Where are you in Bread? Press one — or New place to name another."
+_ST_WENT = "(that went to them as an ordinary message — the study is not waiting for anything. To begin: /study, then Start a sitting.)"
+_ST_BY_BUTTON = "(that went to them as an ordinary message — to name a new place, press New place first.)"
+_ST_STOPPED = "(the study had stopped waiting for that name — it went to them as an ordinary message. /study to go on.)"
+
+
+def _st_firststart(c, tmp, config, tg, w, console):
+    import portfolio
+    import practice
+    import study
+    ph, logf = w.ph, tmp / "memory/study_phone.log"
+    log = lambda: [_st_json.loads(x) for x in logf.read_text(encoding="utf-8").splitlines()]
+
+    def since(fn):
+        _ST_CLOCK[0] += 1  # time goes on between two messages: what is said hangs on an answer having come since
+        return _st_since(w, fn)
+    names = lambda: [m["name"] for m in study.modules(study.opened()[1])]
+    newcert = lambda: (w.say("/study"), w.press("st:newcert"))
+
+    def ask():
+        w.say("/study")
+        w.btn("Start a sitting")
+        w.btn("New place")
+    # the first evening, through the poll, the bridge's rounds running between the messages
+    queue, api = [], w.b.api
+    w.b.api = lambda method, patience=30, **p: [queue.pop(0)] if method == "getUpdates" and queue else api(method, patience, **p)
+    rounds = lambda s: [(_ST_CLOCK.__setitem__(0, _ST_CLOCK[0] + 5), w.quiet(w.b.poll_once)) for _ in range(s // 5)]
+
+    def polled(**m):
+        w.upd += 1
+        w.mid += 1
+        queue.append({"update_id": w.upd, "message": dict({"message_id": w.mid, "chat": {"id": 777}, "date": int(_ST_CLOCK[0])}, **m)})
+        w.quiet(w.b.poll_once)
+
+    def pressed(label):
+        w.upd += 1
+        queue.append({"update_id": w.upd, "callback_query": {"id": "c", "data": ph.data(label), "message": {"message_id": ph.mid, "chat": {"id": 777}}}})
+        w.quiet(w.b.poll_once)
+    _st_brain("Hello there.")
+    polled(text="hello")
+    rounds(80)
+    for step in ("/study", ("New",), ("A certificate",), "Baking Basics", "16", ("New",), ("A course",), ("In Baking",), "Bread"):
+        pressed(step[0]) if isinstance(step, tuple) else polled(text=step)
+        rounds(10)
+    rounds(20)
+    pressed("Start a sitting")
+    c.ok("Start on a new course asks for the name, no menu, exact", w.last() == _ST_WHERE_FIRST and w.labels() == [], w.last())
+    rounds(40)
+    q = len(_ST_REQS)
+    polled(text="Module 1")
+    c.ok("the name typed, 40 s later: taken, nothing to the friend", len(_ST_REQS) == q and study.load()["taking"].get("module") == study.modules(study.opened()[1])[0]["id"]
+         and w.last().startswith("Send the pieces: "), ph.texts()[-3:])
+    rounds(15)
+    w.files["t1"] = b"Welcome\nSECRET-WORDS of the lesson."
+    polled(document={"file_id": "t1", "file_name": "lesson 1.txt"})
+    c.ok("then a .txt is a piece", len(_ST_REQS) == q and len(study.load()["taking"]["pieces"]) == 1)
+    w.b.api = api
+    _st_brain("Off you go.")
+    w.btn("That's all")
+    _st_brain(_ST_REST)
+    w.press("st:stop")
+    # a course with modules
+    w.say("/study")
+    w.btn("Start a sitting")
+    c.ok("the menu, exact", w.last() == _ST_WHERE_NEXT and w.labels() == [["Module 1"], ["New place"]], w.last())
+    for text in ("yes", "be right back", "Module 2"):
+        w.say("/study")
+        w.btn("Start a sitting")
+        _st_brain("Mm.", "Mm, mm.")
+        said, got = since(lambda: w.say(text))
+        c.ok(f"beside the menu {text!r} is the friend's; then said, exact, once", len(got) == 1 and said == ["Mm.", _ST_BY_BUTTON] and names() == ["Module 1"] and
+             study.load()["ask"] == {} and since(lambda: w.say("and?"))[0] == ["Mm, mm."], said)
+    ask()
+    c.ok("New place asks, exact", w.last() == "Name it as the course does — the module, e.g. \"Module 1\".")
+    w.say("/xyzzy")
+    c.ok("…a /word is no name, and it is asked still", w.last() == "(not a command — nothing was sent to them)" and study.load()["ask"].get("step") == "module")
+    _ST_CLOCK[0] += 599
+    said, got = since(lambda: w.say("Module 2"))
+    c.ok("a name taken is said before the panel, exact", got == [] and said[0] == "New place: Module 2." and said[1].startswith("Send the pieces") and
+         names() == ["Module 1", "Module 2"], said)
+    w.btn("Cancel")
+    ask()
+    said, _ = since(lambda: w.say("module 2"))
+    c.ok("…a name there already: not called new", said[0] == "That one is on the shelf already — opened it." and names() == ["Module 1", "Module 2"], said)
+    w.btn("Cancel")
+    ask()
+    w.press("st:shelf")
+    _st_brain("Mm?")
+    c.ok("another button of the study's: the question is let go", len(since(lambda: w.say("Module 9"))[1]) == 1 and len(names()) == 2)
+    # the other roads: their buttons, their prompts, the keeper's replies
+    config.PRACTICE_ON = config.PORTFOLIO_ON = True
+    w.b.api = lambda m, patience=30, **k: api(m, patience, **{x: y for x, y in k.items() if "force_reply" not in str(y)})  # the stand-in phone knows no such keyboard
+    for lb, cmd, keep, call, takes in (("the practice log", "/practice", "pr:", "practice_callback", "practice_take"), ("the book", "/trade", "tr:", "trade_callback", "trade_take")):
+        ask()
+        w.say(cmd)
+        shown = [d for row in ph.msgs[-1]["buttons"] for _, d in row if d.startswith(keep)]
+        c.ok(f"{lb}: {cmd} goes its own road with a question open", bool(shown) and study.load()["ask"].get("step") == "module", ph.texts()[-2:])
+        _st_brain("Twelve?")
+        said, got = since(lambda: w.say("12"))
+        c.ok("…a plain number after it is no module: the friend's, and said", len(got) == 1 and said == ["Twelve?", _ST_STOPPED] and len(names()) == 2, said)
+        ask()
+        took = []
+        with _st_puts() as put:  # a button says what it says by api: nothing the question counts
+            put(w.b, call, lambda cq: took.append(cq["data"]))
+            w.press(shown[0])
+        _st_brain("Twelve again?")
+        said, got = since(lambda: w.say("12"))
+        c.ok(f"{lb}'s button: the question is let go", took == [shown[0]] and len(got) == 1 and said[-1] == _ST_STOPPED and len(names()) == 2, said)
+        ask()
+        took = []
+        with _st_puts() as put:
+            put(w.b, takes, lambda msg, text, *a: bool(took.append(text)) or bool(msg.get("reply_to_message")))
+            _, got = since(lambda: w.say("12", reply_to_message={"message_id": 1234}))
+        c.ok("…a reply reaches it, with the question just asked", took == ["12"] and got == [] and len(names()) == 2, took)
+    ask()
+    w.say("/practice")
+    w.btn("⚖️ Weight")
+    said, got = since(lambda: w.say("82", reply_to_message={"message_id": ph.msgs[-1]["id"]}))
+    c.ok("the practice log's own question, answered as it asks, study open: the log's", got == [] and names() == ["Module 1", "Module 2"] and "82" in " ".join(said), said)
+    config.PRACTICE_ON = config.PORTFOLIO_ON = False
+    w.b.api = api
+    for lb, extra in (("a reply to another message", {"reply_to_message": {"message_id": 5}}), ("a message passed on", {"forward_origin": {"type": "user"}, "forward_date": 1})):
+        for step, press in (("module", ask), ("certificate", newcert)):
+            press()
+            _st_brain("I see.")
+            n = len(study.certificates())
+            said, got = since(lambda: w.say("Module 5", **extra))
+            c.ok(f"{lb} is no {step}'s name: the friend's, and said", len(got) == 1 and said == ["I see.", _ST_STOPPED] and len(names()) == 2 and len(study.certificates()) == n, said)
+    counts = lambda: (len(names()), len(study.certificates()), study.certificates()[0]["total"])
+    for i, (step, press) in enumerate((("module", ask), ("certificate", newcert), ("total", lambda: (w.say("/study"), w.press(f"st:total:{study.certificates()[0]['id']}"))))):
+        press()
+        word, mid = "7" if step == "total" else f"Replied {i}", ph.msgs[-1]["id"]
+        said, got = since(lambda: w.say(word, reply_to_message={"message_id": mid}))
+        c.ok(f"a reply to the study's own question ({step}) is its answer", got == [] and (names()[-1] == word if step == "module" else study.certificates()[-1]["name"] == word
+             if step == "certificate" else study.certificates()[0]["total"] == 7), said)
+        if step == "module":
+            w.btn("Cancel")
+        if step == "certificate":  # the number is asked behind it, by its own message
+            said, got = since(lambda: w.say("3", reply_to_message={"message_id": ph.msgs[-1]["id"]}))
+            c.ok("…and the number asked right after it", got == [] and study.certificates()[-1]["total"] == 3, said)
+        for lb, kept in (("another message", True), ("a question whose id was not kept", False)):
+            press()
+            asked = ph.msgs[-1]["id"]
+            if not kept:
+                study.update(ask=dict(study.load()["ask"], mid=0))
+            _st_brain("I see.")
+            n = counts()
+            said, got = since(lambda: w.say("9", reply_to_message={"message_id": asked - 1 if kept else asked}))
+            c.ok(f"…a reply to {lb} is not ({step})", len(got) == 1 and said == ["I see.", _ST_STOPPED] and n == counts(), said)
+    study.set_open(study.courses(study.certificates()[0])[0])
+    ask()
+    letters = []
+    with _st_puts() as put:
+        put(w.b, "penpal_command", lambda text: letters.append(text) or "")
+        w.say("/penpal Iris\nDear friend,\na letter.")
+    c.ok("a command with lines under it goes its own road, not to the shelf", len(letters) == 1 and len(names()) == 3, letters)
+    for step, press in (("module", ask), ("certificate", newcert)):
+        press()
+        _st_brain("On the call.")
+        with _st_puts() as put:
+            put(_st_phone, "call_live", lambda b: True)
+            said, got = since(lambda: w.say("hello there"))
+        c.ok(f"a call on: no {step}'s name, the friend's as on any day", len(got) == 1 and said == ["On the call."] and len(names()) == 3, said)
+    # nothing after the keeper's turn waits for the store's lock: it is held, and neither asks for it
+    ask()
+    w.b.send("(a letter)", markdown=False)
+    w.b._study_after = None
+    _st_phone._after_it(w.b, study.peek(), "words", False, {})
+    w.b._exchange_t = -1
+    n, tried = len(ph.msgs), []
+    with _st_puts() as put:
+        put(study, "_LOCK", type("Held", (), {"__enter__": lambda s: tried.append(1), "__exit__": lambda s, *a: False})())
+        _st_phone.elsewhere(w.b)
+        _st_phone.passed_on(w.b)
+    c.ok("another door writing: the line is said all the same, the lock never asked for", tried == [] and ph.texts(n) == [_ST_STOPPED], (tried, ph.texts(n)))
+
+    # never silent
+    def fresh(secs=5):
+        w.say("/study")
+        _ST_CLOCK[0] += secs
+    fresh()
+    _st_brain("Which one?")
+    said, got = since(lambda: w.say("Module 3"))
+    c.ok("a message that goes to the friend with the study just open: theirs, and then said, exact", said == ["Which one?", _ST_WENT] and len(got) == 1 and
+         _st_last_user(got[0]).endswith("Module 3") and "Where are you" not in _st_json.dumps(got[0]), said)
+    _st_brain("Yes.")
+    c.ok("…once", since(lambda: w.say("and?"))[0] == ["Yes."])
+    fresh()
+    _st_brain("A file?")
+    c.ok("…again for the next /study; a file too", since(lambda: w.document("l.txt", b"words"))[0] == ["A file?", _ST_WENT])
+    for lb, secs, text, want in (("at 179 s", 179, "x y", True), ("at 181 s", 181, "x y", False), ("/me", 5, "/me hi", False), ("a command", 5, "/tokens", False),
+                                 ("an unknown /word", 5, "/nothing here", False)):
+        fresh(secs - 1)
+        _st_brain("Hm.")
+        said, _ = since(lambda: w.say(text))
+        c.ok(f"{lb}: {'said' if want else 'not said'}", (_ST_WENT in said) is want and _ST_STOPPED not in said, said)
+    w.say("/tokens")  # as it was
+    for lb, kn, want in (("0", 0, False), ("no number", "x", True)):
+        fresh()
+        config.STUDY_NUDGE_S = kn
+        _st_brain("Hm.")
+        c.ok(f"STUDY_NUDGE_S {lb}", (_ST_WENT in since(lambda: w.say("x y"))[0]) is want)
+    config.STUDY_NUDGE_S = 180
+    fresh()
+    with _StAway():
+        said, _ = since(lambda: w.say("x y"))
+    c.ok("the brain away: it did not reach the friend, and that is not said", _ST_WENT not in said, said)
+    fresh()
+    config.STUDY_ON = False
+    _st_brain("Hm.")
+    said, _ = since(lambda: w.say("x y"))
+    config.STUDY_ON = True
+    c.ok("the study off: never", said == ["Hm."], said)
+    w.say("/guest Dana")
+    w.b._study_nudged, w.b._study_t = False, _ST_CLOCK[0]
+    _st_brain("Hi.")
+    c.ok("a guest's words: never", _ST_WENT not in since(lambda: w.say("Hello, Dana here"))[0])
+    w.say("/guest off")
+    # a question that lapsed: which condition, and what the keeper hears
+    later = lambda s: _ST_CLOCK.__setitem__(0, _ST_CLOCK[0] + s)
+    waking = []
+    with _st_puts() as put:
+        put(_st_pz, "waking", lambda *a: bool(waking))
+        put(w.b, "game_callback", lambda cq: None)
+        for lb, fn, why in (("ten minutes", lambda: later(600), "age"), ("fifty-nine minutes", lambda: later(3540), "age"),
+                            ("a line of the house's", lambda: w.b.send("(a letter)", markdown=False), "sent count"),
+                            ("the friend's own turn", lambda: (later(2), setattr(w.b, "last_activity", _ST_CLOCK[0])), "last_activity"),
+                            ("a wake since", lambda: (config.EPISODIC_DIR / "auto-20310525-0100.md").write_bytes(b"x"), "wake"),
+                            ("a wake running", lambda: waking.append(1), "waking"), ("an earlier bridge's", lambda: study.update(ask=dict(study.load()["ask"], run="old")), "run"),
+                            ("another feature's button", lambda: w.press("gm:none"), "elsewhere")):
+            ask()
+            fn()
+            _st_brain("Module what?", "Go on.")
+            said, got = since(lambda: w.say("Module 77"))
+            waking.clear()
+            m = [x for x in log() if x["what"] == "message"][-1]
+            c.ok(f"a question let go by {lb}: the friend's, then said, exact; the log has why", said == ["Module what?", _ST_STOPPED] and len(got) == 1 and m["lapsed"] == why
+                 and m["did"] == "passed on" and m["asked"] == "module" and "name" not in m, (said, m))
+            c.ok("…once", since(lambda: w.say("x y"))[0] == ["Go on."])
+    ask()
+    later(3700)
+    _st_brain("Morning.")
+    c.ok("a question an hour gone is let go without a word", since(lambda: w.say("good morning"))[0] == ["Morning."])
+    # after Stop the words are the friend's, and the keeper knows it
+    w.say("/study")
+    w.btn("Start a sitting")
+    w.btn("Module 1")
+    w.say("Second\nPIECE-WORDS that are longer than its title is.")
+    _st_brain("Off.")
+    w.btn("That's all")
+    _st_brain("In it.")
+    c.ok("in a sitting: nothing said", since(lambda: w.say("hm"))[0] == ["In it."])
+    _st_brain(_ST_REST)
+    w.press("st:stop")
+    _st_brain("It was.")
+    c.ok("…nor right after Stop", since(lambda: w.say("that was good"))[0] == ["It was."])
+    # Discord: neither hook does anything there
+    d = _st_dc.DiscordBridge("made-up-key-for-these-checks", 777)
+    before = logf.read_bytes()
+    with _st_puts() as put:
+        for k in ("passed_on", "elsewhere"):
+            put(_st_phone, k, lambda b: (_ for _ in ()).throw(AssertionError("asked from Discord")))
+        d.rest = lambda method, path, body=None, patience=30: {}
+        d.fold_if_due = d._typing = d._ack = lambda *a, **k: None
+        n = len(console)
+        w.quiet(lambda: d.handle({"channel_id": "777", "content": "hello from there"}))
+        tg._study(d, "elsewhere", None, d)
+    c.ok("on Discord a message and a button leave the study's record and its log alone", logf.read_bytes() == before and not any("asked from Discord" in x for x in console[n:]), console[n:])
+    # the log
+    got, raw = log(), logf.read_text(encoding="utf-8")
+    c.ok("the log: /study, the buttons, the study's lines, what became of a message", {"/study", "press", "line", "message"} == {x["what"] for x in got} and
+         all(x["t"].startswith("2031-05-2") for x in got) and "st:start" in [x["data"] for x in got if x["what"] == "press"] and
+         {"taken: a name", "taken: the number", "taken: a piece", "passed on", "kept from them: not a command"} <= {x["did"] for x in got if x["what"] == "message"}, got[:7])
+    c.ok("…a name's first 20 characters; no piece, no message of the keeper's", {"Module 1", "Module 2"} <= {x.get("name") for x in got} and not any(
+        x in raw for x in ("SECRET-WORDS", "PIECE-WORDS", "Module 77", "that was good", "good morning", "hello")) and max(len(x.get("text", "")) for x in got) == 80, raw[-600:])
+    newcert()
+    w.say("A name that is longer than twenty characters")
+    c.ok("…no more than that of a long one", [x["name"] for x in log() if "name" in x][-1] == "A name that is longe")
+    w.say("/study")
+    with _st_puts() as put:
+        put(_st_phone, "LOG_ROTATE_BYTES", 100)
+        w.say("/study")
+    c.ok("past its size the log begins anew, one older kept", (tmp / "memory/study_phone.old.log").exists() and len(logf.read_text(encoding="utf-8")) < 400)
+    for f in (tmp / "memory").glob("study_phone*"):
+        f.unlink()
+    logf.mkdir()
+    n = len(ph.msgs)
+    w.say("/study")
+    c.ok("a log that can't be written stops nothing", len(ph.msgs) == n + 1)
 
 
 # ---- the differential: the knob off, absent; on and never opened
@@ -44891,7 +45188,7 @@ def _st_script(knob, study_too=True):
 # ---- end of the differential's block
 
 
-for _st_fn in (_st_units, _st_day_part, _st_roads, _st_corners, _st_review, _st_faults, _st_evening, _st_own):
+for _st_fn in (_st_units, _st_day_part, _st_roads, _st_corners, _st_review, _st_faults, _st_evening, _st_own, _st_firststart):
     _st_part(_st_fn)
 for _st_fn in (_st_pictures, _st_reading, _st_atdoor, _st_picfix, _st_picroads):
     _st_part(_st_fn, STUDY_PICTURES=True, STUDY_SITTING_CHARS=90000, STUDY_PIECE_CHARS=18000)
@@ -44917,7 +45214,7 @@ check("study (0.16): on and never opened — every message to the brain, the pho
       _st_bare(_st_on) == _st_bare(_st_off2) and all(_st_on[k] == _st_off2[k] for k in ("phone", "calls", "discord", "files read", "blocks", "stash", "console"))
       and [t for t in _st_json.loads(_st_on["requests"][0])["tools"] if t not in ("study_verdict", "write_study_page", "read_study_page")]
       == _st_json.loads(_st_off2["requests"][0])["tools"] and len(_st_json.loads(_st_on["requests"][0])["tools"]) == len(_st_json.loads(_st_off2["requests"][0])["tools"]) + 3
-      and set(_st_on["files"]) ^ set(_st_off2["files"]) <= {"memory/portfolio/seated.json"},
+      and set(_st_on["files"]) ^ set(_st_off2["files"]) <= {"memory/portfolio/seated.json", "memory/study_phone.log"},
       ([k for k in _st_on if _st_on[k] != _st_off2[k]], set(_st_on["files"]) ^ set(_st_off2["files"])))
 
 
@@ -44943,9 +45240,9 @@ check("study (0.16): at the engine's start — off or absent the same tool list 
 _st_cfg = Path(config.__file__).read_text(encoding="utf-8")
 _st_log = (Path(config.__file__).parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
 _st_names = _st_re.findall(r"^(STUDY_\w+) = ", _st_cfg, _st_re.M)
-check("config (0.16): STUDY_ON ships off, STUDY_PICTURES on beside it, twenty knobs with it, each on the panel with help; CHANGELOG's Added and the README say it; the folder is the "
+check("config (0.16): STUDY_ON ships off, STUDY_PICTURES on beside it, twenty-one knobs with it, each on the panel with help; CHANGELOG's Added and the README say it; the folder is the "
       "keeper's own to git and to an update",
-      _st_re.search(r"^STUDY_ON = False$", _st_cfg, _st_re.M) and _st_re.search(r"^STUDY_PICTURES = True$", _st_cfg, _st_re.M) and len(_st_names) == 21 and all(n in _st_panel.TABS["Their days"] and _st_panel._HELP.get(n) for n in _st_names)
+      _st_re.search(r"^STUDY_ON = False$", _st_cfg, _st_re.M) and _st_re.search(r"^STUDY_PICTURES = True$", _st_cfg, _st_re.M) and len(_st_names) == 22 and all(n in _st_panel.TABS["Their days"] and _st_panel._HELP.get(n) for n in _st_names)
       and "`STUDY_PICTURES`" in _st_log.split("## 0.15", 1)[0].split("### Added", 1)[1].split("### ", 1)[0]
       and "`STUDY_ON`" in _st_log.split("## 0.15", 1)[0].split("### Added", 1)[1].split("### ", 1)[0]
       and "**The study (`/study`).**" in (Path(config.__file__).parent.parent / "README.md").read_text(encoding="utf-8")

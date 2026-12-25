@@ -2272,6 +2272,8 @@ STUDY_NEXT_PART_S = 5         # a long paste Telegram cut in parts: a part at th
                               # are one piece; 0: each part its own
 STUDY_SITTING_MAX_H = 6       # a sitting with no sign of you for this many hours is closed by the house, counted to your last sign
 STUDY_INBOX = "study/inbox"   # your folder on the PC, under the house's root; made at the first /study
+STUDY_NUDGE_S = 180           # a message of yours that goes to the friend this many seconds or less after the study's last word or
+                              # button, with the study waiting for nothing: the phone says so, once a panel; 0: never
 # STUDY_PICTURES: while you send pieces, a photo (or a .png .jpg .jpeg .webp file; its caption is the title) is a piece too — a
 # slide, a diagram, text you can't select. The house reads the words off it with the friend's own brain: one plain request
 # outside your conversation (the picture and one literal sentence — no system prompt, no tools, no thinking), of which the

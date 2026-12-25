@@ -3052,7 +3052,9 @@ the friend learns it beside you. Off until you turn it on (`STUDY_ON`, with
 the friend's say — it adds three tools to every request), and it lives on
 the Telegram bridge. Three levels, each a folder under `study/`: a
 certificate, its courses, a course's modules (a course can stand on its own).
-A sitting goes from **Start** to **Stop**: you send the lesson's texts — paste
+A sitting goes from **Start** to **Stop**. Start asks where you are: in a new
+course, type the module's name; later, press a module, or **New place** to name
+another. Then you send the lesson's texts — paste
 them, send `.txt .md .vtt .srt` files, or leave them in `study/inbox/` on the
 PC — and the friend has read them before you watch; then **Explain back** (you
 tell it, they are the student) or **Quiz me** (a verdict of theirs counts only

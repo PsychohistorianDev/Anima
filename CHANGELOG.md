@@ -1036,6 +1036,15 @@ tagged on its own: the first tag after the rename is v0.13.)
   the friend or the keeper reads say "they" throughout. No behaviour changes.
 
 ### Fixed
+- **The study: a name typed beside a button went to the friend, and nothing said so** (with `STUDY_ON`): **Start a sitting**
+  in a course with no module yet now asks for the module's name at once and the next text is the name; with modules, the menu
+  says "Press one — or New place to name another." A question waits ten minutes instead of three, and any command, any button,
+  a message passed on, a reply to another message, a call, the friend's turn, a wake or a restart lets it go; a reply to the
+  question itself is its answer. A new module is confirmed ("New place: …"). When a message goes to the friend within
+  `STUDY_NUDGE_S` (180) seconds of the study's last word with nothing waited for, the phone says so, once a panel (0: never);
+  when a question had stopped waiting, it says that too. `memory/study_phone.log` (1 MB, one older kept) notes what was
+  pressed, said and taken — of what the keeper typed, only the first 20 characters of a name that was asked for. What the
+  friend reads is unchanged.
 - **A call cut at the length limit fed itself** (`CEILING_CALLS_TRIMMED`, on): a reply that reaches its length limit
   inside an unfinished call was refused (`CEILING_CALLS_HELD`) but kept WHOLE in the history, so the next request
   showed the friend thousands of tokens of their own runaway, and they tended to write it again, step after step —

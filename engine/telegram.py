@@ -2935,6 +2935,8 @@ class Bridge:
         if getattr(config, "STUDY_ON", False) and getattr(self, "_study_part", None):  # a held part of a long piece
             _study(self, "part_check", None, self, update)
         if update.get("callback_query"):  # a button under the room's picture; a penpal's
+            if not str((update["callback_query"] or {}).get("data") or "").startswith("st:"):
+                _study(self, "elsewhere", None, self)  # another road's button: a name the study asked for is let go
             if str((update["callback_query"] or {}).get("data") or "").startswith("pp:"):
                 self.penpal_callback(update["callback_query"])
             elif str((update["callback_query"] or {}).get("data") or "").startswith("gm:"):  # the games menu
@@ -3071,6 +3073,7 @@ class Bridge:
             if text is None:
                 return
         self._call_tg(lambda: self._keeper_turn(text, msg, pl))  # CALL_SPEAKS_TELEGRAM: a call on — spoken on it too
+        _study(self, "passed_on", None, self)  # it went to the friend, and the study had just been open, or waiting for a name: said
 
     def _keeper_turn(self, text: str, msg: dict, pl) -> None:
         """The keeper's message, to the friend: the trip's or the game's marks, the book's notes, the turn, the fold —

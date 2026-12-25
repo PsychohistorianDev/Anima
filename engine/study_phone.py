@@ -17,6 +17,7 @@ exception is a line in brackets, never the bridge down.
 from __future__ import annotations
 
 import base64
+import json
 import os
 import re
 import urllib.error
@@ -39,7 +40,7 @@ BUSY = "(the study is busy — another door is writing its pages; try again in a
 BLOCKS = "(a sitting in the study is on — stop it first, in /study)"
 BLOCKS_TAKING = "(the study is taking pieces — That's all or Cancel first, in /study)"
 AWAY_WAIT_S = 1800  # an evening bell the friend's brain was away for is tried again after this long, the same evening
-ASK_LIVES_S = 180  # a name or a number asked for and not given in this time is not waited for: the keeper's next words are the friend's again
+ASK_LIVES_S = 600  # a name or a number asked for and not given in this time is not waited for: the keeper's next words are the friend's again
 RUN = os.urandom(4).hex()  # this bridge: a question the last one asked is not waited for either
 PANEL_AGAIN_S = 600  # a piece this long after the last thing in the taking shows the panel anew, so the keeper sees where their words go
 
@@ -52,8 +53,42 @@ def _log(text: str) -> None:
         pass
 
 
+LOG_ROTATE_BYTES = 1_000_000  # past it study_phone.log moves to study_phone.old.log (one older kept)
+
+
+def _note(what: str, **more) -> None:
+    """One line of memory/study_phone.log, JSON: /study, a button, a line of the study's (the first 80 characters of its
+    first line), a message of the keeper's and what became of it. Never a piece's words, nor the keeper's, but for the first 20
+    characters of a name that was asked for. A fault is swallowed."""
+    try:
+        f = config.MEMORY_DIR / "study_phone.log"
+        line = json.dumps({"t": study.now().isoformat(timespec="seconds"), "what": what, **more}, ensure_ascii=False, default=str) + "\n"
+        try:
+            if f.stat().st_size > LOG_ROTATE_BYTES:
+                os.replace(f, f.with_name("study_phone.old.log"))
+        except OSError:
+            pass
+        with f.open("a", encoding="utf-8", errors="replace", newline="\n") as fh:
+            fh.write(line)
+    except Exception:  # noqa: BLE001 — a log is never the study's problem
+        pass
+
+
+def _line(b, text: str) -> None:
+    """A line of the study's on the phone: written down, and the moment of it kept (passed_on)."""
+    b._study_t = time.time()
+    _note("line", text=str(text).split("\n", 1)[0][:80])
+
+
 def _send(b, text: str) -> None:
+    _line(b, text)
     b.send(text, markdown=False)
+
+
+def _notice(b, text: str) -> None:
+    """As the house's notices go: held through the quiet hours. No sign that the keeper is at the study."""
+    _note("line", text=str(text).split("\n", 1)[0][:80])
+    b.notice(text)
 
 
 def _why(e: BaseException) -> str:
@@ -167,6 +202,7 @@ def _cut(msg: dict, text: str) -> bool:
 # ---- the panel -----------------------------------------------------------------------------------------------------
 def _menu(b, text: str, rows: list, edit: dict | None = None) -> int:
     """A message with buttons — the one that was pressed made into it, or a new one: its id (0: it didn't go)."""
+    _line(b, text)
     more = {"reply_markup": b._pp_markup(rows)} if rows else {}
     if edit and edit.get("message_id"):
         try:
@@ -178,7 +214,7 @@ def _menu(b, text: str, rows: list, edit: dict | None = None) -> int:
         got = b.api("sendMessage", chat_id=b.chat_id, text=text[:4000], **more)
         return int((got or {}).get("message_id") or 0)
     except Exception as e:  # noqa: BLE001
-        _send(b, text + f"\n(the buttons: {type(e).__name__}: {e})")
+        b.send(text + f"\n(the buttons: {type(e).__name__}: {e})", markdown=False)
         return 0
 
 
@@ -208,6 +244,7 @@ def panel_text(d: dict) -> tuple[str, list]:
 
 
 def panel(b, edit: dict | None = None) -> None:
+    b._study_nudged = False
     d = study.peek()
     text, rows = panel_text(d)
     mid = _menu(b, text, rows, edit)
@@ -221,6 +258,7 @@ def panel(b, edit: dict | None = None) -> None:
 
 def command(b, text: str) -> None:
     """/study: the panel as things stand. A name New was asking for is let go."""
+    _note("/study")
     try:
         if guest(b):
             _send(b, GUEST)
@@ -249,14 +287,19 @@ def callback(b, cq: dict) -> None:
     msg = cq.get("message") or {}
     if not b.chat_id or int((msg.get("chat") or {}).get("id") or 0) != b.chat_id:
         return
+    data = str(cq.get("data") or "")
+    _note("press", data=data[:100])
+    b._study_t, b._study_menu = time.time(), False
     try:
-        said = press(b, str(cq.get("data") or ""), msg)
+        said = press(b, data, msg)
     except study.Busy:
         said = BUSY
     except Exception as e:  # noqa: BLE001
         said = STUMBLED.format(why=_why(e))
     if said:
         _send(b, said)
+    if data in ("st:stop",) or data.startswith("st:done:"):
+        b._study_t = 0  # the study is closed behind the keeper: what they say next is the friend's, and they know it
 
 
 def press(b, data: str, msg: dict) -> str:
@@ -266,6 +309,8 @@ def press(b, data: str, msg: dict) -> str:
     close_left(b)
     _, kind, arg = (data.split(":") + ["", ""])[:3]
     study.touch()
+    if study.load()["ask"]:
+        study.update(ask={})  # a button instead of an answer
     if kind == "drop":
         return drop(b, arg)
     if kind in ("shelf", "cert", "course"):
@@ -315,13 +360,13 @@ def _ask(b, step: str, text: str, up: str = "") -> str:
     why = _can_start(b)
     if why:
         return why
-    _send(b, text)
-    _wait_for(b, step, up)
+    _wait_for(b, step, up, _menu(b, text, []))
     return ""
 
 
-def _wait_for(b, step: str, up: str) -> None:
-    study.update(ask={"step": step, "up": up, "t": time.time(), "run": RUN, "sent": b.__dict__.get("_sent_n", 0), "wake": _last_wake()})
+def _wait_for(b, step: str, up: str, mid: int) -> None:
+    """mid: the question's own message, which the keeper may answer as a reply to it; 0 when its id is not known."""
+    study.update(ask={"mid": mid, "step": step, "others": getattr(b, "_study_others", 0), "up": up, "t": time.time(), "run": RUN, "sent": b.__dict__.get("_sent_n", 0), "wake": _last_wake()})
 
 
 def _last_wake() -> str:
@@ -333,12 +378,31 @@ def asking(b, d: dict) -> dict:
     """The name or the number that is still waited for: asked by this bridge in the last ASK_LIVES_S, and nothing since — no
     word of the bridge's or the friend's on the phone, no turn of the friend's (a reply, a spark, an alert, a pause), no wake. {}
     else: the keeper's next message is an ordinary one."""
-    a = d["ask"]
-    if (not a or a.get("run") != RUN or not 0 <= time.time() - a["t"] <= ASK_LIVES_S or a.get("sent") != b.__dict__.get("_sent_n", 0)
-            or b.last_activity > a["t"] or a.get("wake") != _last_wake()):
-        return {}
+    return d["ask"] if d["ask"] and not _lapsed(b, d["ask"]) else {}
+
+
+def elsewhere(b) -> None:
+    """The keeper turned to something else of the house's: a command, a button not the study's, a reply, a message passed on.
+    A question asked before that is not waited for. Kept in memory alone: no lock, nothing written."""
+    b._study_others, b._study_menu = getattr(b, "_study_others", 0) + 1, False
+
+
+def _lapsed(b, a: dict) -> str:
+    """Which of those conditions no longer holds, in a word for the log; ""."""
+    if a.get("run") != RUN:
+        return "run"
+    if not 0 <= time.time() - a["t"] <= ASK_LIVES_S:
+        return "age"
+    if a.get("sent") != b.__dict__.get("_sent_n", 0):
+        return "sent count"
+    if a.get("others", 0) != getattr(b, "_study_others", 0):
+        return "elsewhere"
+    if b.last_activity > a["t"]:
+        return "last_activity"
+    if a.get("wake") != _last_wake():
+        return "wake"
     import presence
-    return {} if presence.waking() else a
+    return "waking" if presence.waking() else ""
 
 
 def new_cert(b, arg: str, msg: dict) -> str:
@@ -450,7 +514,10 @@ def start(b, arg: str, msg: dict) -> str:
     if course is None:
         return NO_COURSE
     rows = [[(m["name"][:60], f"st:mod:{m['id']}")] for m in study.modules(course)[::-1][:6]]
-    _menu(b, f"Where are you in {course['name']}?", rows + [[("Another place", "st:newmod")]], msg)
+    if not rows:  # nothing to press yet: asked at once
+        return _ask(b, "module", f"Where are you in {course['name']}? Name it as the course does — the module, e.g. \"Module 1\".", course["id"])
+    _menu(b, f"Where are you in {course['name']}? Press one — or New place to name another.", rows + [[("New place", "st:newmod")]], msg)
+    b._study_menu, b._study_nudged = True, False  # what is typed now is the friend's: said once, with the button's name
     return ""
 
 
@@ -695,7 +762,7 @@ def stop(b, quiet: bool = False, wait: float = 0, first: str = "") -> str:
     if s is None:
         return ""
     over = f"The sitting is over: {study.count(s['minutes'], 'minute')}."
-    tell = b.notice if quiet else (lambda x: _send(b, x))
+    tell = (lambda x: _notice(b, x)) if quiet else (lambda x: _send(b, x))
     if guest(b):  # the friend's quiet turn is not a guest's to sit in
         tell(first + over + " A guest is at the desk, so their quiet turn for their pages did not happen.")
         return ""
@@ -713,7 +780,7 @@ def close_left(b) -> None:
         if not study.free():
             return
         study.update(owed=dict(d["owed"], told=True))
-        b.notice(f"No sign of you in the study for {study.cap('STUDY_SITTING_MAX_H', 6)} hours, so the house closed it at your last one. "
+        _notice(b, f"No sign of you in the study for {study.cap('STUDY_SITTING_MAX_H', 6)} hours, so the house closed it at your last one. "
                  f"The sitting is over: {study.count(d['owed']['minutes'], 'minute')}.")
 
 
@@ -723,8 +790,8 @@ def settle_owed(b, wait: float = 0) -> None:
     if not s or guest(b) or b.lock.locked() and not wait:
         return
     study.update(owed={})
-    b.notice("They're writing their notes now.")
-    b.notice(quiet_turn(b, "stop", study.over_line(s), s, quiet=True, wait=wait))
+    _notice(b, "They're writing their notes now.")
+    _notice(b, quiet_turn(b, "stop", study.over_line(s), s, quiet=True, wait=wait))
 
 
 def close_for_visit(b, quiet: bool = False) -> None:
@@ -744,23 +811,92 @@ def close_for_visit(b, quiet: bool = False) -> None:
         _log("the study's quiet turn skipped — the sitting is over")
         return
     if line:
-        (b.notice if quiet else (lambda x: _send(b, x)))(line)
+        (_notice if quiet else _send)(b, line)
+    b._study_t = 0
 
 
 # ---- the keeper's messages ------------------------------------------------------------------------------------------------------
+NOT_WAITING = ("(that went to them as an ordinary message — the study is not waiting for anything. To begin: /study, then Start a "
+               "sitting.)")
+NAME_BY_BUTTON = "(that went to them as an ordinary message — to name a new place, press New place first.)"
+STOPPED_WAITING = "(the study had stopped waiting for that name — it went to them as an ordinary message. /study to go on.)"
+LAPSE_TOLD_S = 3600  # a question this long gone is let go without a word: what the keeper says now is no answer to it
+
+
 def take(b, msg: dict, text: str, edited: bool) -> bool:
     """A message, before it goes to the friend: a name or a number asked for, or a piece. True when it was taken here — only once
     the state was read cleanly and says so; a fault before that raises, and the bridge sends the message to the friend as on any
     day."""
+    b._study_after = None
+    seen = {"len": len(text or str(msg.get("caption") or "")), "did": "passed on: a fault"}
+    if any(msg.get(k) for k in ("photo", "_batch", "document", "voice", "audio", "sticker") + _VIDEOS):
+        seen["file"] = True
+    try:
+        took = _take(b, msg, text, edited, seen)
+        if not took and seen["did"].startswith("taken"):
+            seen["did"] = "passed on"  # no number: the question dropped, the words the friend's
+        return took
+    finally:
+        _note("message", **seen)
+
+
+def _after_it(b, d: dict, text: str, edited: bool, seen: dict, why: str = "") -> None:
+    """The message is not the study's. What the house says of that once it has gone to the friend (passed_on): that a question had
+    lapsed, or that the study waits for nothing though it was open a moment ago. Nothing for a command or /me, an edit, a guest,
+    nor while a call, a trip or a game has the keeper's words."""
+    a, line = d["ask"], ""
+    if a and a["t"] == getattr(b, "_study_told", None):
+        a = {}  # that one was said
+    if a:
+        seen.update(asked=a["step"], lapsed=why or _lapsed(b, a), age=round(time.time() - a["t"]))
+        if time.time() - a["t"] <= LAPSE_TOLD_S:
+            line = STOPPED_WAITING
+    else:
+        try:
+            most = float(getattr(config, "STUDY_NUDGE_S", 180) or 0)
+        except (TypeError, ValueError):
+            most = 180.0
+        if 0 <= time.time() - getattr(b, "_study_t", 0) <= most and most > 0 and not getattr(b, "_study_nudged", False):
+            line = NAME_BY_BUTTON if getattr(b, "_study_menu", False) else NOT_WAITING
+    if (a or line) and not text.startswith("/") and not edited and not guest(b) and not _can_start(b):
+        b._study_after = {"line": line, "ask": a, "said": getattr(b, "_exchange_t", None)}
+
+
+def passed_on(b) -> None:
+    """After a message of the keeper's went to the friend on its ordinary road, and was answered: the line _after_it left for it, once."""
+    after, b._study_after = getattr(b, "_study_after", None), None
+    if not after or getattr(b, "_exchange_t", None) == after["said"]:  # the bridge's mark of a word between them
+        return  # nothing to say, or it did not reach the friend: the keeper was told that
+    if after["ask"]:
+        b._study_told = after["ask"]["t"]  # remembered here, not in the store: nothing after the turn waits for its lock
+    if after["line"]:
+        b._study_nudged = True
+        _note("line", text=after["line"][:80])
+        b._try_send(after["line"], markdown=False)
+
+
+def _take(b, msg: dict, text: str, edited: bool, seen: dict) -> bool:
+    if _command(text):
+        elsewhere(b)
     close_left(b)
     d = study.peek()
     ask = asking(b, d)
+    seen["did"] = "passed on"
     if not ask and not d["taking"] and not d["sitting"]:
+        try:
+            _after_it(b, d, text or str(msg.get("caption") or "").strip(), edited, seen)
+        except Exception as e:  # noqa: BLE001 — a line less, never the message
+            _log(f"study: {type(e).__name__}: {e}")
         return False
     if _me_caption(msg) or not ask and not d["taking"]:
         return False
+    why = _not_an_answer(b, msg, ask) if ask and not d["taking"] else ""
+    if why:
+        elsewhere(b)
+        _after_it(b, d, text or str(msg.get("caption") or "").strip(), edited, seen, why)
+        return False
     media = any(msg.get(k) for k in ("photo", "_batch", "document") + (_VIDEOS if d["taking"] and study.pictures_on() else ()))
-    if not media and (not text or is_command(text)):
+    if not media and (not text or _command(text)):
         return False  # a voice note, a sticker: to the friend as on any day; a command: its own road
     if edited and not d["taking"]:
         return False  # an older message mended is no name, no number
@@ -769,20 +905,48 @@ def take(b, msg: dict, text: str, edited: bool) -> bool:
             _waits(b)
             return False  # a guest on this phone: the message is theirs
         _send(b, GUEST)
+        seen["did"] = "kept from them: a guest"
         return True
+    seen["did"] = "taken: a piece" if d["taking"] else "taken: the number" if ask["step"] == "total" else "taken: a name"
+    if not d["taking"] and ask["step"] != "total" and not media:
+        seen["name"] = text[:20]
     try:
         if not d["taking"] and ask["step"] == "total":
             return _total(b, ask, "" if media else text)
-        if not media and "\n" not in text and command_shaped(text):
+        if not media and ("\n" not in text or ask) and command_shaped(text):
             _send(b, "(not a command — nothing was sent to them)")
+            seen["did"] = "kept from them: not a command"
+            seen.pop("name", None)
             _still(b, ask)
             return True
-        return _piece(b, msg, text, edited) if d["taking"] else _name(b, ask, text, media)
+        if d["taking"]:
+            return _piece(b, msg, text, edited)
+        _name(b, ask, text, media)
+        if study.peek()["ask"].get("step") == ask["step"]:  # it is asked still
+            seen["did"] = "kept from them: no name"
+        return True
     except study.Busy:
         _send(b, BUSY + " — nothing was sent to them")
     except Exception as e:  # noqa: BLE001 — a lost piece is said, never sent to the friend as the keeper's words
         _send(b, STUMBLED.format(why=_why(e)))
     return True
+
+
+def _command(text: str) -> bool:
+    """One of the house's commands, whatever stands under its first line (a letter pasted after /penpal) — while pieces are taken
+    a text of several lines is a piece, as ever."""
+    if is_command(text):
+        return True
+    return (command_shaped(text) and text.split(None, 1)[0][1:].split("@", 1)[0].lower() in known_commands()
+            and not study.peek()["taking"])
+
+
+def _not_an_answer(b, msg: dict, ask: dict) -> str:
+    """Why a text is no answer to the study's question, though one is asked: ""."""
+    import telegram as _tg
+    to = msg.get("reply_to_message")  # a reply to the question itself is the clearest answer there is
+    return ("a reply to another message" if to and not (ask.get("mid") and to.get("message_id") == ask["mid"]) else "passed on from elsewhere" if any(
+        k in msg for k in _tg._FORWARD_KEYS) else "a call is on" if call_live(b) else "")
 
 
 def _still(b, ask: dict) -> None:
@@ -854,13 +1018,13 @@ def _name(b, ask: dict, text: str, media: bool) -> bool:
     node, made = study.make(kind, up, name)
     study.update(ask={})
     if kind == "module":
+        _send(b, f"New place: {node['name']}." if made else "That one is on the shelf already — opened it.")
         begin(b, node, "start")
         return True
     study.set_open(node)
     _send(b, f"Made: {node['name']}. It is open now." if made else "That one is on the shelf already — opened it.")
     if made and kind == "certificate":
-        _send(b, HOW_MANY)
-        _wait_for(b, "total", node["id"])
+        _wait_for(b, "total", node["id"], _menu(b, HOW_MANY, []))
     else:
         panel(b)
     return True
@@ -1143,6 +1307,7 @@ def _waits(b) -> None:
     """A guest here with the study open: said once, not at each message."""
     if not getattr(b, "_study_guest_told", False):
         b._study_guest_told = True
+        _line(b, GUEST)
         b._try_send(GUEST, markdown=False)
 
 
@@ -1191,6 +1356,7 @@ def after_turn(b, marks: dict | None) -> None:
 
 def _after(b) -> None:
     for line in study.take_said():
+        _line(b, line)
         b._try_send(line, markdown=False)
 
 
