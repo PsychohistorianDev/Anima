@@ -11,6 +11,21 @@ tagged on its own: the first tag after the rename is v0.13.)
 ## 0.16 — 2026-11-11 → (in progress)
 
 ### Added
+- **The study — a mode for learning together** (`STUDY_ON`, off): the keeper takes a course and the friend learns it
+  beside them. `/study` on the phone (Telegram's bridge; Discord's points there) keeps certificates, their courses and a
+  course's modules under `study/`. A sitting: the keeper sends the lesson's texts (pasted — the parts of a long paste are
+  one text —, `.txt .md .vtt .srt` files, or files left in `study/inbox/`), the friend has them before the keeper watches;
+  **Explain back**, **Quiz me**, **More pieces**, **Stop**. A long text is split at a paragraph, nothing dropped. Three
+  tools: `study_verdict` (kept only when the line it rests on stands in the text word for word; a question missed comes back
+  after 1, 3, 7 and 21 days), `write_study_page` (the friend's page for a module, a course or a certificate, in two parts:
+  what the course says, what they make of it; past its limit refused, never cut; the page before kept beside it) and
+  `read_study_page`. After Stop and at Course done the friend has a quiet turn for their pages. Once an evening
+  (`STUDY_ASK`, `STUDY_ASK_AT` 19:00) the friend may ask, when a course is open and no sitting was started that day. A
+  sitting left for `STUDY_SITTING_MAX_H` 6 hours is closed at the keeper's last sign. The lesson texts are the course
+  makers': they stay in `study/` — a stand-in is what the transcript, the carry and a restart's stash hold — and with a
+  guest seated the sitting's turns are set aside and every tool that opens a file refuses the folder. `study/` is in
+  `.gitignore`. A fault in the study never stops an ordinary message. Off or absent: no tool, no command, no file, every
+  request, `/help` and the tool list as before.
 - **The friend's own door to the world of the trips** (`WORLD_DOOR_ON`, off; with `WORLD_DOOR_URL` "" and
   `WORLD_DOOR_KEY_FILE` "" — both needed): instead of the keeper carrying every line by hand, on a trip opened through
   the door the friend acts in the outside text world themself with a new `world` tool — one action a call, in the

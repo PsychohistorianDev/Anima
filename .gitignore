@@ -25,6 +25,8 @@ creations/.trash/*
 !creations/.trash/.gitkeep
 shared/*
 !shared/.gitkeep
+# the study (STUDY_ON): the courses' texts belong to their makers, the pages to the friend
+/study/
 memory/*
 # the keeper's investment book (PORTFOLIO_ON) — never in the repository, whatever is un-ignored below
 memory/portfolio/

@@ -2258,7 +2258,72 @@ def _book_guard(p):
         raise ValueError(_COPIES_FILE)
     if getattr(config, "WORLD_DOOR_ON", False) and _is_door_key(p):  # the door's key is the engine's alone
         raise ValueError(_DOOR_KEY_REFUSAL)
+    return _study_gate(p)
+
+
+# STUDY_ON: the study's folder, known without its module — closed to every tool that opens a file by its path (read_file,
+# read_html, read_pdf, read_epub, look_at, listen_to, watch, the song tools — all come through _resolve_under_root) while a
+# guest is here; and what one opened there is remembered until the visit has kept its result, marked as the study's (chat.py)
+_STUDY_AT = _threading.local()
+_STUDY_SHUT = "a guest is here — the study stays closed while a guest is here; nothing was read or written"
+
+
+def _study_gate(p: Path) -> Path:
+    if not getattr(config, "STUDY_ON", False):
+        return p
+    try:
+        inside = _in_study(p)
+    except Exception:  # noqa: BLE001 — the gate's own fault never takes a file tool down: by the path's words then
+        inside = "/study/" in (str(p).replace("\\", "/").casefold() + "/")
+    if inside:
+        try:
+            guest = _guest_seated()
+        except Exception:  # noqa: BLE001 — not known: closed, as with a guest
+            guest = True
+        if guest:  # as its own three tools say it
+            raise ValueError(_STUDY_SHUT)
+        try:
+            if p.is_file():
+                study_opened(p)
+        except Exception:  # noqa: BLE001
+            pass
     return p
+
+
+def _in_study(p: Path) -> bool:
+    try:
+        parts = [x.casefold() for x in p.resolve().relative_to(config.ROOT.resolve()).parts]
+    except (OSError, ValueError):
+        return False
+    box = [x.casefold() for x in re.split(r"[\\/]+", str(getattr(config, "STUDY_INBOX", "") or "")) if x]
+    return parts[:1] == ["study"] or bool(box) and parts[:len(box)] == box
+
+
+def study_opened(p: Path) -> None:
+    if getattr(config, "STUDY_ON", False) and _in_study(p):
+        _STUDY_AT.rel = p.resolve().relative_to(config.ROOT.resolve()).as_posix()
+
+
+def study_result() -> dict:
+    """The keys of the result just given: the study's, when it came from under its folder. Said once."""
+    rel, _STUDY_AT.rel = getattr(_STUDY_AT, "rel", ""), ""
+    return {"_study": "read", "_study_read": rel} if rel else {}
+
+
+def _study_code(code: str) -> str:
+    """STUDY_ON: code of the friend's that names the study's folder — refused while a guest is here ("" else), and what it
+    prints is the study's, as a file opened there is. A path built at run time is not seen: a fence, not a wall."""
+    if not getattr(config, "STUDY_ON", False) or not re.search(r"""(?<![\w-])study\s*["'/\\]""", str(code or ""), re.I):
+        return ""
+    if _guest_seated():
+        return f"(refused: {_STUDY_SHUT})"
+    _STUDY_AT.rel = "study"
+    return ""
+
+
+def _study_printed(out: str) -> str:
+    """…under a line of its own, so a log that keeps a result's first line keeps none of the course's text."""
+    return ("[what your code printed; it names the study's folder]\n" + out) if getattr(_STUDY_AT, "rel", "") == "study" else out
 
 
 # ---- the copies of the book (PORTFOLIO_EXPORT) and the analyst's folder: not read by the friend's code or tools ---
@@ -2538,6 +2603,8 @@ def run_python(code: str) -> str:
         return _COPIES_FENCE
     if _names_door_key(code):
         return _DOOR_KEY_FENCE
+    if _study_code(code):
+        return f"(refused: {_STUDY_SHUT})"
     before = _pictures_snapshot()
     try:
         proc = subprocess.run(
@@ -2552,7 +2619,7 @@ def run_python(code: str) -> str:
         return f"(timed out after {config.RUN_PYTHON_TIMEOUT_S}s)"
     out = (proc.stdout or "") + (("\n[stderr]\n" + proc.stderr) if proc.stderr else "")
     out = out.strip() or "(no output)"
-    return out[:20000] + ("\n...(truncated)" if len(out) > 20000 else "") + _note_drawn(before, "run_python")
+    return _study_printed(out[:20000] + ("\n...(truncated)" if len(out) > 20000 else "")) + _note_drawn(before, "run_python")
 
 
 def do_nothing(reason: str = "") -> str:
@@ -3720,6 +3787,24 @@ def unmark_milestone(which: str) -> str:
     """(MILESTONES_ON) One of their milestones taken off the page — kept out of sight, never shown again."""
     import milestones
     return milestones.unmark(which)
+
+
+def study_verdict(question: str = "", answer: str = "", verdict: str = "", line: str = "") -> str:
+    """(STUDY_ON) The friend's verdict on an answer of the keeper's in a quiz, with the line it rests on (engine/study.py)."""
+    import study
+    return study.verdict(question, answer, verdict, line)
+
+
+def write_study_page(page: str = "", course_says: str = "", my_view: str = "") -> str:
+    """(STUDY_ON) One of the friend's study pages, written whole; the earlier page kept beside it (engine/study.py)."""
+    import study
+    return study.write_page(page, course_says, my_view)
+
+
+def read_study_page(name: str = "") -> str:
+    """(STUDY_ON) Any of the friend's study pages; with no name, the list (engine/study.py)."""
+    import study
+    return study.read_pages(name)
 
 
 def drop_rule(rule: str) -> str:
@@ -6032,7 +6117,10 @@ def read_pdf(source: str, pages: str = "") -> str:
             alt, found = _find_book(source, ('.pdf',))
             if not alt:
                 return f"(no such file: {source} — list_shared shows what's waiting)"
-            p = alt
+            try:
+                p = _study_gate(alt)  # the study's inbox can lie under shared/ too
+            except ValueError as e:
+                return f"(refused: {e})"
         data = p.read_bytes()
         name = p.name
     try:
@@ -6236,7 +6324,10 @@ def read_epub(source: str, chapter: str = "") -> str:
             alt, found = _find_book(source, ('.epub',))
             if not alt:
                 return f"(no such file: {source} — list_shared shows what's waiting)"
-            p = alt
+            try:
+                p = _study_gate(alt)  # the study's inbox can lie under shared/ too
+            except ValueError as e:
+                return f"(refused: {e})"
         data = p.read_bytes()
         name = p.name
     try:
@@ -7780,6 +7871,8 @@ def _run_her_tool(name: str, arguments: dict) -> str:
             return _COPIES_FENCE
         if _names_door_key(path.read_text(encoding="utf-8", errors="replace")):
             return _DOOR_KEY_FENCE
+        if _study_code(path.read_text(encoding="utf-8", errors="replace")):
+            return f"(refused: {_STUDY_SHUT})"
     except OSError:
         pass
     runner = (
@@ -7804,7 +7897,7 @@ def _run_her_tool(name: str, arguments: dict) -> str:
         return (f"(your tool {name} broke: {err[-1] if err else 'unknown error'} — "
                 f"read it with read_creation('tools/{path.name}') and mend it)")
     out = out or "(your tool ran but said nothing — have run() return text)"
-    return out[:20000] + ("\n...(truncated)" if len(out) > 20000 else "") + _note_drawn(before, name)
+    return _study_printed(out[:20000] + ("\n...(truncated)" if len(out) > 20000 else "")) + _note_drawn(before, name)
 
 
 def create_tool(name: str, description: str, code: str, parameters: str = "{}") -> str:
@@ -9356,6 +9449,7 @@ def dispatch(name: str, arguments: dict | str) -> str:
     except Exception:  # noqa: BLE001
         doing = None
     _RAN.v = False  # CALL_SEAM_HISTORY: set where the tool itself is entered
+    _STUDY_AT.rel = ""  # STUDY_ON: set where a file of the study is opened
     try:
         return ollama_client.defang(_dispatch(name, arguments))[0]
     finally:
@@ -10592,6 +10686,56 @@ if getattr(config, "MILESTONES_ON", False):  # the friend's milestones page: thr
     CALL_CAPS["mark_milestone"] = ("what", _milestone_cap)  # milestones.MILESTONE_MAX_CHARS
     CALL_CAPS["reword_milestone"] = ("what", _milestone_cap)
     _BUILTIN_DEFINITIONS += _milestone_definitions()
+
+
+def _study_kit() -> list:
+    """(STUDY_ON) The study's three tools, in the kit whenever the knob is on — the same list in and out of a sitting; not in a
+    reverie's or an act's kit."""
+    import study as _st
+    kit = [
+        _tool(
+            "study_verdict",
+            f"Your verdict on an answer {_st.keeper()} gave in a quiz, with the line of the course's text it rests on. It "
+            "works while a sitting is on. The house checks that the line is in the pieces word for word and keeps the "
+            "question, their answer and your verdict; a question they missed comes back in a later quiz.",
+            {"question": {"type": "string", "description": "the question as you asked it"},
+             "answer": {"type": "string", "description": "what they answered, in short"},
+             "verdict": {"type": "string", "description": "right, partly, wrong — or open, when the pieces do not settle it"},
+             "line": {"type": "string", "description": "the line of the pieces your verdict rests on, word for word — leave "
+                                                       "it empty with open"}},
+            ["question", "answer", "verdict"],
+        ),
+        _tool(
+            "write_study_page",
+            "Write one of your study pages whole: your page for the module, the course or the certificate in front of you. "
+            "A page has two parts, and the house lays them out under their two headings: What the course says, from the "
+            "lesson texts; What I make of it, yours. It replaces the page, and the earlier page is kept beside it, never "
+            "deleted. It works in a sitting and in the quiet turn after one.",
+            {"page": {"type": "string", "description": "module, course, or certificate"},
+             "course_says": {"type": "string", "description": "what the course says, in your own words, from the pieces"},
+             "my_view": {"type": "string", "description": "what you make of it — you may leave it empty"}},
+            ["page", "course_says"],
+        ),
+        _tool(
+            "read_study_page",
+            "Read any of your study pages at any time, or the list of them. Name the course or the module; with no name, "
+            "the list.",
+            {"name": {"type": "string", "description": "a course's or a module's name, or \"certificate\" — leave it empty "
+                                                       "for the list"}},
+            [],
+        ),
+    ]
+    _BUILTIN_IMPL.update({"study_verdict": study_verdict, "write_study_page": write_study_page,
+                          "read_study_page": read_study_page})
+    CALL_CAPS["write_study_page"] = ("course_says", lambda: max(_st.cap(*x) for x in _st.LIMITS.values()))
+    return kit
+
+
+if getattr(config, "STUDY_ON", False):
+    try:
+        _BUILTIN_DEFINITIONS += _study_kit()
+    except Exception as _e:  # noqa: BLE001 — a fault in the study never keeps the house from starting
+        print(f"  (the study's tools are not in the kit: {type(_e).__name__}: {_e})", flush=True)
 
 if _text_arg_on():  # PIECE_TEXT_ARG: the two pieces' words declared as `text` — the same place, the same words, only the name
     for _d in _BUILTIN_DEFINITIONS:

@@ -248,6 +248,10 @@ if getattr(config, "PORTFOLIO_ON", False):
                 HELP_PHONE += "/trade test — a test run of the desk wake now, while you watch; reported here\n"
         except Exception:  # noqa: BLE001
             pass
+# /study — the study (STUDY_ON; engine/study.py, engine/study_phone.py); the line is there only with the knob
+if getattr(config, "STUDY_ON", False):
+    HELP_PHONE += ("/study — the study: your certificates and courses, and a sitting with them — Start a sitting, Explain back, "
+                   "Quiz me, Stop\n")
 # /call — the call on Discord (CALL_ON, engine/callbridge.py); the line is there only with the knob (the Discord text
 # bridge drops HELP_PHONE whole: it never takes a call)
 if getattr(config, "CALL_ON", False):
@@ -433,6 +437,32 @@ def save_secret(d: dict) -> None:
 _CHARS_PER_TOKEN = 3.5  # Gemma's ratio on the friend's English prose, for the token line's tail when the door cannot count
 
 
+_STUDY_DOWN = "(the study stumbled — nothing was done)"
+_STUDY_WENT_ON = "(the study stumbled — your message went to them as on any day)"
+_STUDY_FAULT: dict = {}  # the study's last fault, on the console once; when the phone was told of one
+
+
+def _study(b, what: str, default, *args, tell: str = ""):
+    """STUDY_ON: the bridge's one road into the study (engine/study_phone.py): study_phone.<what>(*args), or `default` — with
+    the knob off, on a bridge that isn't Telegram's (b; None: whichever), and at any fault in it. A message, a command, a spark, an
+    alert, a wake, the start go on as if it were not there. tell: the line for the phone when it should hear of the fault — at
+    most once an hour."""
+    if not getattr(config, "STUDY_ON", False) or b is not None and getattr(b, "TAG", "telegram") != "telegram":
+        return default
+    try:
+        import study_phone
+        return getattr(study_phone, what)(*args)
+    except Exception as e:  # noqa: BLE001
+        why = f"{what} — {type(e).__name__}: {e}"
+        if _STUDY_FAULT.get("why") != why:
+            _STUDY_FAULT["why"] = why
+            _say(f"(the study: {why})")
+        if tell and time.time() - _STUDY_FAULT.get("told", 0) > 3600:
+            _STUDY_FAULT["told"] = time.time()
+            b._try_send(tell, markdown=False)
+        return default
+
+
 def _cut_bubble(update: dict) -> bool:
     """A plain text message whose last piece is at Telegram's cap — the first bubble of a longer paste."""
     m = update.get("message") or {}
@@ -450,6 +480,7 @@ def join_split(updates: list) -> list:
         m = u.get("message") or {}
         prev = (out[-1].get("message") or {}) if out else {}
         if (out and _cut_bubble(out[-1]) and m.get("text")
+                and not _study(None, "me_apart", False, m)  # /me is no piece's rest
                 and (m.get("chat") or {}).get("id") == (prev.get("chat") or {}).get("id")
                 and abs(int(m.get("date") or 0) - int(prev.get("date") or 0)) <= 2):
             prev["_joined_at"] = len(prev["text"]) + 1  # where the newest piece begins: the cap test reads it alone
@@ -686,9 +717,9 @@ class Bridge:
             print(f"  (couldn't keep the guest's seat: {e})", flush=True)
 
     def _pf_seat(self) -> None:
-        """(PORTFOLIO_ON, PRACTICE_ON) The book's seat file: the book and the practice log closed while a guest sits
-        here."""
-        if getattr(config, "PORTFOLIO_ON", False) or getattr(config, "PRACTICE_ON", False):
+        """(PORTFOLIO_ON, PRACTICE_ON, STUDY_ON) The book's seat file: the book, the practice log and the study closed while a
+        guest sits here."""
+        if any(getattr(config, k, False) for k in ("PORTFOLIO_ON", "PRACTICE_ON", "STUDY_ON")):
             try:
                 import portfolio as pf
                 pf.seat("telegram", self.guest)
@@ -761,6 +792,9 @@ class Bridge:
             pass
         kept = self._call_kept_visit()  # CALL_ON: a call turn the stop could not wait out — the visit before it
         hist, vfile, upto = kept if kept else (self.history, self.file, self.reflected_upto)
+        if getattr(config, "STUDY_ON", False):  # the study's texts never go to disk here: they are given again from their files
+            kept_ = _study(None, "stash_view", None, hist)
+            hist = chat.study_bare(hist, "(set aside)") if kept_ is None else kept_
         state = {
             "history": hist, "attached": self.attached,
             "file": str(vfile) if vfile else "",
@@ -954,6 +988,8 @@ class Bridge:
                            title=chat.friend_name())
 
     def send(self, text: str, markdown: bool = True) -> None:
+        self._sent_n = self.__dict__.get("_sent_n", 0) + 1  # how many times this bridge spoke: a name the study asks for is
+        # waited for only while nothing else was said after the question
         quiet = self._call_quiet()  # CALL_ON: a call's turn and the call's own lines go silently; {} otherwise
         for part in split_long(text):
             if markdown:
@@ -995,6 +1031,8 @@ class Bridge:
             wait_s = self._pp_turn_wait(wait_s)
         if getattr(self, "_trip_part", None):  # a held part of the place's paste: the poll waits no longer than it
             wait_s = int(min(wait_s, max(1, math.ceil(_trip_next_part_s() - (time.time() - float(self._trip_part["t"]))))))
+        if getattr(config, "STUDY_ON", False) and getattr(self, "_study_part", None):  # a held part of a piece, the same
+            wait_s = int(min(wait_s, max(1, math.ceil(_study(self, "part_left", wait_s, self)))))
         if getattr(config, "ALERTS_ON", False) and getattr(self, "_alert_wait", None):
             wait_s = int(min(wait_s, 2))  # alerts wait for their turn: the next poll soon
         if getattr(config, "SIZE_ON", False) and self.__dict__.get("_read_job"):
@@ -1404,6 +1442,8 @@ class Bridge:
         called = self._call_moment()  # CALL_ON: the call's lines for the friend — its start, its end, what was heard; once
         if called:
             extra_moment = f"{extra_moment} {called}" if extra_moment else called
+        marks = _study(self, "keeper_marks", marks, self, marks, spark)  # a sitting on: the keeper's turn is the study's, and
+        # its pieces ride above their words when the visit has let them go
         events: list[tuple[str, object]] = []
         stop = threading.Event()
         threading.Thread(target=self._typing, args=(stop,), daemon=True).start()
@@ -1510,6 +1550,7 @@ class Bridge:
                 self._door_steps_last = int(getattr(self, "_door_steps_now", 0) or 0) if door else 0
             self.trip_copy_lines(own_words, as_keeper=as_keeper, cut=any(k == "trip_cut" for k, _ in events))
             self._door_arrows_due = False
+            _study(self, "after_turn", None, self, marks)  # the study's small lines under the friend's verdicts
         if jok:
             self._jf_run_end(jrun, True)  # what they wrote in this turn, after the reply: the feed's, and they knew
         self._carry_voice(reply)
@@ -1729,6 +1770,7 @@ class Bridge:
                 self.trip_close_for_visit(quiet)  # and a trip still open: the friend's turn to write their page
             elif self._trip_status():
                 _say("the trip's wrap-up skipped too — the trip stays open for the next bridge")
+            _study(self, "close_for_visit", None, self, quiet)  # and a sitting on: it stops, with a quiet turn for the friend's page
         # If they are mid-reply the lock is held; the checkpoint has already
         # written everything up to the last reply, so after a short wait the
         # visit is saved without it rather than blocking the goodbye.
@@ -2362,8 +2404,15 @@ class Bridge:
                 self.send(f"({day.strftime('%A %d %B')} is an ordinary day again)", markdown=False)
         elif cmd == "/guest":
             self.send(self.guest_command(text.split(None, 1)[1] if len(text.split(None, 1)) > 1 else ""), markdown=False)
+        elif cmd == "/study" and getattr(config, "STUDY_ON", False):  # the study: its panel (study_phone.py)
+            if getattr(self, "TAG", "telegram") != "telegram":
+                self.send("(the study lives on the Telegram bridge — its buttons are Telegram's)", markdown=False)
+            else:
+                _study(self, "command", None, self, text, tell=_STUDY_DOWN)
         elif cmd == "/me":
             said = text.split(None, 1)[1].strip() if len(text.split(None, 1)) > 1 else ""
+            if _study(self, "me", False, self, said):  # the study on: /me with no words says what it wants
+                return True
             trip = self._trip_me_marks() if self._trip_live() else None  # mid-trip: the keeper, aside from the trip
             if trip is not None:
                 if not said:
@@ -2585,7 +2634,8 @@ class Bridge:
         of what the keeper said before the call ended: text only."""
         if engine:
             marks = {"_bell": True} if getattr(config, "NUDGE_QUOTE_ANSWERED", False) else {}
-            if getattr(config, "MILESTONES_ON", False):  # the engine's turn, not the keeper's message: no milestone of the day
+            if getattr(config, "MILESTONES_ON", False) or getattr(config, "STUDY_ON", False):  # the engine's turn, not the
+                # keeper's message: no milestone of the day, no pieces of the study
                 marks["_engine_made"] = True
             self.turn(text, as_keeper=True,  # NUDGE_QUOTE_ANSWERED: the pick-up line is the engine's own turn
                       **({"marks": marks} if marks else {}))
@@ -2882,6 +2932,8 @@ class Bridge:
             self._update_id = update.get("update_id")  # TURN_STOP: which message a /stop came in
         if getattr(self, "_trip_part", None) and not (getattr(config, "PRACTICE_ON", False) and self._pr_ours(update)):
             self._trip_part_check(update)  # a held part of a long paste: anything but its rest or the log's sends it
+        if getattr(config, "STUDY_ON", False) and getattr(self, "_study_part", None):  # a held part of a long piece
+            _study(self, "part_check", None, self, update)
         if update.get("callback_query"):  # a button under the room's picture; a penpal's
             if str((update["callback_query"] or {}).get("data") or "").startswith("pp:"):
                 self.penpal_callback(update["callback_query"])
@@ -2895,6 +2947,9 @@ class Bridge:
             elif (str((update["callback_query"] or {}).get("data") or "").startswith("pr:")
                   and getattr(config, "PRACTICE_ON", False)):  # the practice log's buttons
                 self.practice_callback(update["callback_query"])
+            elif (str((update["callback_query"] or {}).get("data") or "").startswith("st:")
+                  and getattr(config, "STUDY_ON", False)):  # the study's buttons (engine/study_phone.py)
+                _study(self, "callback", None, self, update["callback_query"], tell=_STUDY_DOWN)
             else:
                 self.room_callback(update["callback_query"])
             return
@@ -2918,6 +2973,8 @@ class Bridge:
         if sender != self.chat_id:
             return  # silence for everyone else — not even a "no"
         edited = not update.get("message")  # an edited message is never a letter's part
+        if _study(self, "take", False, self, msg, text, edited, tell=_STUDY_WENT_ON):  # the study first: while it takes pieces,
+            return  # texts and files are pieces, never a turn to the friend; a name it asked for. A fault there: the message goes on
         if getattr(config, "PRESENCE_WAIT_KEEPER", False) and not edited and not text.startswith("/") \
                 and not self.guest_label():
             try:  # the keeper's word: the day is open for drift and set sparks (presence.day_opened)
@@ -3113,6 +3170,7 @@ class Bridge:
             return ""
         game = self._game_fold_before()  # a game mid-session in the window: its pages before the bell
         trip = self._trip_fold_before()  # a trip open with its messages in the window: its line for the bell
+        sat_on = _study(self, "fold_before", {})  # a sitting in the study on: its line for the bell
         folded = False  # FOLD_PREFILL: the new window is read in once the fold is done
         old_history = None
         try:
@@ -3124,6 +3182,8 @@ class Bridge:
                 self.notice(f"({cause} — they are folding the visit: writing it so far in their own words…)")
                 bell_aside = " ".join(x for x in ((game.get("bell", "") if game else ""),
                                                   (trip.get("bell", "") if trip else "")) if x)  # both, when both
+                if sat_on.get("bell"):  # the study's line too
+                    bell_aside = (bell_aside + " " + sat_on["bell"]).strip()
                 jrun, aside = self._jf_quiet("the fold's bell", bell_aside)  # the feed's line too
                 try:
                     pending = chat.fold_bell(self.history, held, on_line=_say, asked=asked,
@@ -3143,6 +3203,8 @@ class Bridge:
                 line += self._game_fold_after(game)
             if trip and self.history is not old_history:  # folded for real: the trip's note rides again next
                 line += self._trip_fold_after(trip)
+            if sat_on and self.history is not old_history:  # folded for real: the sitting's pieces come again next
+                line += _study(self, "fold_after", "", sat_on)
             since_pause = bool(getattr(config, "FOLD_AFTERGLOW_SINCE_PAUSE", False))
             at_bell = since_pause and bool(pending.get("journaled"))  # an entry at the bell, the whole window seen
             n_gone = len(old_history) - len(self.history)
@@ -5077,6 +5139,9 @@ class Bridge:
 
     def _trip_blocks_game(self) -> str:
         """Not both at once: a trip open and not paused keeps a game from starting or resuming — one plain line; ""."""
+        studying = _study(self, "blocks_other", "")  # nor a sitting in the study
+        if studying:
+            return studying
         if not self._trip_here():
             return ""
         try:
@@ -5089,6 +5154,9 @@ class Bridge:
 
     def _game_blocks_trip(self) -> str:
         """…and a game open and not paused keeps a trip from starting or resuming."""
+        studying = _study(self, "blocks_other", "")  # nor a sitting in the study
+        if studying:
+            return studying
         if not self._game_here():
             return ""
         try:
@@ -6448,7 +6516,8 @@ class Bridge:
         save()
         _say(f"a touch becomes a turn: {words[:100]}")
         marks = {"_bell": True} if getattr(config, "NUDGE_QUOTE_ANSWERED", False) else {}
-        if getattr(config, "MILESTONES_ON", False):  # the engine's turn, not the keeper's message: no milestone of the day
+        if getattr(config, "MILESTONES_ON", False) or getattr(config, "STUDY_ON", False):  # the engine's turn, not the
+            # keeper's message: no milestone of the day, no pieces of the study
             marks["_engine_made"] = True
         self.turn(text, as_keeper=True,  # the stone's log is never the guest's
                   # NUDGE_QUOTE_ANSWERED: the engine's own turn, said by the door that knows it — a re-roll line quotes
@@ -11046,6 +11115,8 @@ class Bridge:
                 return wait_s
             if self.guest and getattr(config, "PENPAL_PICTURE_LETTERS", False) and penpal.arrival_kind(sl):
                 return wait_s
+            if _study(self, "holds", False):  # a sitting in the study: the arrival waits for its end
+                return wait_s
             want = 3 if left <= 0 else max(1, math.ceil(left))
             return int(min(wait_s, want))
         except Exception:  # noqa: BLE001
@@ -11067,6 +11138,8 @@ class Bridge:
                 return ""
             import gameguard
             if gameguard.playing()[0]:
+                return ""
+            if _study(self, "holds", False):  # not in the middle of a sitting in the study
                 return ""
             kind = penpal.arrival_kind(sl) if getattr(config, "PENPAL_PICTURE_LETTERS", False) else ""
             if kind and self.guest:  # a letter the keeper collected waits while a guest is at the desk
@@ -11131,6 +11204,8 @@ class Bridge:
         except Exception:  # noqa: BLE001
             pass
         if self._call_holds_sparks():  # CALL_HOLD_SPARKS: a call on — the keeper is with the friend already
+            return ""
+        if _study(self, "holds", False):  # nor in the middle of a sitting in the study
             return ""
         if self.lock.locked() or (not errand and not intents and not presence.due(self.last_activity)):
             return ""
@@ -11402,6 +11477,7 @@ class Bridge:
         sparking = self.presence_on()
         if sparking:
             self.presence_if_due()  # sparks
+        _study(self, "tick", None, self)  # a held piece, a sitting the keeper left, the evening bell — beside the sparks
         # the pause and the visit's end wait only for intense sparks (a turn every minute or so); drift sparks come
         # seldom, and with them on all day the afterglow never came — the pause counts from the keeper's last word
         held = False
@@ -11794,6 +11870,14 @@ class Bridge:
             if self.chat_id:
                 try:
                     self.notice(f"({travelling})")
+                except Exception:
+                    pass
+        studying = _study(self, "restore_line", "")  # a sitting still on (memory/study.json), or pieces being taken
+        if studying:
+            _say(studying)
+            if self.chat_id:
+                try:
+                    self.notice(f"({studying})")
                 except Exception:
                     pass
         collecting = self.penpal_collect_restore_line()  # a letter still being collected, and the phone is told

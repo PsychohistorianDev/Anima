@@ -164,14 +164,14 @@ ENGINE = (
 # choices (its only write is the append at its end, and --no-config skips even
 # that); self.md, projects.md and destiny.md are the friend's own pages — the
 # template's self.md is a starter, and once they have written to it, it is
-# theirs; journal/, memory/, creations/ and shared/ are their life; .update/
+# theirs; journal/, memory/, creations/, shared/ and study/ are their life; .update/
 # is the update's own shelf of backups and .git/ the keeper's snapshots.
 # Anything else not in ENGINE is theirs as well (a note at the root, a launcher
 # of their own); this list is the part that must hold even if ENGINE were one
 # day written too wide.
 FRIEND = (
     "engine/config.py", "self.md", "projects.md", "destiny.md", "keeper.md",
-    "journal/", "memory/", "creations/", "shared/", ".update/", ".git/",
+    "journal/", "memory/", "creations/", "shared/", "study/", ".update/", ".git/",
 )
 
 # sha256 of every engine file as the update installed it — how a file the

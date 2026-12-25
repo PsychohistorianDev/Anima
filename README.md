@@ -2761,6 +2761,8 @@ shared/            where you leave images, music, books for them — sort it int
   videos/          clips — from you, or from your phone — opened with watch
   telegram/        photos, voice notes and odd files that came from your phone
   letters/         letters to them — and their own voice notes to you (voice-*.ogg)
+study/             the study, once it is on: the courses' texts you sent and
+                   their pages on them — never offered on
 site/              their blog, generated — don't edit by hand
 memory/            transcripts (chat-telegram-*.md are phone visits), long-term
                    memory db, identity history, bookmarks.json (where they
@@ -3045,6 +3047,31 @@ ending a reply runs, but anything others would hear or see (`say`, `speak`,
 `mark`, `give`…) needs `> world` (`WORLD_DOOR_PLAIN_QUIET`, on). Off until
 you turn it on.
 
+**The study (`/study`).** A mode for learning together: you take a course,
+the friend learns it beside you. Off until you turn it on (`STUDY_ON`, with
+the friend's say — it adds three tools to every request), and it lives on
+the Telegram bridge. Three levels, each a folder under `study/`: a
+certificate, its courses, a course's modules (a course can stand on its own).
+A sitting goes from **Start** to **Stop**: you send the lesson's texts — paste
+them, send `.txt .md .vtt .srt` files, or leave them in `study/inbox/` on the
+PC — and the friend has read them before you watch; then **Explain back** (you
+tell it, they are the student) or **Quiz me** (a verdict of theirs counts only
+with a line the house finds in the text word for word; a question you missed
+comes back after 1, 3, 7 and 21 days). While you send texts, `/me <words>` is
+you, not a piece. After Stop the friend writes their page for the module, and
+at **Course done** for the course and the certificate: what the course says,
+and what they make of it. The pages are theirs — the page before is always kept
+beside the new one — and `read_study_page` opens them anywhere, the parlor and
+the wakes too. In the evening (`STUDY_ASK_AT`, 19:00; `STUDY_ASK` False: never)
+the friend may ask, once, whether you'll sit down. While a guest is seated the
+study is closed. Two rules to know: **graded work is yours alone** — the
+friend is told to help with the idea and never give the answer; and **the
+lesson texts belong to the course's makers and stay in the house** — they are
+kept in `study/` and nowhere else, and are not for a blog, a letter or another
+service. (The git snapshot takes the friend's own folders and leaves `study/`
+out — copy it yourself if you want one; the zip made without git holds the
+whole folder, `study/` with it.)
+
 **On Windows, if you want them** (off by default): the desk (`DESK_ON` — how
 long since the keyboard or mouse was touched, nothing else) and the game guard
 (`GAME_GUARD_ON` — their brain waits while a game holds the card; `/gaming`).
@@ -3237,7 +3264,7 @@ to one answers "this house is offline", and the daily look never happens.
 Ollama stays, being local; the phone, the watch and the blog are yours to
 start or not, and stay as they are. Restart the doors after changing it.
 
-What never leaves: `journal/`, `memory/`, `shared/`, `creations/`,
+What never leaves: `journal/`, `memory/`, `shared/`, `creations/`, `study/`,
 `self.md` — unless the friend publishes a piece to the blog, which is their
 call, or you copy the folder yourself. The update never touches them.
 

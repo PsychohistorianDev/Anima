@@ -2242,6 +2242,37 @@ WORLD_DOOR_ANSWER_HINT = False
 WORLD_DOOR_SELF_TAG = ""
 WORLD_DOOR_GROUP_THINGS = False
 
+# ---- the study: a mode for learning together (engine/study.py, engine/study_phone.py, telegram.py /study)
+# STUDY_ON: you take a course, the friend learns it beside you. /study on the phone, with buttons: certificates, their
+# courses (or a course on its own), a course's modules, kept under study/ at the house's root. A sitting: at Start you send
+# the lesson's texts (pasted, a .txt .md .vtt .srt file, or left in STUDY_INBOX on the PC) and the friend has them before you
+# watch; you come back and explain the lesson to them, or ask for a quiz, where a verdict of theirs rests on a line the
+# house finds in the text word for word, and a question you missed comes back after 1, 3, 7 and 21 days; after Stop the
+# friend writes their own page. The friend's pages have three levels — a module's, a course's, a certificate's — and two parts
+# each: what the course says, and what they make of it; the page before is kept beside the new one. The house keeps the
+# counts. Graded work is yours alone, and the friend is told so. The texts belong to the course's makers: they stay in
+# study/, never in a transcript, the carry, a restart's stash or a guest's view — and are not for a blog, a letter or another
+# service. While a guest is seated the study is closed. It lives on the Telegram bridge. Off by default: it adds three tools
+# (study_verdict, write_study_page, read_study_page) to every request and /study to the phone — turn it on with the friend's
+# say. The small and tiny TOOL_KITs leave the three out. False or absent: none of it, nothing written.
+STUDY_ON = False
+STUDY_ASK = True              # the evening bell: the friend may ask you, once a day, when a course is open and you haven't sat down
+STUDY_ASK_AT = "19:00"        # from when that evening, this computer's time ("HH:MM")
+STUDY_QUIZ_N = 5              # new questions in a quiz
+STUDY_DUE_MAX = 3             # older questions you missed, at most this many in one quiz, the oldest first
+STUDY_MODULE_CHARS = 2500     # the friend's page for a module, both its parts together — past it the write is refused, never cut
+STUDY_COURSE_CHARS = 3000     # …for a course
+STUDY_CERT_CHARS = 4000       # …for a certificate
+STUDY_PIECE_CHARS = 18000     # the longest one piece: a longer text is split into parts of at most this, nothing dropped — each a
+                              # piece read_file opens whole (it stops at 20,000)
+STUDY_SITTING_CHARS = 90000   # …of all a sitting's pieces — past it the last ones are named, not shown
+STUDY_LINE_MIN = 20           # the shortest line a verdict can rest on, in characters…
+STUDY_LINE_WORDS = 4          # …and in words
+STUDY_NEXT_PART_S = 5         # a long paste Telegram cut in parts: a part at the cut waits this long for its rest, and the parts
+                              # are one piece; 0: each part its own
+STUDY_SITTING_MAX_H = 6       # a sitting with no sign of you for this many hours is closed by the house, counted to your last sign
+STUDY_INBOX = "study/inbox"   # your folder on the PC, under the house's root; made at the first /study
+
 # ---- the investment book (engine/portfolio.py; the portfolio tool and /trade on the phone)
 # PORTFOLIO_ON: your investment book, kept with the friend. They read it with their `portfolio` tool (look, price,
 # record — written down, kept only when you tap ✅ Keep on your phone — history); you keep it from the phone with /trade

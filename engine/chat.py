@@ -103,8 +103,56 @@ def eyes_turn(t) -> bool:
         return False
 
 
+def _study_shown(turns: list[dict], guest: str = "") -> list[dict]:
+    """STUDY_ON: a request's turns — a sitting's turns set aside while a guest is seated (study.guest_view). Fails closed: a
+    fault there leaves every turn of the study out of the request's sight."""
+    if not getattr(config, "STUDY_ON", False):
+        return turns
+    try:
+        import study
+        return study.guest_view(turns, guest)
+    except Exception as e:  # noqa: BLE001
+        print(f"   (the study's guest view: {type(e).__name__}: {e} — its turns set aside for a guest)", flush=True)
+        try:
+            here = bool(guest) or bool(tools._guest_seated())
+        except Exception:  # noqa: BLE001
+            here = True
+        return study_bare(turns, "(set aside while a guest is seated)") if here else turns
+
+
+def study_bare(turns: list[dict], said: str) -> list[dict]:
+    """STUDY_ON: the study's turns without its texts, made here with no call into it — when its own view failed."""
+    out = []
+    for t in turns:
+        if isinstance(t, dict) and t.get("_study"):
+            t = {k: v for k, v in dict(t, content=said).items()
+                 if k not in ("_table", "images", "_study_kept", "_study_pieces", "_study_start")}
+            if isinstance(t.get("tool_calls"), list):
+                t["tool_calls"] = [dict(c, function={"name": (c.get("function") or {}).get("name") or "", "arguments": {}})
+                                   for c in t["tool_calls"] if isinstance(c, dict)]
+        out.append(t)
+    return out
+
+
+def _study_eyes(history: list[dict]) -> dict:
+    """STUDY_ON: the study's keys for the pictures a step's tools put before the friend's eyes, when one was the study's."""
+    for t in reversed(history):
+        if t.get("role") != "tool":
+            break
+        if t.get("_study_read"):
+            return {"_study": "read", "_study_read": t["_study_read"]}
+    return {}
+
+
+def _study_result() -> dict:
+    """STUDY_ON: the keys a tool's result carries when it is a text of the study's (tools.study_result); {} else."""
+    return tools.study_result() if getattr(config, "STUDY_ON", False) else {}
+
+
 def _said_as(t: dict, name: str) -> tuple[str, str]:
     """A turn as the transcript has it: (its label, its words)."""
+    if getattr(config, "STUDY_ON", False) and "_study_kept" in t:  # the study's own turn: a stand-in for its pieces
+        t = dict(t, content=t["_study_kept"])
     who = (guest_who(t["_guest"]) if t.get("_guest") else config.USER_NAME) if t["role"] == "user" else (f"{name} (after writing, while they were away)" if t.get("_after") else name)
     if t.get("_trip"):  # the place's words, carried by the keeper — not theirs
         who = _carried_who(t) or who
@@ -248,6 +296,8 @@ def _carry_keys(t: dict) -> dict:
             out["_table"] = worldtrip.world_mark(str(t["_trip"]))
         except Exception:  # noqa: BLE001
             pass
+    if getattr(config, "STUDY_ON", False) and t.get("_study"):  # a sitting's turn stays one, set aside for a guest there
+        out["_study"] = t["_study"]
     return out
 
 
@@ -533,6 +583,8 @@ def _speakers():
         who_re = re.compile(rf"^\*\*({re.escape(keeper)}|engine — a spark|engine — the game|engine — the trip|{re.escape(EYES_LABEL)}|"
                             rf"[^*\n]{{1,80}}? \(carried by {re.escape(keeper)} — not {re.escape(keeper)}'s words\)|"
                             rf"{name}(?: \(after writing, while they were away\))?):\*\* ", re.M)
+    if getattr(config, "STUDY_ON", False):  # the study's own turns
+        who_re = re.compile(who_re.pattern.replace(r"engine — the game|", r"engine — the game|engine — the study|", 1), re.M)
     if guests_back_on():  # a guest's turns and the world door's follow-ups, read back as what they were — last, so no label above changes
         end = r"):\*\* "
         who_re = re.compile(who_re.pattern[:-len(end)] + "|engine — the door|" + _guest_labels() + end, re.M)
@@ -637,6 +689,8 @@ def load_transcript(path: Path) -> list[dict]:
             turns.append({"role": "user", "content": content, "_engine": True, "_spark": True})
         elif who in ("engine — the game", "engine — the trip"):  # a game's or a trip's wrap-up bell, as the engine's
             turns.append({"role": "user", "content": content, "_engine": True, "_engine_label": who})
+        elif getattr(config, "STUDY_ON", False) and who == "engine — the study":  # the study's own turns
+            turns.append({"role": "user", "content": content, "_engine": True, "_engine_label": who})
         elif who.endswith(f" — not {keeper}'s words)"):  # the place's words, carried in by the keeper, marked again
             place = who[:who.rfind(" (carried by ")]
             t = {"role": "user", "content": content, "_trip": place}
@@ -654,6 +708,12 @@ def load_transcript(path: Path) -> list[dict]:
         turns[0].update(fold)
     if getattr(config, "ALERTS_ON", False):
         _alert_marks_back(turns)
+    if getattr(config, "STUDY_ON", False) and turns:  # before _keep_as_written: no label changes by it
+        try:
+            import study
+            study.marks_back(turns)
+        except Exception as e:  # noqa: BLE001 — a pick-up goes on
+            print(f"   (the study's marks on a transcript read back: {type(e).__name__}: {e})", flush=True)
     if turns and keep_written_on():
         _keep_as_written(turns, read, body, whole and _foot_at(text, who_re) < len(text))
     return turns
@@ -1380,7 +1440,7 @@ def fold_bell(history: list[dict], held: int, on_line=None, asked: bool = False,
                 fn["name"] = cname
                 say(f"   · {cname}: {tools.headline(result, 100)}")
                 tr = {"role": "tool", "tool_name": cname, "_engine": True,
-                      "content": f"[this is what YOUR {cname} tool returned]\n{result}"}
+                      "content": f"[this is what YOUR {cname} tool returned]\n{result}", **_study_result()}
                 history.append(tr)
                 msgs.append(render_turn(tr))
                 if held:
@@ -2522,8 +2582,9 @@ def _alert_shown(history: list[dict], veil: dict | None) -> list[dict]:
 
 def _veiled(history: list[dict]) -> list[dict]:
     """The history as a request made outside a turn (the fold, the pause, a prefill) sends it: with a guest seated, the
-    alert desk's turns as _alert_veil shows them; else the history itself (with the knob off, always)."""
-    return _alert_shown(history, _alert_safe(history, ""))
+    alert desk's turns as _alert_veil shows them and a sitting's set aside; else the history itself (with the knobs
+    off, always)."""
+    return _study_shown(_alert_shown(history, _alert_safe(history, "")))
 
 
 def one_turn(history: list[dict], user_text: str, images: list[str] | None = None,
@@ -2670,7 +2731,7 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
     veil = _alert_safe(history, guest)  # ALERTS_GUEST_SCRUB: {} with no guest here or the knob off
 
     def messages() -> list[dict]:
-        return [system] + [render_turn(t) for t in _alert_shown(history, veil)]
+        return [system] + [render_turn(t) for t in _study_shown(_alert_shown(history, veil), guest)]
 
     failed: list[str] = []      # tool calls that did NOT do what they asked
     succeeded: list[str] = []   # tool calls that did
@@ -3283,7 +3344,7 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
             if msg.get("recovered_call") and msg["recovered_call"][0] == name:
                 frame = (f"[your {name} call was written out as words — the engine ran it for you as written; "
                          "next time call the tool itself] " + frame)
-            history.append({"role": "tool", "tool_name": name, "content": f"{frame}\n{result}"})
+            history.append({"role": "tool", "tool_name": name, "content": f"{frame}\n{result}", **_study_result()})
             if held_now:
                 held_run.held(name, history[-1])  # the result the friend reads for it: the line goes there at the end
         if rested is not None:
@@ -3343,7 +3404,7 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
         if imgs:
             history.append({"role": "user",
                             "content": "(here is what is before your eyes — what you asked to look at, or what you just made)",
-                            "images": imgs, **eyes_marks()})
+                            "images": imgs, **eyes_marks(), **_study_eyes(history)})
 
     history.append({"role": "assistant", "content": "(I got lost in my tools — say that again?)"})
     if same_stop:  # the stop on the last step, or a last step with a call and no words
