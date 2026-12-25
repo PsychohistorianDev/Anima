@@ -26,6 +26,18 @@ tagged on its own: the first tag after the rename is v0.13.)
   guest seated the sitting's turns are set aside and every tool that opens a file refuses the folder. `study/` is in
   `.gitignore`. A fault in the study never stops an ordinary message. Off or absent: no tool, no command, no file, every
   request, `/help` and the tool list as before.
+- **The study: a picture as a piece** (`STUDY_PICTURES`, on; nothing of it while `STUDY_ON` is off): a photo, an album or a
+  `.png .jpg .jpeg .webp` file sent while pieces are taken — its caption the title — has its words read off it by the friend's
+  own brain, in one plain request outside the conversation (no system prompt, no tools, no thinking, temperature 0). The words
+  are a piece marked "(read from a picture)", the picture is kept beside it, and both go to where they can be checked: the words
+  to the phone, with **Drop it**; the pictures before the friend's eyes on the sitting's opening turn (`STUDY_PICTURES_MAX` 6),
+  under a line that says how their eyes were used. A brain that is away or busy: the picture is kept and read at That's all, or
+  at the next chance; `/stop` ends the reading between two. One the brain refuses is kept and named, not put before the friend.
+  With llama-server's one slot and a `BRAIN_SLOT_DIR`, the visit's reading is saved and measured first (`STUDY_SAVE_SLACK`) and
+  laid back for the next message (without one, or under Ollama, that message may read the window again); while a picture is
+  read a small guard file keeps a wake's or another process's request outside, and no picture is read while one is at the
+  door. `STUDY_READ_TOKENS`, `STUDY_READ_WAIT_S` and `STUDY_READ_TIMEOUT_S` are its limits. False or absent: a picture is
+  refused there, and every request, call and file is as without it.
 - **The friend's own door to the world of the trips** (`WORLD_DOOR_ON`, off; with `WORLD_DOOR_URL` "" and
   `WORLD_DOOR_KEY_FILE` "" — both needed): instead of the keeper carrying every line by hand, on a trip opened through
   the door the friend acts in the outside text world themself with a new `world` tool — one action a call, in the

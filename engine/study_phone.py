@@ -5,7 +5,8 @@ Explain back, Quiz me, the quiet turn, Course done — and the evening bell. Tel
 
 Where the keeper's messages go: nothing asked, nothing taken — to the friend, as on any day. A name asked — the next text is
 the name. Taking pieces — a text (the parts of one long paste joined) or a .txt .md .vtt .srt file is a piece, never a turn to
-the friend; /me and the keeper's words, or a picture or a file whose caption begins with /me, goes to the friend and is no piece.
+the friend; so is a picture (STUDY_PICTURES), its words read off it by the brain in a bare request outside the conversation; /me
+and the keeper's words, or a picture or a file whose caption begins with /me, goes to the friend and is no piece.
 A sitting on — to the friend, an ordinary turn, with the pieces above it when the visit has let them go. A command alone on its
 line keeps its own road in every one of these.
 
@@ -15,8 +16,10 @@ exception is a line in brackets, never the bridge down.
 """
 from __future__ import annotations
 
+import base64
 import os
 import re
+import urllib.error
 import threading
 import time
 from pathlib import Path
@@ -184,7 +187,8 @@ SITTING_ROWS = [[("Explain back", "st:explain"), ("Quiz me", "st:quiz")], [("Mor
 
 
 def taking_text(t: dict) -> str:
-    return ("Send the pieces: paste them or send files. Each message is one piece; its first line may be its title. "
+    how = "paste them, or send files or pictures" if study.pictures_on() else "paste them or send files"
+    return (f"Send the pieces: {how}. Each message is one piece; its first line may be its title. "
             f"{len(t.get('pieces') or [])} in so far.\n· /me your words — to them, not a piece")
 
 
@@ -262,6 +266,8 @@ def press(b, data: str, msg: dict) -> str:
     close_left(b)
     _, kind, arg = (data.split(":") + ["", ""])[:3]
     study.touch()
+    if kind == "drop":
+        return drop(b, arg)
     if kind in ("shelf", "cert", "course"):
         return {"shelf": shelf, "cert": shelf_cert, "course": shelf_course}[kind](b, arg, msg)
     if kind in ("explain", "quiz", "more", "stop"):
@@ -523,14 +529,19 @@ def all_in(b, msg: dict, sure: bool = False) -> str:
     if s:
         if pieces and b.lock.locked():
             return MID_REPLY
+        stopped = read_unread(b, s["module"])
+        if stopped:
+            return stopped
         with study._LOCK:
             d = study.load()
+            pieces = d["taking"].get("pieces") or []
             d["taking"] = {}
             d["sitting"]["pieces"] = d["sitting"]["pieces"] + pieces
             study.save(d)
         panel(b, msg)
-        if pieces:
-            engine_turn(b, study.more_line(len(pieces)), "more pieces",
+        n = len(pieces) + len(study.late(d["sitting"], b.history))  # a picture given before its words were read: its words are new
+        if n:
+            engine_turn(b, study.more_line(n), "more pieces",
                         away="(their brain is away — the pieces are kept; they come to them with your next message)",
                         mid="(they were mid-reply — the pieces reach them with your next message)")
         return ""
@@ -547,6 +558,10 @@ def all_in(b, msg: dict, sure: bool = False) -> str:
         study.update(taking={})
         return "The module's folder is not where it was — nothing started."
     settle_owed(b)
+    stopped = read_unread(b, m["id"])
+    if stopped:
+        return stopped
+    pieces = study.load()["taking"].get("pieces") or []
     study.start(m, pieces)
     panel(b, msg)
     engine_turn(b, study.opening_line() if pieces else study.opening_bare_line(), "a sitting's opening",
@@ -556,7 +571,8 @@ def all_in(b, msg: dict, sure: bool = False) -> str:
 
 
 # ---- the engine's turns -----------------------------------------------------------------------------------------------
-def _turn(b, text: str, marks: dict, what: str, quiet: bool = False, wait: float = 0, spark: bool = False) -> tuple[str | None, str]:
+def _turn(b, text: str, marks: dict, what: str, quiet: bool = False, wait: float = 0, spark: bool = False,
+          pictures: list | None = None) -> tuple[str | None, str]:
     """One engine turn in the visit, as a trip's wrap-up is (a bare turn, kept in the history, the whole tool list): (the friend's
     words, "") — "" when they rested — or (None, "mid" | "away"). Their words go to the keeper as their message; a spark's, as a
     spark's."""
@@ -575,8 +591,8 @@ def _turn(b, text: str, marks: dict, what: str, quiet: bool = False, wait: float
             threading.Thread(target=b._typing, args=(over,), daemon=True).start()
         jrun = b._jf_run_start("the study: " + what)
         marks = dict(marks, _engine=True, _engine_label=study.LABEL)
-        chat.one_turn(b.history, text, on_event=lambda k, p: events.append((k, p)), mode=b.TAG, think_retries=0,
-                      think_remind=False, bare=True, marks=marks)
+        chat.one_turn(b.history, text, images=pictures or None, on_event=lambda k, p: events.append((k, p)), mode=b.TAG,
+                      think_retries=0, think_remind=False, bare=True, marks=marks)
         study.mark_steps(b.history, marks["_study"])
         b._checkpoint()
         # what was said to the keeper — not the reason a do_nothing gives, nor the "(…)" of a turn with no words
@@ -615,11 +631,14 @@ def engine_turn(b, text: str, what: str, away: str, mid: str, kept: str = "") ->
     s = study.sitting()
     marks = study.above(s, b.history)
     n = len(marks.get("_study_pieces") or [])
+    pictures = study.eyes(s, marks)
+    if pictures:
+        marks["_study_eyes"] = len(pictures)
     if n:
         marks["_study_kept"] = study.stand_in(s, n) + "\n\n" + (kept or text)
     elif kept and kept != text:
         marks["_study_kept"] = kept
-    said, why = _turn(b, text, marks, what)
+    said, why = _turn(b, text, marks, what, pictures=pictures)
     if said is None:
         _send(b, mid if why == "mid" else away)
         return False
@@ -740,7 +759,7 @@ def take(b, msg: dict, text: str, edited: bool) -> bool:
         return False
     if _me_caption(msg) or not ask and not d["taking"]:
         return False
-    media = any(msg.get(k) for k in ("photo", "_batch", "document"))
+    media = any(msg.get(k) for k in ("photo", "_batch", "document") + (_VIDEOS if d["taking"] and study.pictures_on() else ()))
     if not media and (not text or is_command(text)):
         return False  # a voice note, a sticker: to the friend as on any day; a command: its own road
     if edited and not d["taking"]:
@@ -851,6 +870,8 @@ def _piece(b, msg: dict, text: str, edited: bool) -> bool:
     if edited:
         _send(b, "That was an edit — the piece stays as it first came. Send it again if it should change.")
         return True
+    if study.pictures_on() and _picture(b, msg):
+        return True
     if msg.get("document"):
         doc = msg["document"]
         name = Path(doc.get("file_name") or "file").name
@@ -882,8 +903,13 @@ def _keep(b, text: str, titled: bool = True, caption: str = "") -> None:
     if m is None:
         _send(b, "The module's folder is not where it was — that piece was not kept.")
         return
-    late = time.time() - float(t.get("t") or 0) > PANEL_AGAIN_S
-    t = _add(study.keep_text(m, text, titled, caption))
+    _count_in(b, study.keep_text(m, text, titled, caption))
+
+
+def _count_in(b, pieces: list[dict]) -> None:
+    """New pieces among the ones taken, and the panel's count."""
+    late = time.time() - float(study.load()["taking"].get("t") or 0) > PANEL_AGAIN_S
+    t = _add(pieces)
     study.touch()
     if late:
         panel(b)
@@ -893,6 +919,198 @@ def _keep(b, text: str, titled: bool = True, caption: str = "") -> None:
                   reply_markup=b._pp_markup(TAKING_ROWS))
         except Exception:  # noqa: BLE001
             pass
+
+
+# ---- a picture as a piece (STUDY_PICTURES) -----------------------------------------------------------------------------------------
+_VIDEOS = ("video", "video_note", "animation")
+PICTURE_EXTS = (".png", ".jpg", ".jpeg", ".webp")
+WORDS_BACK = 3000
+PAST_DROPPING = "That piece is past dropping — it is in the module as it stands."
+
+
+def _picture(b, msg: dict) -> bool:
+    """A photo, an album, a picture file: each one a piece, its words read off it now or before the sitting starts. A file or a
+    video that is neither text nor a picture is refused. False: a text, or a text file."""
+    for k in _VIDEOS:
+        if msg.get(k):
+            _send(b, _neither(msg[k].get("file_name") or {"video_note": "a video note"}.get(k, "a video")))
+            return True
+    items = list(msg.get("_batch") or []) or [msg]
+    if not any(m.get("photo") or m.get("document") for m in items):
+        return False
+    if items == [msg] and Path((msg.get("document") or {}).get("file_name") or "").suffix.lower() in study.TEXT_EXTS:
+        return False
+    waits = False
+    for i, m in enumerate(items):
+        if m.get("photo"):
+            it, name = m["photo"][-1], "a photo"
+        elif m.get("document"):
+            it, name = m["document"], Path(m["document"].get("file_name") or "file").name
+            if Path(name).suffix.lower() not in PICTURE_EXTS:
+                _send(b, _neither(name))
+                continue
+        else:
+            continue
+        size = int(it.get("file_size") or 0)
+        try:
+            data = b"" if size > study.MAX_PICTURE_BYTES else b.download(it["file_id"])[0]
+        except Exception as e:  # noqa: BLE001 — this one alone: the others of the album are taken
+            _log(f"study: a picture was not fetched — {type(e).__name__}: {e}")
+            which = f"Picture {i + 1} of {len(items)}" if len(items) > 1 else "That picture"
+            _send(b, f"{which} could not be fetched ({_not_fetched(e)}) — send it again.")
+            continue
+        if max(size, len(data)) > study.MAX_PICTURE_BYTES:
+            _send(b, f"That picture is too large for the house ({max(size, len(data)) / 1048576:.1f} MB) — send a smaller one.")
+            continue
+        if not study.picture_kind(data):
+            _send(b, _neither(name))
+            continue
+        module = study.by_id(study.load()["taking"].get("module") or "", "module")
+        if module is None:
+            _send(b, "The module's folder is not where it was — that piece was not kept.")
+            return True
+        p = study.keep_picture(module, data, str(m.get("caption") or ""))
+        _count_in(b, [p])
+        waits = waits or _eyes_busy(b)  # one that had to wait: the rest of an album waits with it
+        if not waits:
+            _send(b, "(reading the picture…)")
+            waits = bool(_read(b, module, p))
+        if waits:
+            _send(b, _later(p))
+    return True
+
+
+def _not_fetched(e: BaseException) -> str:
+    why = getattr(e, "reason", e)
+    return ("it took too long" if isinstance(why, TimeoutError) or "timed out" in str(why) else
+            "Telegram refused it" if isinstance(e, (urllib.error.HTTPError, RuntimeError)) else "the connection dropped")
+
+
+def _neither(name: str) -> str:
+    return f"That is not text or a picture the house can read ({name}) — paste the words instead."
+
+
+def _later(p: dict) -> str:
+    return f"(the picture is kept as piece {p['n']}; its words will be read before the sitting starts)"
+
+
+def _eyes_busy(b) -> bool:
+    """Whether the brain is at something else now: a reply, an afterglow, the night, a wake, a live call (whose next
+    answer would wait behind it) — or its door is shut because another program of the house's, or a game, has the card. The
+    picture then waits; nothing of the house waits for it."""
+    import brain
+    import gameguard
+    import presence
+    if b.lock.locked() or b._glows or (b._night and b._night.is_alive()) or presence.waking() or call_live(b):
+        return True
+    return brain.api() == "llama" and not brain.awake() and bool(gameguard.playing()[0] or brain.card_held())
+
+
+def _read(b, module: dict, p: dict) -> str:
+    """One picture read — a bare request of the house's, under the visit's lock, no turn of the friend's — its piece written, and the
+    result on the phone: "". "away" or "busy" when it was not read now: nothing is changed or said, the picture waits. The lock is
+    held no longer than STUDY_READ_WAIT_S and STUDY_READ_TIMEOUT_S together."""
+    import ollama_client
+    words, cut, why, refused = "", False, "", {}
+    if not b.lock.acquire(blocking=False):
+        return "busy"
+    try:
+        picture = base64.b64encode((module["path"] / "pieces" / p["pic"]).read_bytes()).decode("ascii")
+        words, cut = ollama_client.read_picture(picture, study.READ_WORDS, study.cap("STUDY_READ_TOKENS", 2000),
+                                                study.cap("STUDY_READ_WAIT_S", 20), study.cap("STUDY_READ_TIMEOUT_S", 90))
+        why = "" if words.strip() else "nothing came back"
+    except ollama_client.BrainUnavailable as e:
+        _log(f"study: a picture was not read — {e}")
+        if not isinstance(e.__cause__, urllib.error.HTTPError):
+            return "busy" if isinstance(e, ollama_client.BrainBusy) else "away"
+        why, refused = "the brain refused it", {"refused": True}  # a turn with it would be refused too: never put before the friend's eyes
+    except OSError as e:
+        why = study._plain_why(e)
+    except Exception as e:  # noqa: BLE001 — an answer that is none: this picture's alone, never the sitting's
+        _log(f"study: a picture was not read — {type(e).__name__}: {e}")
+        why = "nothing came back"
+    finally:
+        # the door may be open for it: the bridge's idle close counts from here, as from a reply, though it closed once before
+        b._picture_at = b.last_activity = time.time()
+        b._idle_down_at = 0.0
+        b.lock.release()
+    rows = [[("Drop it", f"st:drop:{module['id']}-{p['n']}")]]
+    if why:
+        got = [dict(p, read="failed", **refused)]
+        text = f"That picture could not be read ({why}). It is kept as a picture for them to look at; paste the words if you have them."
+    else:
+        got = study.picture_words(module, p, words)
+        words = words.strip()
+        if got[0]["read"] == "none":
+            text = f"Piece {p['n']}: no words found in that picture. It is kept as a picture for them to look at."
+        else:
+            text = (f"Piece {p['n']}, read from your picture — it is kept. If the words are wrong, press Drop it and send it again, or paste "
+                    "the words:\n\n" + words[:WORDS_BACK] + (f"… ({len(words):,} characters in all)" if len(words) > WORDS_BACK else ""))
+        if cut:
+            text += "\n\n(the reading stopped at its limit — the picture may hold more)"
+    study.was_read(module["id"], p, got)
+    _menu(b, text, rows)
+    return ""
+
+
+STOPPED = "(stopped — nothing was given to them yet; the pieces are kept, and That's all reads the pictures that are left)"
+
+
+def _still_waiting(some: list[dict], why: str) -> str:
+    """At That's all, for the pictures that could not be read now."""
+    who = "their brain is away" if why == "away" else "their eyes are busy"
+    n = [str(p["n"]) for p in some]
+    if len(n) == 1:
+        return f"({who} — piece {n[0]} is kept; they will see the picture, and its words are read at the next chance)"
+    return (f"({who} — pieces {', '.join(n[:-1])} and {n[-1]} are kept; they will see the pictures, and their words are read at the "
+            "next chance)")
+
+
+def read_unread(b, module_id: str) -> str:
+    """At That's all: the module's pictures no one has read yet, read first, one by one — whether the friend's eyes are free is asked
+    before each, and the first that has to wait ends the asking: the rest wait with it. The keeper's /stop is looked for all the while, and
+    taken between two: the line that says so, else ""."""
+    todo = study.waiting(study.load(), module_id)
+    module = study.by_id(module_id, "module") if todo else None
+    if module is None:
+        return ""
+    _send(b, f"(reading {study.count(len(todo), 'picture')} first…)")
+    watch = b._stop_watch_start()
+    try:
+        for i, p in enumerate(todo):
+            why = "busy" if _eyes_busy(b) else _read(b, module, p)
+            if why:
+                _send(b, _still_waiting(todo[i:], why))
+                break
+            if watch and watch[2].get("uid") is not None:
+                break
+    finally:
+        b._stop_watch_end(watch)
+    uid = watch[2].get("uid") if watch else None
+    if uid is None:
+        return ""
+    if b._stop_seen.get(uid) == "lapsed":
+        b._stop_seen[uid] = "again"  # answered here: the poll, handed the same /stop next, has nothing to add
+    return STOPPED
+
+
+def drop(b, arg: str) -> str:
+    """Drop it: a picture piece out of the ones taken (or kept from a cancelled start), its files set aside."""
+    mid, _, n = arg.rpartition("-")
+    module = study.by_id(mid, "module")
+    with study._LOCK:
+        d = study.load()
+        t = d["taking"]
+        some = t["pieces"] if t.get("module") == mid else d["kept"].get(mid) or []
+        out = [p for p in some if p.get("pic") and n in (str(p["n"]), str(p.get("of")))]
+        if not out or module is None:
+            return PAST_DROPPING
+        study.drop_piece(module, out)
+        some[:] = [p for p in some if p not in out]
+        study.save(d)
+    if t.get("module") == mid:
+        _count_in(b, [])
+    return f"Dropped: piece {n}. It is set aside in the module's folder and is not shown to them."
 
 
 def part_check(b, update: dict) -> None:
@@ -932,6 +1150,9 @@ def keeper_marks(b, marks: dict | None, spark: bool = False) -> dict | None:
     """The keys of a turn of the keeper's while a sitting is on: the study's, and its pieces above their words when the visit let
     them go. A spark, a turn the engine made, a guest here, no sitting: as it came."""
     study.HERE.on = False
+    old, b._study_eyes = getattr(b, "_study_eyes", []), []  # a turn that failed leaves its pictures waiting: the keeper's own stay
+    if old:
+        b.attached = [a for a in b.attached if not any(a is x for x in old)]
     if spark or any((marks or {}).get(k) for k in ("_engine", "_engine_made", "_bell")):
         return marks
     close_left(b)
@@ -947,6 +1168,10 @@ def keeper_marks(b, marks: dict | None, spark: bool = False) -> dict | None:
     keys = study.above(s, b.history) if not d["taking"] else {"_study": s["id"]}  # /me between pieces: the keeper's words alone
     if keys.get("_table") and (marks or {}).get("_table"):
         keys["_table"] += "\n\n" + marks["_table"]
+    b._study_eyes = study.eyes(s, keys)  # the pieces' pictures, before any of the keeper's own
+    if b._study_eyes:
+        b.attached = b._study_eyes + b.attached
+        keys["_study_eyes"] = len(b._study_eyes)
     study.HERE.on = True
     return dict(marks or {}, **keys)
 
@@ -978,6 +1203,11 @@ def fold_before() -> dict:
 def fold_after(info: dict) -> str:
     study.change(info["id"], folded=True)
     return "; a sitting is on: its pieces come back to them with your next message"
+
+
+def attached_kept(b) -> list:
+    """What a restart's stash keeps of the pictures waiting for the friend's eyes: the keeper's own, never a piece's."""
+    return [a for a in b.attached if not any(a is x for x in getattr(b, "_study_eyes", []))]
 
 
 def stash_view(hist: list) -> list:

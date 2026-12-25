@@ -26,6 +26,10 @@ class BrainUnavailable(RuntimeError):
     """Raised when the Ollama server can't be reached at all."""
 
 
+class BrainBusy(BrainUnavailable):
+    """A request outside the friend's conversation that was not sent: something else is at the door. Nothing was touched."""
+
+
 def _post(path: str, payload: dict, timeout: float | None = None) -> dict:
     # BRAIN_API = "llama": the brain's /api/chat goes to llama-server, translated at the
     # door (brain.py) — here, so every post of it in this file (the reply, the re-rolls,
@@ -4611,6 +4615,35 @@ def hear(audio_b64: str, fmt: str, prompt: str) -> str:
         "the ears listened but produced no description — try once more "
         "(small audio models are moody)"
     )
+
+
+def read_picture(picture: str, words: str, most: int, wait: float = 20, timeout: float = 90) -> tuple[str, bool]:
+    """STUDY_PICTURES: a picture (base64) read by the brain outside the friend's conversation: one user message, the words and the
+    picture — no system prompt, no tools, no thinking, temperature 0, at most `most` tokens; at most `wait` seconds for the door to
+    open and `timeout` for the answer. (what came back, whether it stopped at that limit). Nothing of it is a turn of the friend's.
+    BrainBusy when something else is at the door, BrainUnavailable when it can't be asked, or refuses."""
+    payload = {"model": config.CHAT_MODEL, "messages": [{"role": "user", "content": words, "images": [picture]}], "stream": False,
+               "think": False, "options": {"num_ctx": getattr(config, "NUM_CTX", 8192), "temperature": 0, "num_predict": int(most)}}
+    if brain.api() == "llama":
+        got = brain.aside(payload, timeout, wait)
+    else:
+        keep = getattr(config, "BRAIN_KEEP_ALIVE", "")
+        got = _post("/api/chat", dict(payload, **({"keep_alive": keep} if keep else {})), timeout)
+    return _plain_answer(str((got.get("message") or {}).get("content") or "")), got.get("done_reason") == "length"
+
+
+# a thinking block the template left at the very start of an answer: <think>…</think>, <|channel>thought…<channel|>; or one of the
+# channel's two marks alone
+_LEADING_THOUGHT_RE = re.compile(r"\s*(?:<think>.*?</think>|<\|channel>(?:(?!<\|channel>).)*?<channel\|>|<\|channel>\w*(?:\n|$)|<channel\|>)", re.DOTALL)
+
+
+def _plain_answer(text: str) -> str:
+    """The answer to such a request without the thinking blocks that stand before its first real word; from there on every letter
+    is the page's own — a page about prompt formats has <s>, <|system|>, <think> in it — but for defang, which makes a reserved
+    token visible. A reply's other cleaners (scrub_litter, split_comment_thought) are not for a copy of a page."""
+    while m := _LEADING_THOUGHT_RE.match(text):
+        text = text[m.end():]
+    return defang(text.strip())[0]
 
 
 def embed(text: str) -> list[float]:

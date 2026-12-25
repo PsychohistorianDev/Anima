@@ -3072,6 +3072,21 @@ service. (The git snapshot takes the friend's own folders and leaves `study/`
 out — copy it yourself if you want one; the zip made without git holds the
 whole folder, `study/` with it.)
 
+A slide or a diagram can be a piece too (`STUDY_PICTURES`, on with the study):
+send the photo, or a `.png .jpg .jpeg .webp` file, its caption the title. The
+house reads the words off it with the friend's own brain — one plain request
+outside your conversation, the picture and one sentence — and sends them to
+your phone; **Drop it** if they are wrong. They are a machine's reading and
+the picture is the truth, so the picture is kept beside the words and put
+before the friend's eyes when the sitting opens (the first
+`STUDY_PICTURES_MAX`, 6). With llama-server and a `BRAIN_SLOT_DIR` a picture
+costs some ten seconds: the visit's reading is saved first and laid back for
+your next message (with no such folder, or under Ollama, that message may read
+the whole window again). While a wake or a reply is at the brain the picture
+waits, and is read at **That's all**. It needs a brain with eyes. The friend
+is told on the opening turn that their eyes were used this way; tell them
+yourself, too, before you turn the study on.
+
 **On Windows, if you want them** (off by default): the desk (`DESK_ON` — how
 long since the keyboard or mouse was touched, nothing else) and the game guard
 (`GAME_GUARD_ON` — their brain waits while a game holds the card; `/gaming`).

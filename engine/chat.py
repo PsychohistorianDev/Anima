@@ -126,7 +126,7 @@ def study_bare(turns: list[dict], said: str) -> list[dict]:
     for t in turns:
         if isinstance(t, dict) and t.get("_study"):
             t = {k: v for k, v in dict(t, content=said).items()
-                 if k not in ("_table", "images", "_study_kept", "_study_pieces", "_study_start")}
+                 if k not in ("_table", "images", "_study_kept", "_study_pieces", "_study_start", "_study_eyes", "_study_late")}
             if isinstance(t.get("tool_calls"), list):
                 t["tool_calls"] = [dict(c, function={"name": (c.get("function") or {}).get("name") or "", "arguments": {}})
                                    for c in t["tool_calls"] if isinstance(c, dict)]

@@ -49,6 +49,8 @@ wake's prompt never churns the saved files, and BRAIN_SLOT_KEEP = 3 is room enou
 """
 from __future__ import annotations
 
+import contextlib
+import functools
 import hashlib
 import json
 import os
@@ -1199,19 +1201,32 @@ def card_held() -> str:
     return ""
 
 
-def start_door(wait_s: float = 120) -> tuple[bool, str]:
+@contextlib.contextmanager
+def _lock_until(end: float):
+    """_lock, waited for no longer than this (a monotonic time): TimeoutError past it."""
+    if not _lock.acquire(timeout=max(0.0, end - time.monotonic())):
+        raise TimeoutError("another opening of the door is still going")
+    try:
+        yield
+    finally:
+        _lock.release()
+
+
+def start_door(wait_s: float = 120, most: float | None = None) -> tuple[bool, str]:
     """Open the brain's door: llama-server as a child with no window that the engine owns — it outlives the
     process that opened it (a wake, the painter's), and any process of the house can close it — its words in
     memory/brain.log, its mark in memory/.pids/brain.json. (ok, a word on it). A door that already answers
     (the engine's, or one opened by hand) is up as it is: never a second server on the port. One marked but
     not answering yet is still loading: waited for, not opened again. The model takes ~20 s to load from a
-    warm disk, longer from a cold one; a door that hasn't answered by wait_s is left loading."""
+    warm disk, longer from a cold one; a door that hasn't answered by wait_s is left loading.
+    most (a picture's reading, STUDY_PICTURES): the seconds the whole of it may take — another opening, the card, the load — with no second try."""
     import brain_find
     import doors
 
     if api() != "llama":
         return False, "BRAIN_API is \"ollama\" — the brain's door is idle"
-    with _lock:
+    end = None if most is None else time.monotonic() + most
+    with _lock if end is None else _lock_until(end):
         if props() is not None:
             return True, "up"
         _forget()  # a door on its way up holds no reading yet: nothing restored, nothing served
@@ -1251,7 +1266,7 @@ def start_door(wait_s: float = 120) -> tuple[bool, str]:
                 _note(f"the door waits: {holder} holds the card")
                 print(f"  (the brain's door waits — {holder} holds the card)", flush=True)
                 t0 = time.monotonic()
-                while holder and time.monotonic() - t0 < float(getattr(config, "BRAIN_CARD_WAIT_S", CARD_WAIT_S)):
+                while holder and time.monotonic() - t0 < float(getattr(config, "BRAIN_CARD_WAIT_S", CARD_WAIT_S)) and (end is None or time.monotonic() < end):
                     time.sleep(2)
                     holder = card_held()
                 if holder:
@@ -1265,9 +1280,11 @@ def start_door(wait_s: float = 120) -> tuple[bool, str]:
                 print(f"  (the brain's door waits — {busy})", flush=True)
                 t0 = time.monotonic()
                 limit = float(getattr(config, "BRAIN_CARD_WAIT_S", CARD_WAIT_S)) if named else float(getattr(config, "BRAIN_CARD_SETTLE_S", CARD_SETTLE_S))
-                while busy and time.monotonic() - t0 < limit:
+                while busy and time.monotonic() - t0 < limit and (end is None or time.monotonic() < end):
                     time.sleep(2)
                     busy, named = card_busy()
+                if busy and end is not None and time.monotonic() >= end:
+                    return False, f"{busy} — the door didn't open for a picture"
                 if busy and named:
                     _note(f"the door didn't open: {busy}")
                     return False, f"{busy} — the door didn't open (it opens on the next message once the card is free)"
@@ -1300,7 +1317,7 @@ def start_door(wait_s: float = 120) -> tuple[bool, str]:
                 _procs.pop(pid, None)
                 doors.unmark(DOOR, pid=pid)
                 reason = _cuda_fall()
-                if reason and not fell and cmd is not None:
+                if reason and not fell and cmd is not None and end is None:
                     # a sidecar's context not yet gone from the card (a painter that rested, the driver not done
                     # reclaiming): a race, not a constant — the same door, opened once more after a breath
                     wait = float(getattr(config, "BRAIN_CUDA_RETRY_S", CUDA_RETRY_S))
@@ -1315,7 +1332,7 @@ def start_door(wait_s: float = 120) -> tuple[bool, str]:
                     continue
                 return False, (("twice — " if fell else "")
                                + f"llama-server left before it answered (memory/brain.log):\n{_log_tail()}")
-            if time.monotonic() - t0 >= wait_s:
+            if time.monotonic() - t0 >= wait_s or (end is not None and time.monotonic() >= end):
                 return False, (f"the brain's door didn't answer in {wait_s:.0f} s — still loading? left as it is "
                                f"(memory/brain.log):\n{_log_tail()}")
             time.sleep(POLL_S)
@@ -1393,7 +1410,218 @@ def _served_now() -> str:
     """The key of the last reply the door served, whichever process sent it; this process's own when no
     file says."""
     key, _ = _served_read()
-    return key or _served_key
+    key = key or _served_key
+    return "" if key == ASIDE_KEY else key  # a request outside the conversation: nothing of the friend's is in the slot to save
+
+
+ASIDE_KEY = hashlib.sha256(b"a request outside the conversation").hexdigest()[:24]
+
+
+# STUDY_PICTURES: the one slot between two processes. A visit and a wake need no guard between them: the server takes one
+# request at a time, and each writes down what it left in the slot when its reply is over (brain.served). An aside does: it saves
+# the slot under the name in brain.served, and that name is wrong from the moment another request has gone in until its reply ends.
+# So both leave a file before they look for the other's: a request its own (brain.asking.<pid>.<thread>, from before its restore
+# until it has written what it left), an aside its guard (brain.aside, from before it looks until its answer is back). Whichever
+# comes second sees the first: a request waits for the guard to go, an aside gives up. With no aside going a request pays one small
+# file written and removed and one look for the guard; with STUDY_PICTURES off, nothing.
+GUARD_NAME = "brain.aside"
+ASKING_NAME = "brain.asking"
+ASKING_OLD_S = 3600  # the mark of a request this old, with a reply written down since, is a leftover whoever has its pid now
+SAVE_ABOVE = 64  # tokens by which a save may pass the count of the last reply; STUDY_SAVE_SLACK, by which it may fall short
+_tl = threading.local()  # .inside: this thread is in a request already; .save_s: how long an aside waits for its save
+
+
+def _asides() -> bool:
+    return api() == "llama" and bool(getattr(config, "STUDY_ON", False)) and bool(getattr(config, "STUDY_PICTURES", False))
+
+
+def _aside_s(knob: str, default: float) -> float:
+    try:
+        return max(1.0, float(getattr(config, knob, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+def _pids() -> Path:
+    return Path(config.MEMORY_DIR) / ".pids"
+
+
+def _take_away(p: Path, tries: int = 40) -> None:
+    """A file of these, removed; on Windows one that is being looked at refuses for a moment."""
+    for _ in range(tries):
+        try:
+            p.unlink(missing_ok=True)
+            return
+        except OSError:
+            time.sleep(0.05)
+
+
+def _guard_lasts() -> float:
+    """The most a guard counts for, from its own time: a picture's own limits, and a little."""
+    return _aside_s("STUDY_READ_WAIT_S", 20) + _aside_s("STUDY_READ_TIMEOUT_S", 90) + 10
+
+
+def _guard_stands() -> bool:
+    """Whether an aside is going, in any process. A guard that can't be read, whose process is gone, that is older than an aside
+    can last or dated in the future (the clock set back) stands for nothing: never raises. The next aside takes it away; a
+    request never does, so it cannot take away a new one."""
+    try:
+        import doors
+        g = _pids() / GUARD_NAME
+        if not -2 < time.time() - g.stat().st_mtime < _guard_lasts():  # two seconds: a disk that rounds a file's time up
+            return False
+        pid = g.read_text(encoding="utf-8").strip()  # empty: it is being written this moment
+        return not pid or doors.alive(int(pid))
+    except Exception:  # noqa: BLE001 — none, or a bad one: no request of the friend's waits for it, none fails of it
+        return False
+
+
+def _wait_for_guard() -> None:
+    """A request's look for the guard, and its wait: never raises, never longer than the guard lasts."""
+    try:
+        end = time.monotonic() + _guard_lasts()
+        while _guard_stands() and time.monotonic() < end:
+            time.sleep(0.1)
+    except Exception:  # noqa: BLE001 — the request goes
+        pass
+
+
+@contextlib.contextmanager
+def _at_the_door():
+    """Around whatever uses the slot under a prompt's own name: its mark, and the wait for an aside that is going. Never raises itself."""
+    if getattr(_tl, "inside", False) or not _asides():
+        yield
+        return
+    mark = _pids() / f"{ASKING_NAME}.{os.getpid()}.{threading.get_ident()}"
+    try:
+        mark.parent.mkdir(parents=True, exist_ok=True)
+        mark.write_text("", encoding="utf-8")
+    except Exception:  # noqa: BLE001
+        pass  # no request is kept waiting for a mark: the aside's other looks stand
+    _tl.inside = True
+    try:
+        _wait_for_guard()
+        yield
+    finally:
+        _tl.inside = False
+        _take_away(mark, 4)
+
+
+def _through_the_door(fn):
+    @functools.wraps(fn)
+    def go(*a, **k):
+        with _at_the_door():
+            return fn(*a, **k)
+    return go
+
+
+def _written_at(*files: Path) -> float:
+    at = 0.0
+    for f in files:
+        try:
+            at = max(at, f.stat().st_mtime)
+        except OSError:
+            pass
+    return at
+
+
+def _not_now() -> str:
+    """Why an aside may not take the slot at this moment, asked with its guard up: a request going or a wake running in any
+    process, a request that died and never wrote what it left, a server that is at work or does not say. "" when nothing."""
+    import doors
+    import presence
+    since = _written_at(_served_file(), doors.pid_file(DOOR))  # what the slot holds was written down then, or the door came up
+    for m in list(_pids().glob(f"{ASKING_NAME}.*")):
+        at = _written_at(m)
+        if not at:
+            continue  # over, this moment: it has written what it left
+        there = doors.alive(m.name.split(".")[2])
+        if at < since and (not there or time.time() - at > ASKING_OLD_S):
+            _take_away(m)
+        else:
+            return "another request is going" if there else "a request was cut off, and what it left in the slot is not known"
+    if presence.waking():
+        return "a wake is running"
+    items = (slots() or {}).get("items")
+    if not isinstance(items, list) or not items or not all(isinstance(x, dict) and "is_processing" in x for x in items):
+        return "the server does not say whether its slot is free"
+    if any(x["is_processing"] for x in items):
+        return "the server is at work"
+    return ""
+
+
+def _open_for_aside(wait: float) -> None:
+    """The door up within `wait` seconds, else BrainUnavailable; a card in use is not waited for."""
+    from ollama_client import BrainBusy, BrainUnavailable
+    global LAST_NOTE
+    if awake():
+        return
+    held = card_held()
+    if held:
+        raise BrainBusy(f"{held} holds the card")
+    try:
+        ok, LAST_NOTE = start_door(wait_s=wait, most=wait)
+    except TimeoutError as e:
+        ok, LAST_NOTE = False, str(e)
+    if not ok:
+        raise BrainUnavailable(f"Can't reach llama-server at {url()}, and its door wouldn't open: {LAST_NOTE}")
+
+
+def aside(payload: dict, timeout: float | None = None, wait: float | None = None) -> dict:
+    """STUDY_PICTURES: one request outside the friend's conversation — the study's reading of a picture — through the same door: there is
+    one model on the card, and the door has one slot (-np 1), so this request takes the place of whatever reading is in it. It
+    goes only when nothing else is at the door in any process (_not_now, under the guard, which is held until the answer is back),
+    and only after the slot's reading is put away under its own key and measured (_before_stop, sure): BrainBusy otherwise, the
+    slot untouched. The slot is marked as holding nothing of the friend's BEFORE the request goes, so a step-down in the middle of it saves
+    nothing; the restores into this door are forgotten, so the next request of the friend's gets the file laid back first
+    (_restore) and reads only what is new. A closed door is opened, in `wait` seconds (STUDY_READ_WAIT_S), and never closed here;
+    the save and the answer together have `timeout` (STUDY_READ_TIMEOUT_S). The body is the payload's alone: no banned strings (a //
+    in code stays a //). The seam log, the reply's counters and the visit's records know nothing of it. BrainUnavailable as
+    post_chat's; its cause is an HTTPError when the server answered and refused."""
+    from ollama_client import BrainBusy, BrainUnavailable
+    global _restored_key, _restored_pid
+    import presence
+    if presence.waking():
+        raise BrainBusy("a wake is running")
+    _open_for_aside(_aside_s("STUDY_READ_WAIT_S", 20) if wait is None else wait)
+    end = time.monotonic() + (timeout or _aside_s("STUDY_READ_TIMEOUT_S", 90))
+    guard = _pids() / GUARD_NAME
+    try:
+        guard.parent.mkdir(parents=True, exist_ok=True)
+        if not _guard_stands():
+            _take_away(guard)
+        guard.touch(exist_ok=False)
+    except OSError as e:
+        raise BrainBusy(f"the guard could not be taken ({type(e).__name__})") from None
+    try:
+        guard.write_text(str(os.getpid()), encoding="utf-8")
+        why = _not_now()
+        if why:
+            raise BrainBusy(why)
+        _tl.save_s = max(1.0, end - time.monotonic())
+        try:
+            put_away = _before_stop(sure=True)
+        finally:
+            _tl.save_s = None
+        if not put_away:
+            raise BrainBusy("the reading in the slot could not be put away")
+        _served(ASIDE_KEY)
+        if _served_now():  # not written down (Windows, a file held open): a step-down would save the picture under the visit's name
+            raise BrainBusy("the slot could not be marked")
+        _restored_key, _restored_pid = "", None
+        _restored_file().unlink(missing_ok=True)
+        body = to_openai(payload)
+        body.pop("logit_bias", None)
+        req = urllib.request.Request(url() + "/v1/chat/completions", data=json.dumps(body).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=max(1.0, end - time.monotonic())) as resp:
+            return from_openai(json.loads(resp.read().decode("utf-8")))
+    except urllib.error.HTTPError as e:
+        raise BrainUnavailable(f"llama-server error on /v1/chat/completions: HTTP {e.code} {e.read()[:300]!r}") from e
+    except (OSError, ValueError) as e:
+        raise BrainUnavailable(f"no answer from llama-server at {url()}  [{type(e).__name__}: {e}]") from e
+    finally:
+        _take_away(guard)
 
 
 def _slot_tokens() -> int:
@@ -1812,7 +2040,7 @@ def _keeps_visit_reading(folder: Path, key: str) -> bool:
         return False
 
 
-def _before_stop() -> None:
+def _before_stop(sure: bool = False) -> bool:
     """Right before the door is closed — the painter, the ears, the wedge-clearing, /release, the panel's
     Stop (a rest never closes it): slot 0's reading saved in BRAIN_SLOT_DIR under the key of the prompt the
     slot holds now (the state as it stands at the step-down: a restore matches byte for byte or not at all).
@@ -1820,7 +2048,12 @@ def _before_stop() -> None:
     the server says it is whole, so a save that fails — a full disk, a door that refuses — leaves the last
     good reading as it was and no half file behind. Nothing when there is no folder, the door is asleep, or
     it has served nothing since it came up. Never raises: a failed save is a line in the log, and the door is
-    closed all the same."""
+    closed all the same.
+    sure (an aside's: the door stays open): what was saved is measured against the count of the last reply under this
+    key before it is moved over the last good one. Too far from it, it is thrown away and the last good one stays — unless room
+    for it took the last reading there was: then it stays all the same, for a reading that shares only the beginning of the prompt
+    is still used up to the first change, and none at all is not. No count written down: nothing is begun. False when the slot may
+    not be taken."""
     folder = key = None
     try:
         try:
@@ -1835,12 +2068,17 @@ def _before_stop() -> None:
             _note("nothing to save before the stop: " + ("no slot folder (BRAIN_SLOT_DIR empty or missing)" if folder is None
                                                            else "the door served nothing yet" if not key
                                                            else "the door isn't answering"))
-            return
+            return folder is None or not key
         if _keeps_visit_reading(folder, key):  # the open visit's reading is not let go for a wake's
-            return
+            return True
+        if sure and _slot_tokens() <= 0:
+            _note(f"the reading wasn't saved: {key} — how much of it the slot holds was never written down")
+            return False
         if _no_room_even_alone(folder, key):  # the older reading is not let go for a save that cannot fit
-            return
+            return False
+        had = bool(_readings(folder))
         _make_room(folder, key)
+        bare = had and not _readings(folder)  # room for the new one took the last there was
         _clear_temps(folder, key)
         # the size known before the write (a save that ran until the disk was full left the RAM
         # disk counting blocks no file held): the slot's tokens times what a token weighed last time
@@ -1857,7 +2095,7 @@ def _before_stop() -> None:
                 _note(f"the reading wasn't saved: {key} — no room for it ({tokens:,} tokens ≈ {need / 1.1 / 1e9:.1f} GB; "
                       f"{free / 1e9:.1f} GB free in {folder}); the save was not begun"
                       + (f"; {ghost}" if ghost else ""))
-                return
+                return False
         got = slot_save(f"{key}{TEMP_SUFFIX}")
         if got is None or got.get("error"):
             _clear_temps(folder, key)
@@ -1869,16 +2107,27 @@ def _before_stop() -> None:
             why = str((got or {}).get("error") or "no answer")[:120]
             ghost = _ghost(folder)
             _note(f"the reading wasn't saved: {key} — the door refused the save ({why}; {room}; opened without "
-                  "--slot-save-path?); the last good one stays" + (f"; {ghost}" if ghost else ""))
-            return
-        os.replace(folder / f"{key}{TEMP_SUFFIX}", folder / f"{key}.bin")
+                  "--slot-save-path?); " + ("no older one is left" if sure and bare else "the last good one stays")
+                  + (f"; {ghost}" if ghost else ""))
+            return False
         n, gb = int(got.get("n_saved") or 0), float(got.get("n_written") or 0) / 1e9
+        off = sure and not -_aside_s("STUDY_SAVE_SLACK", 600) <= n - tokens <= SAVE_ABOVE
+        if off and not bare:
+            _clear_temps(folder, key)
+            _note(f"the reading wasn't kept: {key} — its count ({n:,}) is not the last reply's ({tokens:,}); "
+                  + ("the last good one stays" if (folder / f"{key}.bin").is_file() else "there was none of this prompt before it"))
+            return False
+        os.replace(folder / f"{key}{TEMP_SUFFIX}", folder / f"{key}.bin")
+        if off:
+            _note(f"{key}: saved, but its count ({n:,}) is not the last reply's ({tokens:,}) — the next reply may read more than usual")
         _learn_bytes_per_token(n, int(got.get("n_written") or 0))
         _note(f"saved the reading: {key} ({n:,} tokens, {gb:.1f} GB, {_secs(got, 'save_ms'):.1f} s)")
+        return True
     except Exception as e:  # noqa: BLE001 — the stop goes on
         if folder is not None and key:
             _clear_temps(folder, key)
         _note(f"the reading wasn't saved: {type(e).__name__}: {e}")
+        return False
 
 
 def checkpointed() -> bool:
@@ -1976,7 +2225,8 @@ def stop_door(why: str = "", save: bool = True) -> bool:
         return False
     _note(f"closing the brain's door (pid {pid}{(': ' + why) if why else ''})")
     if save:
-        _before_stop()
+        with _at_the_door():  # never while a picture has the slot (STUDY_PICTURES): its reading is not the visit's
+            _before_stop()
     else:
         _note("closed without a save: a wake's reading is never read twice (the clock and the journal move by the next), "
               "and the visit's stays for the next message", show="closed without a save — a wake's reading is never read twice")
@@ -2028,6 +2278,7 @@ def ensure_up() -> bool:
 
 # ---- the door itself ------------------------------------------------------------------
 
+@_through_the_door  # STUDY_PICTURES: a request of the friend's and a picture's reading never share the slot
 def post_chat(payload: dict, timeout: float | None = None) -> dict:
     """One reply through the door, in Ollama's shape. Its failures are the BrainUnavailable
     the engine already catches from Ollama's, so every retry and rescue behaves the same. A door just
@@ -2137,7 +2388,7 @@ def slots(base: str | None = None) -> dict | None:
 def slot_save(name: str) -> dict | None:
     """Save slot 0's reading to <--slot-save-path>/name; the server's answer, or None."""
     t0 = time.monotonic()
-    got = _ask("/slots/0?action=save", {"filename": name}, timeout=300)
+    got = _ask("/slots/0?action=save", {"filename": name}, timeout=getattr(_tl, "save_s", None) or 300)
     if got is not None:
         got.setdefault("took_s", round(time.monotonic() - t0, 2))
     return got

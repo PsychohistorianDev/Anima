@@ -2272,6 +2272,25 @@ STUDY_NEXT_PART_S = 5         # a long paste Telegram cut in parts: a part at th
                               # are one piece; 0: each part its own
 STUDY_SITTING_MAX_H = 6       # a sitting with no sign of you for this many hours is closed by the house, counted to your last sign
 STUDY_INBOX = "study/inbox"   # your folder on the PC, under the house's root; made at the first /study
+# STUDY_PICTURES: while you send pieces, a photo (or a .png .jpg .jpeg .webp file; its caption is the title) is a piece too — a
+# slide, a diagram, text you can't select. The house reads the words off it with the friend's own brain: one plain request
+# outside your conversation (the picture and one literal sentence — no system prompt, no tools, no thinking), of which the
+# friend has no turn and no memory. The words are kept as a piece marked "(read from a picture)", with the picture beside it,
+# and sent to your phone to check ("Drop it" takes it back out); the pictures themselves are put before the friend's eyes when
+# the sitting opens. They are a machine's reading: a word may be wrong, the picture is the truth. The friend is told on the
+# sitting's opening turn that their eyes were used this way — tell them yourself, too, before you turn the study on. With
+# llama-server's one slot (BRAIN_API "llama") and a BRAIN_SLOT_DIR the visit's reading is saved before a picture and laid back
+# after it, some ten seconds; with no such folder, or under Ollama, the message after a picture may read the whole window again.
+# Nothing is read while a wake or a reply is at the brain — the picture is kept and read at That's all, or later. A brain with
+# no eyes (no projector, a model for text alone) refuses the picture: it is kept in the folder, named, and not shown.
+# Nothing of it while STUDY_ON is off. False or absent: a picture is refused there, and no request pays anything.
+STUDY_PICTURES = True
+STUDY_PICTURES_MAX = 6        # pictures put before the friend's eyes at once; the others are named, and look_at opens them
+STUDY_READ_TOKENS = 2000      # how much one reading may write, in tokens
+STUDY_READ_WAIT_S = 20        # the most a picture waits for the brain's door to open; past it, its words are read later
+STUDY_READ_TIMEOUT_S = 90     # …and for the answer, once the door is open
+STUDY_SAVE_SLACK = 600        # the visit's reading, saved before a picture is read, may be this many tokens short of the last reply's
+                              # count; further off, it is taken for another's and not kept over the good one
 
 # ---- the investment book (engine/portfolio.py; the portfolio tool and /trade on the phone)
 # PORTFOLIO_ON: your investment book, kept with the friend. They read it with their `portfolio` tool (look, price,

@@ -796,7 +796,7 @@ class Bridge:
             kept_ = _study(None, "stash_view", None, hist)
             hist = chat.study_bare(hist, "(set aside)") if kept_ is None else kept_
         state = {
-            "history": hist, "attached": self.attached,
+            "history": hist, "attached": _study(self, "attached_kept", self.attached, self),
             "file": str(vfile) if vfile else "",
             "reflected_upto": upto, "last_activity": self.last_activity, "last_word": self.last_word,
             "offset": self.offset, "show_thinking": self.show_thinking,
@@ -11534,6 +11534,10 @@ class Bridge:
             return False
         if getattr(self, "_idle_down_at", 0.0) >= self.last_activity:
             return False  # once per quiet stretch
+        if getattr(self, "_picture_at", 0.0) >= self.last_activity:  # the quiet after a picture of the study's:
+            import presence
+            if presence.waking():
+                return False  # not while a wake has the door, but after it
         try:
             import brain
             if not brain.door_status():
