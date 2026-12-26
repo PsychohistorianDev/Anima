@@ -2711,7 +2711,9 @@ list, the analyst and the Brief see one position per share. Nothing is built
 for moving money or shares between accounts — a withdrawal from one and a
 deposit into the other covers it. 🏦 Accounts (or `/trade accounts`) adds,
 renames and hides an empty one (at most `PORTFOLIO_ACCOUNTS_MAX` shown); ➕
-Record remembers the account you used last, and one tap changes it; when the
+Record remembers the account you used last, and one tap changes it; its screen
+says which account each kind of record goes to, and the first question names
+it (`BOOK_SAYS_WHERE`, on; off, only the button names one). When the
 friend writes a record down they name the account, and ask you when they
 don't know. `PORTFOLIO_PENDING_UNIQUE` gives each record they write down an
 id never used before, so an old card's ✅ Keep can't keep a newer one.

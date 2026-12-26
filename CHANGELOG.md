@@ -1036,6 +1036,14 @@ tagged on its own: the first tag after the rename is v0.13.)
   the friend or the keeper reads say "they" throughout. No behaviour changes.
 
 ### Fixed
+- **➕ Record didn't say which account a record goes to** (`BOOK_SAYS_WHERE`, on; with `PORTFOLIO_ACCOUNTS`): with two brokers
+  and a bank in the book the screen's one account button named a broker and nothing said the bank's kinds go elsewhere. The
+  screen now says it under "what kind?" ("Broker (…): buy, sell, …", "Bank (…): income, spending, …"; with two banks, that you
+  pick which next), the button says "Broker: … · tap for …" beside a bank's kinds, and the first question names the account
+  ("Buy in …", "Deposit into …", "Income into …", "Spending from …"). The button moves between the brokers only, as it did, and a
+  bank picked by its id is now refused with a line there, not at the end. A word typed at the screen before a kind is tapped
+  is answered "(tap a kind first)" — it went to the friend as a message. In a conversion that names no account the button's
+  first tap moves it. Where a record lands and what the friend reads are unchanged. False or absent: the phone as before.
 - **The study: a name typed beside a button went to the friend, and nothing said so** (with `STUDY_ON`): **Start a sitting**
   in a course with no module yet now asks for the module's name at once and the next text is the name; with modules, the menu
   says "Press one — or New place to name another." A question waits ten minutes instead of three, and any command, any button,

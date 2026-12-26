@@ -8411,11 +8411,23 @@ class Bridge:
             return []
         cur = next((x for x in vis if x["id"] == flow.get("account")), vis[0])
         b = self._tr_b(flow.get("book") or pf.open_book())
-        if len(vis) == 2:
+        bank = self._says_where() and pf.is_money(flow.get("account"))  # a bank's id on the flow: no broker is named
+        if bank:
+            cur = {"id": flow["account"], "name": pf.account_name(flow["account"], flow.get("book"))}
+        most = 60
+        if not tok and self._says_where() and self._money_kinds(flow):  # beside the bank's kinds: "Broker:"
+            most = 62  # two names of the book's own most (20 letters), whole
+            now = "none" if bank else cur["name"]
+            if len(vis) == 2:
+                a_, b_ = self._cut_names(now, next(x for x in vis if x["id"] != cur["id"])["name"], 40)
+                lab = f"🏦 Broker: {a_} · tap for {b_}"
+            else:
+                lab = f"🏦 Broker: {self._cut_names(now, '', 40)[0]} · change"
+        elif len(vis) == 2:
             lab = f"🏦 {cur['name']} · tap for {next(x for x in vis if x['id'] != cur['id'])['name']}"
         else:
             lab = f"🏦 {cur['name']} · change"
-        return [[(lab[:60], f"tr:ra:{b}" + (f":{tok}" if tok else ""))]]
+        return [[(lab[:most], f"tr:ra:{b}" + (f":{tok}" if tok else ""))]]
 
     def _keep_rows(self, flow: dict) -> list:
         """The Keep card's buttons; with two or more accounts shown, the account button under them, and all three carry
@@ -8428,8 +8440,60 @@ class Bridge:
         tok = flow["card"] = f"c{self._card_n}"
         return [[("✅ Keep", f"tr:y:{tok}"), ("✖ Cancel", f"tr:x:{tok}")]] + self._acct_row(flow, tok)
 
+    @staticmethod
+    def _says_where() -> bool:
+        """BOOK_SAYS_WHERE: ➕ Record names the account a record goes to."""
+        return bool(getattr(config, "BOOK_SAYS_WHERE", False))
+
+    @staticmethod
+    def _cut_names(a: str, b: str, room: int) -> tuple[str, str]:
+        """Two names in room characters together: whole when they fit, else the longer one cut first ("…") — in the
+        middle when their beginnings are the same."""
+        if len(a) + len(b) > room:
+            na = max(room - len(b), room // 2) if len(a) > room // 2 else len(a)
+            nb = room - min(na, len(a))
+            both = ((a, na), (b, nb))
+            a, b = (x if len(x) <= n else x[:n - 1].rstrip() + "…" for x, n in both)
+            if a == b:
+                a, b = (x if len(x) <= n else x[:n - 9].rstrip() + "…" + x[-8:] for x, n in both)
+        return a, b
+
+    def _rec_where(self, flow: dict) -> str:
+        """Under "what kind?": which account each group of buttons goes to — only for what is on the screen; "" with one
+        account and no bank, or the knob off (the screen as before)."""
+        if not self._says_where() or not self._accts_on():
+            return ""
+        import portfolio as pf
+        try:
+            broker = pf.account_name(flow.get("account") or pf.FIRST, flow.get("book"))
+            none = (f"\nBroker: none — {broker} is picked, a bank: of these only convert goes to it"
+                    if pf.is_money(flow.get("account")) else "")
+            if not self._money_kinds(flow):
+                if none:
+                    return none
+                return (f"\nThese go to {broker} — the button below changes it." if len(pf.shown(flow.get("book"))) > 1
+                        else "")
+            banks = pf.money_shown(flow.get("book"))
+        except pf.AccountsUnreadable:
+            return ""
+        does = "income, spending, transfer, starting balance"
+        return ((none or f"\nBroker ({broker}): buy, sell, dividend, deposit, withdraw, convert") + "\n"
+                + (f"Bank ({banks[0]['name']}): {does}" if len(banks) == 1 else f"Bank: {does} — you pick which bank next"))
+
+    def _at_broker(self, flow: dict, prep: str) -> str:
+        """" in <the account>" for a broker record's first question — with two or more brokers shown; "" otherwise."""
+        if not self._says_where() or not self._accts_on() or flow.get("w"):
+            return ""
+        import portfolio as pf
+        try:
+            if len(pf.shown(flow.get("book"))) < 2:
+                return ""
+        except pf.AccountsUnreadable:
+            return ""
+        return f" {prep} {pf.account_name(flow.get('account') or pf.FIRST, flow.get('book'))}"
+
     def _rec_kind(self, flow: dict) -> None:
-        self._trade_ask(flow, "➕ Record — what kind?",
+        self._trade_ask(flow, "➕ Record — what kind?" + self._rec_where(flow),
                         [[("Buy", "tr:k:buy"), ("Sell", "tr:k:sell"), ("Dividend", "tr:k:dividend")],
                          [("Deposit", "tr:k:deposit"), ("Withdraw", "tr:k:withdraw"), ("💱 Convert", "tr:k:convert")]]
                         + self._money_kinds(flow) + self._acct_row(flow) + [[self._TR_CANCEL]])
@@ -8477,6 +8541,14 @@ class Bridge:
             self._tr_send(f"({e})")
             return
         vis = [x for x in reg if not x["hidden"] and not pf.is_money(x["id"])]  # a bank takes no broker's record
+        if self._says_where():
+            x = next((x for x in reg if k == "rc" and x["id"] == (d[2] if len(d) > 2 else "")), None)
+            if x is not None and pf.is_money(x["id"]):  # a bank by its id: its records go through their own flows
+                self._tr_send(f"({x['name']} is a bank — its records go through Income, Spending, Transfer and Starting "
+                              "balance)")
+                return
+            if not flow.get("account"):  # the shortfall's Convert may name none: the book reads it as the first
+                flow["account"] = pf.FIRST
         if len(vis) < 2:
             self._tr_send("(there is one account shown now — nothing to change)")
             return
@@ -8576,6 +8648,9 @@ class Bridge:
                                                                 [self._TR_CANCEL]])
                 return
             flow["macct"] = banks[0]["id"]
+        if k != "transfer" and self._says_where():  # the bank is known: named (a transfer says from and to itself)
+            word += f" {({'income': 'into', 'spending': 'from', 'start': 'of'})[k]} " \
+                    + pf.account_name(flow["macct"], flow.get("book"))
         if k == "transfer" and not flow.get("mto"):
             others = [x for x in vis + banks if x["id"] != flow["macct"]]
             if not others:
@@ -8972,12 +9047,15 @@ class Bridge:
             self._convert_next(flow)
             return
         if k in ("deposit", "withdraw") and not flow.get("currency"):
-            self._trade_ask(flow, f"{k.capitalize()} — in which currency? Tap one, or reply with its code",
+            at = self._at_broker(flow, "into" if k == "deposit" else "from")
+            self._trade_ask(flow, f"{k.capitalize()}{at} — in which currency? Tap one, or reply with its code",
                             [[(f"{pf.sym(c)} {c}" if pf.sym(c) != c else c, f"tr:c:{c}") for c in self._tr_currencies()],
                              [self._TR_CANCEL]])
         elif k not in ("deposit", "withdraw") and not flow.get("symbol"):
-            self._trade_ask(flow, "Which symbol? Reply to this message (a ticker, one with its exchange's suffix, or an "
-                                  "index like ^GSPC; “cancel” stops it)")
+            at = self._at_broker(flow, "in")
+            self._trade_ask(flow, (f"{k.capitalize()}{at} — which" if at else "Which")
+                            + " symbol? Reply to this message (a ticker, one with its exchange's suffix, or an "
+                              "index like ^GSPC; “cancel” stops it)")
         elif k in ("buy", "sell") and flow.get("qty") is None:
             self._trade_ask(flow, "How many shares? Reply to this message")
         elif flow.get("price") is None:
@@ -9021,7 +9099,8 @@ class Bridge:
         number — what the broker really gave) → date → Keep."""
         import portfolio as pf
         if not flow.get("currency"):
-            self._trade_ask(flow, "💱 Convert — from which currency? Tap one, or reply with its code",
+            self._trade_ask(flow, f"💱 Convert{self._at_broker(flow, 'in')} — from which currency? Tap one, or reply with "
+                                  "its code",
                             self._tr_cur_rows("c") + [[self._TR_CANCEL]])
             return
         fc = flow["currency"]
@@ -9237,6 +9316,9 @@ class Bridge:
             self._tr_send(f"{self._tr_paper(flow.get('book'))}✓ #{got['id']} replaces #{flow['fix']}: {pf.record_line(got)}"
                           f"{pf.paid_clause(pf.auto_for(flow.get('book') or pf.open_book(), got['id']))}"
                           if got else f"(not corrected: {no})")
+            return
+        if "kind" not in flow and self._says_where():  # typed at the record screen: the screen stands
+            self._tr_send("(tap a kind first)")
             return
         k = flow["kind"]
         if k in self._MONEY_KINDS and self._money_on():  # PORTFOLIO_MONEY

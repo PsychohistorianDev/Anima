@@ -2366,6 +2366,12 @@ PORTFOLIO_MONEY = False
 PORTFOLIO_MONTH_WAKE = ""
 PORTFOLIO_MONTH_SEND = "07:30"
 PORTFOLIO_MONTH_UNTIL = "12:00"
+# BOOK_SAYS_WHERE (with PORTFOLIO_ACCOUNTS): ➕ Record on the phone says which account a record goes to. The screen names
+# the account under each group of kinds, the account button says "Broker:" beside a bank's kinds, and the first question
+# names the account. The button moves between the brokers only: a bank is never picked for a broker's record. A word
+# typed at the screen before a kind is tapped is answered there. The phone only — the friend reads none of it. False or
+# absent: the screen as before.
+BOOK_SAYS_WHERE = True
 # PORTFOLIO_PENDING_UNIQUE: a record the friend writes down gets an id never given before (a counter kept in the book's
 # state.json), so ✅ Keep on an old card can never keep a newer record; a Keep or Drop for one that isn't waiting says
 # nothing was kept. False: the ids as before (they start again once none is waiting).

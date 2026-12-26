@@ -37257,6 +37257,283 @@ check("money (0.16): switched off over a book with a bank's records — the book
       "the book holds a bank account's records (#1 is one) and the bank accounts are off (PORTFOLIO_MONEY)" in _b2_offlook
       and _b2_offkeep[0] is None and "the list of accounts holds a bank account (Everyday)" in _b2_offreg
       and (_bk_dir / "accounts.json").exists() and (_bk_dir / "book.json").exists(), (_b2_offlook, _b2_offkeep, _b2_offreg))
+# ➕ Record says where a record goes (BOOK_SAYS_WHERE, on): the screen, the account button, the first questions. The
+# accounts are invented; every day is typed, so no check reads the clock.
+_rw_saved = getattr(config, "BOOK_SAYS_WHERE", _B2_MISSING)
+_RW_HEAD = "➕ Record — what kind?"
+_RW_BUYS = "buy, sell, dividend, deposit, withdraw, convert"
+_RW_DOES = "income, spending, transfer, starting balance"
+_RW_CODE = "in which currency? Tap one, or reply with its code"
+_RW_SYM = "which symbol? Reply to this message (a ticker, one with its exchange's suffix, or an index like ^GSPC; “cancel” stops it)"
+_RW_TAP = "what was it? Tap one, or reply with a short word"
+_RW_WORD = "what was it? A short word. Reply to this message"
+
+
+def _rw_accounts(brokers_, banks_, which_="real"):
+    """The accounts of one book, by their names: the first renamed, the rest added."""
+    _bk_pf.rename_account("a1", brokers_[0], which_)
+    for nm_ in brokers_[1:]:
+        _bk_pf.add_account(nm_, which_)
+    for nm_ in banks_:
+        _bk_pf.add_account(nm_, which_, kind="money")
+    return {x_["name"]: x_["id"] for x_ in _bk_pf.registry(which_)}
+
+
+def _rw_open(brokers_, banks_=()):
+    """A new book with these accounts, and a phone."""
+    _b2_fresh()
+    ids_ = _rw_accounts(brokers_, banks_)
+    return (*_bk_bridge(), ids_)
+
+
+def _rw_do(b_, ph_, *acts_):
+    """Taps, and "=words" as a reply to the flow's question; "ra" and "keep" the newest card's own buttons. The last
+    message's words and its account button's label ("" — none)."""
+    for a_ in acts_:
+        if a_.startswith("="):
+            _bk_text(b_, a_[1:], reply_to=b_._trade["prompt"])
+        elif a_ in ("ra", "keep"):
+            _bk_press(b_, next(x_["callback_data"] for r_ in ph_.msgs[-1]["markup"]["inline_keyboard"] for x_ in r_
+                               if x_["callback_data"].startswith("tr:ra" if a_ == "ra" else "tr:y")))
+        else:
+            _bk_press(b_, a_)
+    m_ = ph_.msgs[-1]
+    return m_["text"], next((x_["text"] for r_ in (m_["markup"] or {}).get("inline_keyboard", []) for x_ in r_
+                             if x_["callback_data"].startswith("tr:ra")), "")
+
+
+def _rw_bank(line_="Harbor Bank"):
+    return f"\nBank ({line_}): {_RW_DOES}"
+
+
+config.BOOK_SAYS_WHERE = True
+_rw_scr = {}
+for _rw_k, _rw_br, _rw_ba in (("2+1", ["North", "South"], ["Harbor Bank"]), ("3+2", ["North", "South", "West"], ["Harbor Bank", "Mill Bank"]),
+                              ("2+0", ["North", "South"], []), ("3+0", ["North", "South", "West"], []),
+                              ("1+1", ["North"], ["Harbor Bank"]), ("1+0", ["North"], [])):
+    _rw_b, _rw_ph, _rw_ids = _rw_open(_rw_br, _rw_ba)
+    _rw_scr[_rw_k] = [_rw_do(_rw_b, _rw_ph, "tr:r")]
+    if len(_rw_br) > 1:  # the last broker chosen: the words and the label follow it
+        _rw_scr[_rw_k].append(_rw_do(_rw_b, _rw_ph, f"tr:rc:r:{_rw_ids[_rw_br[-1]]}"))
+_rw_b, _rw_ph, _rw_ids = _rw_open(["North", "South"], ["Harbor Bank", "Mill Bank"])
+_bk_pf.hide_account(_rw_ids["Mill Bank"], True, "real")  # one hidden beside one shown, then both
+_rw_scr["hidden one"] = [_rw_do(_rw_b, _rw_ph, "tr:r"), _rw_do(_rw_b, _rw_ph, "tr:k:income")]
+_bk_pf.hide_account(_rw_ids["Harbor Bank"], True, "real")
+_rw_scr["hidden both"] = [_rw_do(_rw_b, _rw_ph, "tr:x", "tr:r")]
+_rw_two = f"\nBank: {_RW_DOES} — you pick which bank next"
+_rw_want = {
+    "2+1": [(f"{_RW_HEAD}\nBroker (North): {_RW_BUYS}{_rw_bank()}", "🏦 Broker: North · tap for South"),
+            (f"{_RW_HEAD}\nBroker (South): {_RW_BUYS}{_rw_bank()}", "🏦 Broker: South · tap for North")],
+    "3+2": [(f"{_RW_HEAD}\nBroker (North): {_RW_BUYS}{_rw_two}", "🏦 Broker: North · change"),
+            (f"{_RW_HEAD}\nBroker (West): {_RW_BUYS}{_rw_two}", "🏦 Broker: West · change")],
+    "2+0": [(f"{_RW_HEAD}\nThese go to North — the button below changes it.", "🏦 North · tap for South"),
+            (f"{_RW_HEAD}\nThese go to South — the button below changes it.", "🏦 South · tap for North")],
+    "3+0": [(f"{_RW_HEAD}\nThese go to North — the button below changes it.", "🏦 North · change"),
+            (f"{_RW_HEAD}\nThese go to West — the button below changes it.", "🏦 West · change")],
+    "1+1": [(f"{_RW_HEAD}\nBroker (North): {_RW_BUYS}{_rw_bank()}", "")],
+    "1+0": [(_RW_HEAD, "")],
+    "hidden one": [(f"{_RW_HEAD}\nBroker (North): {_RW_BUYS}{_rw_bank()}", "🏦 Broker: North · tap for South"),
+                   (f"💰 Income into Harbor Bank — {_RW_TAP}", "")],
+    "hidden both": [(f"{_RW_HEAD}\nThese go to North — the button below changes it.", "🏦 North · tap for South")]}
+check("record says where (0.16): the screen names the account under each group of kinds — a broker and one bank, two "
+      "banks, no bank, one broker and a bank; one account alone: the screen as before; the account button says "
+      "\"Broker:\" beside the bank's kinds, and both follow the broker chosen; a hidden bank isn't counted",
+      _rw_scr == _rw_want, [(k_, _rw_scr[k_], _rw_want[k_]) for k_ in _rw_want if _rw_scr[k_] != _rw_want[k_]][:2])
+
+# the first questions
+_rw_q = {}
+for _rw_k, _rw_br, _rw_ba in (("two", ["North", "South"], ["Harbor Bank"]), ("one", ["North"], ["Harbor Bank", "Mill Bank"])):
+    _rw_b, _rw_ph, _rw_ids = _rw_open(_rw_br, _rw_ba)
+    for _rw_w in ("buy", "sell", "dividend", "deposit", "withdraw", "convert", "income", "spending", "start", "transfer"):
+        _rw_go = ["tr:r"] + (["tr:ra:r"] if _rw_k == "two" else []) + [f"tr:k:{_rw_w}"]
+        _rw_said = [_rw_do(_rw_b, _rw_ph, *_rw_go)[0]]
+        if _rw_k == "one" and _rw_w in ("income", "start"):  # two banks: named once it is picked
+            _rw_said.append(_rw_do(_rw_b, _rw_ph, f"tr:mA:{_rw_ids['Mill Bank']}")[0])
+        if _rw_k == "two" and _rw_w in ("income", "spending"):
+            _rw_said += [_rw_do(_rw_b, _rw_ph, "tr:ml:?")[0], _rw_do(_rw_b, _rw_ph, "=Gift")[0]]
+        _rw_q[_rw_k, _rw_w] = _rw_said
+        _rw_do(_rw_b, _rw_ph, "tr:x")
+check("record says where (0.16): with two brokers a broker record's first question names the account the button chose; "
+      "a bank's questions name the bank — at once when there is one, after it is picked when there are two; with one "
+      "broker its questions are as before; a transfer's say from and to by themselves",
+      [_rw_q["two", k_] for k_ in ("buy", "sell", "dividend")] == [[f"{w_} in South — {_RW_SYM}"] for w_ in ("Buy", "Sell", "Dividend")]
+      and _rw_q["two", "deposit"] == [f"Deposit into South — {_RW_CODE}"]
+      and _rw_q["two", "withdraw"] == [f"Withdraw from South — {_RW_CODE}"]
+      and _rw_q["two", "convert"] == [f"💱 Convert in South — from {_RW_CODE[3:]}"]
+      and _rw_q["two", "income"] == [f"💰 Income into Harbor Bank — {x_}" for x_ in (_RW_TAP, _RW_WORD, _RW_CODE)]
+      and _rw_q["two", "spending"] == [f"💳 Spending from Harbor Bank — {x_}" for x_ in (_RW_TAP, _RW_WORD, _RW_CODE)]
+      and _rw_q["two", "start"] == [f"🏁 Starting balance of Harbor Bank — {_RW_CODE}"]
+      and _rw_q["two", "transfer"] == _rw_q["one", "transfer"] == ["🔁 Transfer — from which account?"]
+      and _rw_q["one", "buy"] == ["W" + _RW_SYM[1:]] and _rw_q["one", "deposit"] == [f"Deposit — {_RW_CODE}"]
+      and _rw_q["one", "convert"] == [f"💱 Convert — from {_RW_CODE[3:]}"]
+      and _rw_q["one", "income"] == ["💰 Income — which bank?", f"💰 Income into Mill Bank — {_RW_TAP}"]
+      and _rw_q["one", "start"] == ["🏁 Starting balance — which bank?", f"🏁 Starting balance of Mill Bank — {_RW_CODE}"], _rw_q)
+
+# the account button's tap; a bank's id; the Keep card's own button
+_rw_no = "(Harbor Bank is a bank — its records go through Income, Spending, Transfer and Starting balance)"
+_rw_b, _rw_ph, _rw_ids = _rw_open(["North", "South"], ["Harbor Bank"])
+_rw_mid = _rw_ids["Harbor Bank"]
+_rw_t = {"tap": _rw_do(_rw_b, _rw_ph, "tr:r", "tr:ra:r"), "bank": _rw_do(_rw_b, _rw_ph, f"tr:rc:r:{_rw_mid}")[0],
+         "stays": _rw_b._trade["account"], "deposit": _rw_do(_rw_b, _rw_ph, "tr:k:deposit")[0],
+         "bank mid-flow": _rw_do(_rw_b, _rw_ph, f"tr:rc:r:{_rw_mid}")[0]}
+_rw_t["card"] = _rw_do(_rw_b, _rw_ph, "tr:rc:r:a2", "tr:c:USD", "=50", "=2026-03-04", "tr:e:0", "tr:w:-")
+_rw_t["card, one tap"] = _rw_do(_rw_b, _rw_ph, "ra")
+_rw_do(_rw_b, _rw_ph, "keep")
+_rw_t["kept"] = [(r_["kind"], _bk_pf.acct_of(r_)) for r_ in _bk_pf.load("real")["records"]]
+# a record that sits in a bank all the same (a conversion begun with its id): its own card says the bank
+_rw_t["bank's card"] = _rw_do(_rw_b, _rw_ph, f"tr:ct:r:EUR:USD:100:{_rw_mid}", "=80", "=2026-03-04")
+_rw_t["bank's card, one tap"] = _rw_do(_rw_b, _rw_ph, "ra")
+_rw_do(_rw_b, _rw_ph, "tr:x", "tr:r")
+_rw_b._trade["account"] = _rw_mid
+_rw_b._rec_kind(_rw_b._trade)
+_rw_t["screen in the bank"] = _rw_do(_rw_b, _rw_ph)
+_rw_t["screen in the bank, one tap"] = _rw_do(_rw_b, _rw_ph, "tr:ra:r")
+# the shortfall's Convert that names no account: the first broker's, and one tap moves it
+_rw_t["none named"] = _rw_do(_rw_b, _rw_ph, "tr:x", "tr:ct:r:EUR:USD:100", "=80", "=2026-03-04")
+_rw_t["none named, one tap"] = _rw_do(_rw_b, _rw_ph, "ra")
+_rw_b3, _rw_ph3, _rw_ids3 = _rw_open(["North", "South", "West"], ["Harbor Bank"])
+_rw_list = (_rw_do(_rw_b3, _rw_ph3, "tr:r", "tr:ra:r")[0], _rw_ph3.buttons())
+_rw_b1, _rw_ph1, _rw_ids1 = _rw_open(["North"], ["Harbor Bank"])
+_rw_one = [_rw_do(_rw_b1, _rw_ph1, "tr:r", "tr:ra:r")[0], _rw_do(_rw_b1, _rw_ph1, f"tr:rc:r:{_rw_ids1['Harbor Bank']}")[0]]
+_rw_dep = "deposited $50.00 on Mar 4 · in the {} account\nKeep it?"
+_rw_cv = " · in the {} account\nKeep it?"
+check("record says where (0.16): the account button moves between the brokers only — two: one tap; three: the list, no "
+      "bank in it; one: nothing to change; a bank by its id is refused with a line and the account stays; the Keep "
+      "card's button moves the record, and it is kept where the card said",
+      _rw_t["tap"] == _rw_want["2+1"][1] and _rw_t["bank"] == _rw_t["bank mid-flow"] == _rw_no and _rw_t["stays"] == "a2"
+      and _rw_t["deposit"] == f"Deposit into South — {_RW_CODE}"
+      and _rw_t["card"] == (_rw_dep.format("South"), "🏦 South · tap for North")
+      and _rw_t["card, one tap"] == (_rw_dep.format("North"), "🏦 North · tap for South") and _rw_t["kept"] == [("deposit", "a1")]
+      and _rw_list == ("🏦 Which account?", [["✓ North", "South"], ["West"]])
+      and _rw_one == ["(there is one account shown now — nothing to change)", _rw_no], (_rw_t, _rw_list, _rw_one))
+check("record says where (0.16): a record that sits in a bank all the same — the screen says no broker is picked, its "
+      "Keep card's button names the bank, one tap takes it to a broker; a conversion that names no account is the first "
+      "broker's, and the first tap moves it",
+      _rw_t["bank's card"][0].endswith(_rw_cv.format("Harbor Bank")) and _rw_t["bank's card"][1] == "🏦 Harbor Bank · tap for North"
+      and _rw_t["bank's card, one tap"][0].endswith(_rw_cv.format("North"))
+      and _rw_t["screen in the bank"] == (f"{_RW_HEAD}\nBroker: none — Harbor Bank is picked, a bank: of these only convert "
+                                          f"goes to it{_rw_bank()}", "🏦 Broker: none · tap for North")
+      and _rw_t["screen in the bank, one tap"] == _rw_want["2+1"][0]
+      and _rw_t["none named"][0].endswith(_rw_cv.format("North")) and _rw_t["none named"][1] == "🏦 North · tap for South"
+      and _rw_t["none named, one tap"][0].endswith(_rw_cv.format("South")), _rw_t)
+
+# a word typed at the screen before a kind; long names; a list of accounts that can't be read; the PAPER book
+_rw_b, _rw_ph, _ = _rw_open(["North", "South"], ["Harbor Bank"])
+_bk_turns.clear()
+_rw_do(_rw_b, _rw_ph, "tr:r")
+_rw_p0 = _rw_b._trade["prompt"]
+_rw_typed = (_rw_do(_rw_b, _rw_ph, "=buy")[0], _rw_b._trade["prompt"] == _rw_p0, len(_bk_turns), _rw_do(_rw_b, _rw_ph, "tr:k:buy")[0])
+check("record says where (0.16): a word typed at the screen before a kind — said, nothing goes to the friend, the screen "
+      "stands and a kind tapped after it goes on",
+      _rw_typed == ("(tap a kind first)", True, 0, f"Buy in North — {_RW_SYM}"), _rw_typed)
+_rw_max0, _rw_nm = _bk_pf.ACCOUNT_NAME_MAX, {}
+try:
+    _rw_nm["20"] = _rw_do(*_rw_open(["Northern Brokerage01", "Southern Brokerage02"], ["Harbor Bank"])[:2], "tr:r")[1]
+    _bk_pf.ACCOUNT_NAME_MAX = 40  # longer than the book takes by itself: the words are never cut, the names are
+    _rw_nm["long"] = _rw_do(*_rw_open(["Northern Brokerage of the Upper Valley", "South"], ["Harbor Bank"])[:2], "tr:r")[1]
+    _rw_nm["alike"] = _rw_do(*_rw_open(["Northern Brokerage Account, dollars", "Northern Brokerage Account, savings"],
+                                       ["Harbor Bank"])[:2], "tr:r")[1]
+finally:
+    _bk_pf.ACCOUNT_NAME_MAX = _rw_max0
+check("record says where (0.16): the button's names — two of the book's own most (20 letters) whole; longer ones cut "
+      "with “…”, never the words; two with the same beginning cut in the middle, so they differ",
+      _rw_nm["20"] == "🏦 Broker: Northern Brokerage01 · tap for Southern Brokerage02"
+      and _rw_nm["long"] == "🏦 Broker: Northern Brokerage of the Upper Va… · tap for South"
+      and _rw_nm["alike"] == "🏦 Broker: Northern Br… dollars · tap for Northern Br… savings", _rw_nm)
+_rw_b, _rw_ph, _ = _rw_open(["North", "South"], ["Harbor Bank"])
+(_bk_dir / "accounts.json").write_text("{ not a list", encoding="utf-8")
+_bk_pf._RECS.clear()
+_rw_bad = []
+for _rw_w in (None, "buy", "deposit", "convert"):
+    _rw_b._trade = {"began": _bk_time.time(), "t": _bk_time.time(), "prompt": 0, "book": "real", "account": "a1"}
+    if _rw_w is None:
+        _rw_b._rec_kind(_rw_b._trade)
+        _rw_bad.append(_rw_do(_rw_b, _rw_ph))
+    else:
+        _rw_bad.append(_rw_do(_rw_b, _rw_ph, f"tr:k:{_rw_w}"))
+check("record says where (0.16): a list of accounts that can't be read — nothing raised, no account named: the screen "
+      "and the first questions in the words of before",
+      _rw_bad == [(_RW_HEAD, ""), ("W" + _RW_SYM[1:], ""), (f"Deposit — {_RW_CODE}", ""), (f"💱 Convert — from {_RW_CODE[3:]}", "")], _rw_bad)
+_b2_fresh()
+_b2_set(PORTFOLIO_PAPER=True)
+_rw_accounts(["Trial", "Second trial"], ["Play Bank"], "paper")
+_rw_accounts(["North", "South"], ["Harbor Bank"], "real")
+_rw_b, _rw_ph = _bk_bridge()
+_bk_pf.set_open("paper")
+_rw_pp = [_rw_do(_rw_b, _rw_ph, "tr:r"), _rw_do(_rw_b, _rw_ph, "tr:ra:p")]
+_rw_flow = dict(_rw_b._trade)
+_bk_pf.set_open("real")  # the flow began in PAPER: its own book's accounts, whichever is open
+for _rw_w in (None, "buy", "income"):
+    _rw_b._trade = dict(_rw_flow, **({"kind": _rw_w} if _rw_w else {}))
+    (_rw_b._trade_next if _rw_w else _rw_b._rec_kind)(_rw_b._trade)
+    _rw_pp.append(_rw_do(_rw_b, _rw_ph))
+_b2_set(PORTFOLIO_PAPER=False)
+_rw_ps = (f"PAPER · {_RW_HEAD}\nBroker (Second trial): {_RW_BUYS}{_rw_bank('Play Bank')}", "🏦 Broker: Second trial · tap for Trial")
+check("record says where (0.16): the PAPER book — its own accounts, under its own word, also when the other book was "
+      "opened after the record began",
+      _rw_pp == [(f"PAPER · {_RW_HEAD}\nBroker (Trial): {_RW_BUYS}{_rw_bank('Play Bank')}", "🏦 Broker: Trial · tap for Second trial"),
+                 _rw_ps, _rw_ps, (f"PAPER · Buy in Second trial — {_RW_SYM}", ""), (f"PAPER · 💰 Income into Play Bank — {_RW_TAP}", "")],
+      _rw_pp)
+
+
+# off or absent: the words of before, to the letter; on: the same records, files and answers of the friend's tool
+def _rw_story():
+    b_, ph_, ids_ = _rw_open(["North", "South"], ["Harbor Bank"])
+    _bk_turns.clear()
+    end_ = ("=2026-03-04", "tr:e:0", "tr:w:-", "keep")
+    _rw_do(b_, ph_, "tr:r", "tr:ra:r", "tr:k:deposit", "tr:c:USD", "=500", *end_)
+    _rw_do(b_, ph_, "tr:r", "tr:k:buy", "=ACME", "=2", "=41", *end_)
+    _rw_do(b_, ph_, "tr:r", "tr:k:sell", "=ACME", "=1", "=42", *end_)
+    _rw_do(b_, ph_, "tr:r", "tr:k:dividend", "=ACME", "=3", *end_)
+    _rw_do(b_, ph_, "tr:r", "tr:ra:r", "tr:k:withdraw", "tr:c:USD", "=5", *end_)
+    _rw_do(b_, ph_, "tr:r", "tr:ra:r", "tr:k:convert", "tr:c:USD", "tr:c2:EUR", "=100", "=80", "=2026-03-04", "keep")
+    _rw_do(b_, ph_, "tr:r", "tr:k:start", "tr:c:USD", "=900", "=2026-03-04", "keep")
+    _rw_do(b_, ph_, "tr:r", "tr:k:income", "tr:ml:Salary", "tr:c:USD", "=700", "=2026-03-04", "keep")
+    _rw_do(b_, ph_, "tr:r", "tr:k:spending", "tr:ml:?", "=Rent", "tr:c:USD", "=30", "=2026-03-04", "keep")
+    _rw_do(b_, ph_, "tr:r", "tr:k:transfer", "tr:mA:" + ids_["Harbor Bank"], "tr:mT:a1", "tr:c:USD", "=100", "tr:mC:USD",
+           "=2026-03-04", "keep")
+    said_ = [(_ac_norm(m_["text"]), m_["markup"]) for m_ in ph_.msgs]
+    recs_ = [(r_["kind"], _bk_pf.acct_of(r_), r_.get("to_account")) for r_ in _bk_pf.load("real")["records"]]
+    return said_, recs_, _ac_files(), [_ac_norm(tools.portfolio_money(a_)) for a_ in ("look", "history", "brief")], len(_bk_turns)
+
+
+_rw_id = {}
+for _rw_w in ("absent", "off", "on"):
+    _b2_set(BOOK_SAYS_WHERE={"absent": _B2_MISSING, "off": False, "on": True}[_rw_w])
+    _rw_id[_rw_w] = _rw_story()
+_rw_off = "\n".join([t_ for t_, _ in _rw_id["off"][0]] + [x_["text"] for _, k_ in _rw_id["off"][0] if k_
+                                                          for r_ in k_.get("inline_keyboard", []) for x_ in r_])
+_b2_set(BOOK_SAYS_WHERE=False)
+_rw_b, _rw_ph, _ = _rw_open(["North", "South"], ["Harbor Bank"])
+_rw_b0 = [_rw_do(_rw_b, _rw_ph, "tr:r"), _rw_do(_rw_b, _rw_ph, "=buy")[0], len(_bk_turns)]
+_rw_b0 += [_rw_do(_rw_b, _rw_ph, *a_)[0] for a_ in (("tr:r", "tr:k:buy"), ("tr:x", "tr:r", "tr:k:deposit"),
+                                                    ("tr:x", "tr:r", "tr:k:convert"), ("tr:x", "tr:r", "tr:k:income"),
+                                                    ("tr:x", "tr:r", "tr:k:start"))]
+check("record says where (0.16): off or absent — every message and button of a long run of taps the same, in the words "
+      "of before; a word typed before a kind goes to the friend, as it did",
+      _rw_id["absent"] == _rw_id["off"] and not [x_ for x_ in ("Broker", "Bank (", "These go to", " in North — ", " into South — ",
+                                                               "Income into Harbor Bank — ", "tap a kind") if x_ in _rw_off]
+      and _rw_b0 == [(_RW_HEAD, "🏦 North · tap for South"), _RW_HEAD, 1, "W" + _RW_SYM[1:], f"Deposit — {_RW_CODE}",
+                     f"💱 Convert — from {_RW_CODE[3:]}", f"💰 Income — {_RW_TAP}", f"🏁 Starting balance — {_RW_CODE}"],
+      (_rw_b0, [x_ for x_ in zip(_rw_id["absent"][0], _rw_id["off"][0]) if x_[0] != x_[1]][:2]))
+_rw_cb = {w_: [[[x_["callback_data"] for x_ in r_] for r_ in (k_ or {}).get("inline_keyboard", [])] for _, k_ in _rw_id[w_][0]]
+          for w_ in ("off", "on")}
+check("record says where (0.16): on — every kind of record lands where it did, the same buttons underneath, the book's "
+      "files and the friend's tool the same, nothing sent to the friend by any tap",
+      _rw_id["on"][1:] == _rw_id["off"][1:] and _rw_cb["on"] == _rw_cb["off"] and _rw_id["on"][4] == 0
+      and _rw_id["on"][1] == [("deposit", "a2", None), ("buy", "a2", None), ("sell", "a2", None), ("dividend", "a2", None),
+                              ("withdraw", "a1", None), ("convert", "a2", None), ("start", "m3", None), ("income", "m3", None),
+                              ("spending", "m3", None), ("transfer", "m3", "a1")]
+      and _rw_id["on"][0] != _rw_id["off"][0], (_rw_id["on"][1], _rw_id["off"][1]))
+import panel as _rw_panel
+_rw_new = "".join(_b2_inspect.getsource(getattr(tg.Bridge, n_)) for n_ in ("_says_where", "_cut_names", "_rec_where", "_at_broker",
+                                                                         "_acct_row", "_rec_account")) + str(_rw_panel._HELP.get("BOOK_SAYS_WHERE"))
+check("record says where (0.16): the knob ships on, on the panel in one tab with help; its words name no one, call no one "
+      "by a gendered pronoun and carry no date",
+      "\nBOOK_SAYS_WHERE = True\n" in (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
+      and len([t_ for t_, ks_ in _rw_panel.TABS.items() if "BOOK_SAYS_WHERE" in ks_]) == 1 and _rw_panel._HELP.get("BOOK_SAYS_WHERE")
+      and not _b2_re.search(r"\b(s?he|hers?|his|him)\b", _rw_new, _b2_re.I) and not _b2_re.search(r"\(1[012]-\d\d", _rw_new))
+_b2_set(BOOK_SAYS_WHERE=_rw_saved)
 _bk_pf.seat("telegram", "")
 _bk_shutil.rmtree(_bk_dir, ignore_errors=True)
 if _b2_bkdir0.exists():
