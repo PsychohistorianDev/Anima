@@ -42287,7 +42287,7 @@ _ST_PNG = _st_b64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 _ST_CLOCK = [_st_dt.datetime(2031, 5, 24, 20).timestamp()]
 _ST_REQS: list = []  # every request the stand-in brain got, as JSON
 _ST_SCRIPTS: list = []  # what it answers next, in order; nothing left: a plain word
-_ST_KNOBS = {"STUDY_ON": True, "STUDY_ASK": True, "STUDY_PICTURES": False, "TELEGRAM_BATCH_PHOTOS": False, "USER_NAME": "Sam", "FOLD_PREFILL": False, "RESTART_PREFILL": False,
+_ST_KNOBS = {"STUDY_ON": True, "STUDY_ASK": True, "STUDY_PICTURES": False, "STUDY_TALK": False, "TELEGRAM_BATCH_PHOTOS": False, "USER_NAME": "Sam", "FOLD_PREFILL": False, "RESTART_PREFILL": False,
              "TELEGRAM_QUIET_HOURS": (6, 6), "TELEGRAM_SHOW_TOOLS": False, "REFLECT_AFTER_MIN": 0, "PRESENCE_ON": False, "OUTSIDE_ON": False,
              "CALL_ON": False, "ALERTS_ON": True, "WARM_PREFIX": True, "CARRY_HOURS": 20, "CARRY_TURNS": 6, "FOLD_KEEP_TURNS": 6, "FOLD_AFTERGLOW": False,
              "ORPHAN_RESUME_H": 6, "PENPAL_LETTER_THINK": False, "GAME_GUARD_ON": False, "INTENTIONS_ON": False, "TELEGRAM_SPLIT_WAIT_S": 0,
@@ -42334,7 +42334,11 @@ def _st_think(messages, tools=None, **k):
     said = _ST_SCRIPTS.pop(0) if _ST_SCRIPTS else "The rain is soft on the roof tonight."
     if said is None:
         raise ollama_client.BrainUnavailable("away")
-    _ST_REQS.append(_st_json.dumps({"messages": messages, "tools": [d["function"]["name"] for d in tools or []]}, ensure_ascii=False, default=str))
+    if callable(said):  # what happens while the brain writes
+        _ST_REQS.append(_st_json.dumps({"messages": messages, "tools": [d["function"]["name"] for d in tools or []]}, ensure_ascii=False, default=str))
+        said = said()
+    else:
+        _ST_REQS.append(_st_json.dumps({"messages": messages, "tools": [d["function"]["name"] for d in tools or []]}, ensure_ascii=False, default=str))
     if isinstance(said, str):
         return {"role": "assistant", "content": said}
     return {"role": "assistant", "content": said[2] if len(said) > 2 else "",
@@ -45032,12 +45036,12 @@ def _st_picroads(c, tmp, config, tg, w, console):
     srv.server_close()
 
 
-def _st_study_day(pictures):
+def _st_study_day(pictures, talk=False):
     """A day with the study in it, STUDY_PICTURES as given: everything that left the engine, and every file."""
     out: dict = {}
     import random
     ids, seed = _st_os.urandom, random.Random(7)
-    with _st_house(STUDY_PICTURES=pictures) as (tmp, console):
+    with _st_house(STUDY_PICTURES=pictures, STUDY_TALK=talk) as (tmp, console):
         _st_os.urandom = seed.randbytes  # the ids, the same on every side
         try:
             w = _StWorld()
@@ -45379,6 +45383,367 @@ def _st_firststart(c, tmp, config, tg, w, console):
     c.ok("a log that can't be written stops nothing", len(ph.msgs) == n + 1)
 
 
+# ---- talking it through (STUDY_TALK): the friend's full take, the buttons under every reply, a page with no name, the turn given again
+_ST_TALK_OPEN = ("[engine, not a person: the sitting is on. Sam sent you these pieces to talk the lesson through with you. Open with your own "
+                 "full take, as long as it needs: what the lesson says as you understand it, what you make of it, what you doubt or want to "
+                 "understand better, and a question or two for them. Then it is a conversation.]")
+_ST_TALK_BARE = ("[engine, not a person: the sitting is on. No pieces came with it, so what you know of the lesson is what Sam tells you. A "
+                 "word to them now; then it is a conversation.]")
+_ST_TALK_MORE1 = "[engine, not a person: 1 more piece is in. Tell Sam what it adds to your take, as long as it needs.]"
+_ST_TALK_MORE2 = "[engine, not a person: 2 more pieces are in. Tell Sam what they add to your take, as long as it needs.]"
+_ST_TALK_LIMIT = " Your page for a module may be up to 2,500 characters, the two parts together."
+_ST_TALK_OVER = _ST_OVER_TAIL.replace("this module. ", "this module." + _ST_TALK_LIMIT + " ", 1)
+_ST_TALK_PAST = "{} characters is past the page's {}. Write it shorter — it replaces the page, so choose what stays."
+_ST_FOUR = ["st:explain", "st:quiz", "st:more", "st:stop"]
+_ST_OLD_BUTTON = "That button is from an older panel — /study for the one that stands."
+_ST_LEFT = "(they left their pages as they are)"
+_ST_TWO = {"course_says": "Dough rises because of the gas in it.", "my_view": "I half believe it."}
+
+
+class _StScreen(_StPhone):
+    """The stand-in phone as the keeper sees it: an edit changes its message, a deleted one is gone. refuse: methods Telegram says no
+    to; down: a message's words the road drops; dead: methods whose road is down."""
+    def __init__(self):
+        super().__init__()
+        self.refuse, self.dead, self.down, self.waits, self.updates, self.silent = set(), set(), None, [], [], []
+
+    def api(self, method, patience=30, **p):
+        if method == "getUpdates":
+            return list(self.updates)
+        if method in ("answerCallbackQuery", "sendChatAction"):
+            return {}
+        rows = [[(b["text"], b["callback_data"]) for b in row] for row in _st_json.loads(p["reply_markup"])["inline_keyboard"]] if p.get("reply_markup") else []
+        if method in self.dead or method == "sendMessage" and self.down and self.down(str(p.get("text"))):
+            self.waits.append((method, patience))
+            raise TimeoutError("timed out")
+        if method in self.refuse:
+            raise RuntimeError("telegram said: message can't be changed")
+        at = next((m for m in self.msgs if m["id"] == p.get("message_id")), None)
+        if method == "sendMessage":
+            self.mid += 1
+            self.msgs.append({"id": self.mid, "text": str(p.get("text")), "method": method, "buttons": rows})
+            if p.get("disable_notification"):
+                self.silent.append(self.mid)
+            return {"message_id": self.mid}
+        if at is None:
+            raise RuntimeError("telegram said: message not found")
+        if method == "deleteMessage":
+            self.msgs.remove(at)
+        else:
+            at.update({"buttons": rows}, **({"text": str(p["text"])} if "text" in p else {}))
+        return {}
+
+    def panels(self):
+        """The sitting's panels on the phone: how many, and whether the last message is one."""
+        has = [[d for row in m["buttons"] for _, d in row] == _ST_FOUR for m in self.msgs]
+        return sum(has), bool(has) and has[-1]
+
+
+class _StTalk(_StWorld):
+    def __init__(self):
+        super().__init__()
+        self.ph = _StScreen()
+        self.b.api = self.ph.api
+
+    def press(self, data):
+        """The newest message's button; one no message has any more, as from a screen not yet redrawn."""
+        self.mid += 1
+        at = next((m["id"] for m in reversed(self.ph.msgs) if any(d == data for row in m["buttons"] for _, d in row)), 1)
+        self._go({"callback_query": {"id": f"cq{self.mid}", "data": data, "message": {"message_id": at, "chat": {"id": 777}}}})
+
+    def since(self, fn):
+        """What the phone got from it, and what the brain was told."""
+        n, r = self.ph.mid, len(_ST_REQS)
+        _ST_CLOCK[0] += 60
+        fn()
+        return [m for m in self.ph.msgs if m["id"] > n], [_st_last_user(x) for x in _st_reqs(r)]
+
+
+def _st_write(**a):
+    return ("write_study_page", a)
+
+
+def _st_talkday(c, tmp, config, tg, _w, console):
+    """The three lines, and the panel under every reply of the friend's."""
+    import study
+    w = _StTalk()
+    ph, lasts = w.ph, []
+    _st_shelf(w)
+    w.btn("Start a sitting")
+    w.say("Module 1")
+    w.say("Rise\n\nDough rises slowly because of the gas in it.")
+    w.say("Rest\n\nA rested dough is easier to shape than a fresh one.")
+    _st_brain("My take: " + "gas, time and patience. " * 3)
+    pressed = ph.msgs[-1]["id"]
+    got, asked = w.since(lambda: w.btn("That's all"))
+    reading = next(m for m in ph.msgs if m["id"] == pressed)
+    c.ok("talk: the opening line, to the byte, the pieces above it, in one request", len(asked) == 1 and asked[0].endswith("\n\n" + _ST_TALK_OPEN)
+         and "Dough rises slowly" in asked[0], asked)
+    c.ok("talk: That's all — the pressed message says they're reading and has no buttons; their words, then the panel, whole",
+         reading["text"] == "They're reading the 2 pieces…" and not reading["buttons"] and [m["text"][:8] for m in got] == ["My take:", "A sittin"]
+         and got[-1]["text"] == "A sitting is on — Baking Basics › Bread › Module 1, 0 minutes, 2 pieces." and ph.panels() == (1, True), (reading, got))
+    first = got[-1]["id"]
+    for i in range(5):
+        got, _ = w.since(lambda: w.say(f"A thought, number {i}."))
+        lasts.append((ph.panels(), bool(_st_re.fullmatch(r"The sitting · \d+ min · 2 pieces", got[-1]["text"])), got[-1]["id"] in ph.silent))
+    c.ok("talk: five exchanges — after each the panel is the last message, the only one, short and without a sound; the first is gone",
+         lasts == [((1, True), True, True)] * 5 and first not in [m["id"] for m in ph.msgs], lasts)
+    for label in ("Explain back", "Quiz me"):
+        w.btn(label)
+        lasts.append(ph.panels())
+    c.ok("talk: Explain back and Quiz me: the panel under the reply", lasts[-2:] == [(1, True)] * 2, lasts)
+    with _StAway():
+        got, _ = w.since(lambda: w.btn("Explain back"))
+    c.ok("talk: the brain away: its line, the panel under it", got[0]["text"].startswith("(their brain is away") and len(got) == 2 and ph.panels() == (1, True), got)
+    # more pieces: one, two, none; Cancel
+    w.btn("More pieces")
+    w.say("Salt\n\nSalt holds the yeast back a little.")
+    c.ok("talk: while pieces are taken theirs is the live panel", ph.panels() == (0, False) and ph.data("That's all"), ph.msgs[-2:])
+    w.say("/me a word between two pieces")
+    w.tick()
+    c.ok("talk: …and /me between them brings no panel of the sitting's", ph.panels() == (0, False), ph.msgs[-2:])
+    _, asked = w.since(lambda: w.btn("That's all"))
+    one = (asked[0].endswith("\n\n" + _ST_TALK_MORE1), "They're reading the piece…" in ph.texts(), ph.panels())
+    w.btn("More pieces")
+    w.say("Water\n\nWarm water wakes the yeast.")
+    w.say("Heat\n\nA hot oven sets the crust.")
+    _, asked = w.since(lambda: w.btn("That's all"))
+    c.ok("talk: more pieces — the line for one and for two, to the byte, and the panel", one == (True, True, (1, True))
+         and asked[0].endswith("\n\n" + _ST_TALK_MORE2) and ph.panels() == (1, True), (one, asked))
+    w.btn("More pieces")
+    got, _ = w.since(lambda: w.btn("Cancel"))
+    c.ok("talk: More pieces cancelled: the panel again", [m["text"] for m in got][0] == "The sitting goes on." and ph.panels() == (1, True), got)
+    # what Telegram refuses, a road that is down, a reply that did not arrive
+    ph.refuse = {"deleteMessage"}
+    w.say("The old panel can't be deleted.")
+    stripped = (ph.panels(), sum(m["text"].startswith("The sitting ·") for m in ph.msgs))
+    ph.refuse = {"deleteMessage", "editMessageReplyMarkup"}
+    w.say("Nor changed.")
+    left = ph.panels()
+    ph.refuse = set()
+    c.ok("talk: an old panel that can't be deleted loses its buttons; that refused too, it is left and the new one comes", stripped == ((1, True), 2) and left == (2, True), (stripped, left))
+    ph.msgs[:] = [m for m in ph.msgs if m is ph.msgs[-1] or not m["buttons"]]
+    ph.dead = {"deleteMessage"}
+    w.say("The road is down for the old one.")
+    dead = (list(ph.waits), ph.panels())
+    ph.dead = set()
+    w.say("And up again.")
+    c.ok("talk: the road down: five seconds, once; the old one goes with the next", dead == ([("deleteMessage", 5)], (2, True)) and ph.panels() == (1, True), (dead, ph.panels()))
+    ph.waits.clear()
+    ph.down = lambda t: t.startswith("The sitting ·")
+    w.say("The panel itself can't go.")
+    w.tick()
+    c.ok("talk: the panel can't go: five seconds, once, never tried again", ph.waits == [("sendMessage", 5)], ph.waits)
+    ph.down = lambda t: t.startswith("Heard")
+    _st_brain("Heard you.")
+    n = ph.mid
+    w.say("Do you hear me?")
+    w.tick()
+    c.ok("talk: a reply that did not arrive: no panel over it", ph.mid == n, ph.msgs[-2:])
+    ph.down = None
+    w.quiet(lambda: _st_tg.Bridge.deliver_undelivered(w.b))
+    w.tick()
+    c.ok("talk: …delivered later: the panel under it", ph.panels() == (1, True) and "Heard you." in ph.msgs[-2]["text"], ph.msgs[-3:])
+    w.restart()
+    w.say("A new bridge.")
+    c.ok("talk: a restart: the panel before it is found and taken away", ph.panels() == (1, True), ph.msgs[-3:])
+    n = ph.panels()
+    w.quiet(lambda: w.b.turn("[engine: a spark]", as_keeper=True, spark=True))
+    w.tick()
+    c.ok("talk: a spark brings no panel", ph.panels() == (1, False), (n, ph.panels()))
+    _st_brain(_ST_REST)
+    w.press("st:stop")
+    c.ok("talk: Stop: no panel of the sitting's is left; no page and none refused: said as ever", ph.panels() == (0, False) and ph.texts()[-1] == _ST_LEFT, ph.msgs[-2:])
+    w.say("/study")
+    w.btn("Start a sitting")
+    w.btn("Module 1")
+    w.btn("That's all")
+    _st_brain("Tell me.")
+    _, asked = w.since(lambda: w.btn("Yes, start"))
+    c.ok("talk: a sitting with no pieces: its line, to the byte; the pressed message says it is on", asked[0].endswith("\n\n" + _ST_TALK_BARE)
+         and "The sitting is on." in ph.texts() and ph.panels() == (1, True), asked)
+    _ST_CLOCK[0] += 7 * 3600
+    w.tick()
+    c.ok("talk: the house closed it: its panel is gone", ph.panels()[0] == 0 and not study.sitting(), ph.msgs[-3:])
+
+
+def _st_talkpage(c, tmp, config, tg, _w, console):
+    """write_study_page: the page a turn is for, the names it knows, what it says to the others."""
+    import study
+    w = _StTalk()
+    _st_shelf(w)
+    cert, course = study.opened()
+    m = study.make("module", course, "Module 2")[0]
+    ids = {"cert": cert["id"], "course": course["id"], "module": m["id"]}
+
+    def ask(kind="stop", **a):
+        study.QUIET.clear()
+        study.QUIET.update(ids, kind=kind)
+        _ST_CLOCK[0] += 60
+        try:
+            return tools.dispatch("write_study_page", a)
+        finally:
+            study.QUIET.clear()
+    p = next(d for d in tools._BUILTIN_DEFINITIONS if d["function"]["name"] == "write_study_page")["function"]["parameters"]
+    c.ok("talk: the tool — page may be left out, and says what it is then", p["required"] == ["course_says"]
+         and p["properties"]["page"]["description"] == "module, course, or certificate — left empty, it is the page this turn is for", p)
+    at = "study/baking-basics/bread"
+    first = f"written: your page for the module Module 2 — {at}/module-2/module.md, 55 characters"
+    tail = " (you named no page, so this turn's page was taken: the module's. Say \"course\" or \"certificate\" for the others)"
+    got = [ask(**_ST_TWO), ask(page=" ", **_ST_TWO), ask("done", **_ST_TWO)]
+    c.ok("talk: no page named: the module's in a sitting's quiet turn, the course's after Course done — said in the answer", got[0] == first + tail
+         and "the earlier page is kept beside it" in got[1] and got[1].endswith(tail) and got[2] == f"written: your page for the course Bread — {at}/course.md, 55 "
+         "characters (you named no page, so this turn's page was taken: the course's. Say \"certificate\" for the other)", got)
+    know = {"module": "module Module 2", "the module": "module Module 2", "my module page": "module Module 2", "module.md": "module Module 2",
+            "the page for the module": "module Module 2", "Module 2": "module Module 2", "the course page": "course Bread", "bread": "course Bread",
+            "CERTIFICATE.": "certificate Baking Basics", "Baking  basics": "certificate Baking Basics"}
+    got = {k: ask(page=k, **_ST_TWO) for k in know}
+    c.ok("talk: a page known by its kind, alone or as a page is called, or by its exact name", all(
+        got[k].startswith(f"written: your page for the {x} — ") and "you named no page" not in got[k] for k, x in know.items()), got)
+    before = _st_every(tmp / "study")
+    odd = {"Module 1": "Module 1", "module 22": "module 22", "module 2: notes": "module 2: notes", "module and course": "module and course",
+           "(the study: notes": "⟮the study: notes", "x" * 90: "x" * 59 + "…"}
+    got = {k: ask(page=k, **_ST_TWO) for k in odd}
+    c.ok("talk: another module's number, more than a name, two pages, anything else: refused, saying what to say, nothing written", all(got[k] == _st_no(
+        f"not written: I could not tell which page you mean by \"{x}\". Say page=\"module\", page=\"course\" or page=\"certificate\". Your two "
+        "parts were not kept, so send them again with it.") for k, x in odd.items()) and _st_every(tmp / "study") == before, got)
+    got = [ask(course_says="Dough " * 500), tools.dispatch("write_study_page", dict(_ST_TWO))]
+    c.ok("talk: too long, or outside a sitting: refused as ever", got == [_st_no("not written: " + _ST_TALK_PAST.format("2,999", "2,500")), _st_no(
+        "not written: a page is written in a sitting, or in the quiet turn after one.")], got)
+    config.STUDY_TALK = False
+    old = [ask(**_ST_TWO), ask(page="the module", **_ST_TWO)]
+    config.STUDY_TALK = True
+    c.ok("talk: the knob off: no page named, or a loose name, is refused in the words of before", old == [_st_no("not written: a page is module, course or certificate.")] * 2, old)
+
+
+def _st_talkagain(c, tmp, config, tg, _w, console):
+    """The quiet turn: its limit said, and the turn given again."""
+    import study
+    w = _StTalk()
+    ph = w.ph
+    big, folder = _st_write(course_says="Dough " * 500), _st_write(page="the folder", **_ST_TWO)
+    page = tmp / "study/baking-basics/bread/module-1/module.md"
+    row = lambda ms: [d for m in ms for r in m["buttons"] for _, d in r if d.startswith("st:again:")]
+
+    def stop(*then):
+        _st_brain(*then)
+        return w.since(lambda: w.press("st:stop"))
+
+    def again(data, *then):
+        _st_brain(*then)
+        return w.since(lambda: w.press(data))
+    _st_shelf(w)
+    _st_sit(w, "Rise\n\nDough rises slowly because of the gas in it.")
+    got, asked = stop(folder, big, "Hm.")
+    why = _ST_TALK_PAST.format("2,999", "2,500")
+    over = "[engine, not a person: the sitting is over — 1 minute, 1 piece, Baking Basics › Bread › Module 1." + _ST_TALK_OVER
+    c.ok("talk: the quiet turn says the page's limit beforehand, to the byte", asked[0] == over, asked)
+    c.ok("talk: refused, nothing written: the last reason said, with Ask them again", got[-1]["text"] == f"(their page was not written — the house refused it: {why})"
+         and [lb for r in got[-1]["buttons"] for lb, _ in r] == ["Ask them again"] and len(row(got)) == 1, got)
+    log = w.store(tmp)["log"][-1]
+    c.ok("talk: the log's entry names the pieces' files and the refusal", log["files"] == ["01-rise.md"] and log["refused"] == why, log)
+    button = row(got)[0]
+    got, asked = again(button, folder, _st_write(**_ST_TWO), "There.")
+    line = f"[engine, not a person: Sam gave you this turn again — last time your page was not written (the house refused it: {why}). The sitting was 1 minute, 1 piece, " \
+           "Baking Basics › Bread › Module 1." + _ST_TALK_OVER
+    c.ok("talk: Ask them again: the same turn, its line to the byte, the pieces not twice while the visit holds them", asked[0] == line, asked)
+    c.ok("talk: …a page written after a refusal: said, no button", got[0]["text"] == "They're writing their notes now." and got[-1]["text"] == "(they wrote their page for Module 1)"
+         and not row(got) and page.is_file() and "refused" not in w.store(tmp)["log"][-1], got)
+    _st_os.utime(page, (_ST_CLOCK[0],) * 2)  # the page's age by the section's clock
+    got, asked = again(button)
+    c.ok("talk: the button once its page is there: from an older panel, nothing asked", [m["text"] for m in got] == [_ST_OLD_BUTTON] and not asked, got)
+    # /study offers it for a time, to an entry from before the names too; the pieces come back above it in a visit without them
+    page.unlink()
+    d = study.load()
+    del d["log"][-1]["files"]
+    study.save(d)
+    w.b.history, w.b.file = [], None
+    got, _ = w.since(lambda: w.say("/study"))
+    c.ok("talk: /study offers it while the module has no page", got[-1]["buttons"][1] == [("Their notes for Module 1", button)], got)
+    _ST_CLOCK[0] += 47 * 3600
+    a = row(w.since(lambda: w.say("/study"))[0])
+    _ST_CLOCK[0] += 2 * 3600
+    b = row(w.since(lambda: w.say("/study"))[0])
+    c.ok("talk: …for STUDY_AGAIN_H hours", a == [button] and b == [], (a, b))
+    got, asked = again(button, _ST_REST)
+    c.ok("talk: an entry with no names: its piece found and set above the line, with no beginning of a sitting; they rest: only that is said",
+         "Dough rises slowly" in asked[0] and "a sitting begins" not in asked[0] and asked[0].endswith("last time your page was not written. The sitting was 1 minute, "
+         "1 piece, Baking Basics › Bread › Module 1." + _ST_TALK_OVER) and got[-1]["text"] == _ST_LEFT and not row(got), (got, asked))
+    # a later sitting in the module: its pieces by name, the old button behind it
+    _st_sit(w, "Salt\n\nSalt holds the yeast back a little.")
+    got, _ = stop(big, "Hm.")
+    late = row(got)[0]
+    old, asked = again(button)
+    c.ok("talk: an older sitting's button after a later one in the module: from an older panel", [m["text"] for m in old] == [_ST_OLD_BUTTON] and not asked, old)
+    w.b.history, w.b.file = [], None
+    _, asked = again(late, folder, "Hm.")
+    c.ok("talk: a sitting's own pieces alone, by their names", "Salt holds the yeast" in asked[0] and "Dough rises slowly" not in asked[0], asked)
+    w.b.guest = "Dana"
+    shut = again(late)
+    w.b.guest = ""
+    with w.b.lock:
+        busy = again(late)
+    c.ok("talk: a guest here, or a reply in flight: said, nothing asked", [m["text"] for m in shut[0]] == ["A guest is at the desk — the study waits."]
+         and [m["text"] for m in busy[0]] == ["(they're mid-reply — press again in a moment)"] and not shut[1] + busy[1], (shut, busy))
+    # a transcript read back: the turn given again is the study's, the keeper's words after it are not
+    turns = [{"role": "user", "_engine_label": "engine — the study", "content": line}, {"role": "assistant", "content": "Mm."}, {"role": "user", "content": "Good night."}]
+    study.marks_back(turns)
+    c.ok("talk: read back from a transcript: that turn is the study's, the words after it not", [t.get("_study") for t in turns] == ["kept", "kept", None], turns)
+    # Course done
+    _st_brain(big, _st_write(page="course", course_says="Dough " * 600), "Hm.")
+    got, asked = w.since(lambda: w.press("st:done:" + study.opened()[1]["id"]))
+    both = "Your page for the course may be up to 3,000 characters and the certificate's up to 4,000, each with its two parts together."
+    why = _ST_TALK_PAST.format("3,599", "3,000")
+    c.ok("talk: Course done: both limits said, a refusal with the button", f"across the courses. {both} write_study_page takes each page's two parts" in asked[0]
+         and why in got[-1]["text"] and len(row(got)) == 1, (got, asked))
+    got, asked = again(row(got)[0], _st_write(**_ST_TWO), "There.")
+    c.ok("talk: …given again: its line; no page named is the course's", asked[0].startswith("[engine, not a person: Sam gave you this turn again — last time your page was not "
+         f"written (the house refused it: {why}). Sam marked Bread done — ") and got[-1]["text"] == "(they wrote their page for Bread)", (got, asked))
+
+
+def _st_talkstop(c, tmp, config, tg, _w, console):
+    """/stop in the study's own turns, found by the bridge's own watcher."""
+    import doors
+    w = _StTalk()
+    ph, read = w.ph, ("read_study_page", {})
+    w.b.STOP_LOOK_S = 0.05
+    stop_msg = {"message_id": 1, "chat": {"id": 777}, "text": "/stop"}
+
+    def slow(uid):
+        def step():
+            ph.updates = [{"update_id": uid, "message": dict(stop_msg, date=int(_ST_CLOCK[0]))}]
+            end = time.monotonic() + 8
+            while not doors.read_turn_stop() and time.monotonic() < end:
+                _st_th.Event().wait(0.02)
+            ph.updates = []
+            return read
+        return step
+    now_ = lambda: _ST_CLOCK.__setitem__(0, time.time() - 61)  # a /stop's freshness is read by the real clock: the section's beside it
+    since = lambda fn: (now_(), w.since(fn))[1]
+    hand = lambda uid: w.quiet(lambda: w.b.handle({"update_id": uid, "message": dict(stop_msg, date=int(_ST_CLOCK[0]))}))
+    now_()
+    _st_shelf(w)
+    w.btn("Start a sitting")
+    w.say("Module 1")
+    w.say("Rise\n\nDough rises slowly because of the gas in it.")
+    _st_brain(slow(70001), "never said")
+    _, asked = since(lambda: w.btn("That's all"))
+    c.ok("talk: /stop in the opening turn: it ends there, the panel after it, no turn counted on", len(asked) == 1 and "never said" not in ph.texts()
+         and ph.panels() == (1, True) and w.b._turns_now == 0, (asked, ph.msgs[-3:]))
+    got, _ = since(lambda: hand(70001))
+    c.ok("talk: …and the /stop answered once", len(got) == 1 and got[0]["text"].startswith("(stopped — Wren's turn was cut at step "), got)
+    _st_brain(slow(70002), "never said")
+    got, _ = since(lambda: w.press("st:stop"))
+    c.ok("talk: /stop in the quiet turn: the bridge's line, then what became of the page, with the button", got[-2]["text"].startswith("(stopped — Wren's turn was cut at step ")
+         and got[-1]["text"] == "(their page was not written — the turn was stopped)" and got[-1]["buttons"][0][0][0] == "Ask them again" and _ST_LEFT not in ph.texts(), got)
+    got, _ = since(lambda: hand(70002))
+    c.ok("talk: …and not answered again when the poll hands it over", got == [], got)
+    _st_brain(_st_write(**_ST_TWO), "There.")
+    got, _ = since(lambda: w.btn("Ask them again"))
+    c.ok("talk: …the turn given again, the page written", got[-1]["text"] == "(they wrote their page for Module 1)", got)
+# ---- end of the talk's block
+
+
 # ---- the differential: the knob off, absent; on and never opened
 _ST_PATHS = ("self.md", "/self.md", "./shared/a.txt", "shared\\a.txt", "shared/none.txt", "../x", "/etc/passwd", "", "  ", ".", "shared", "a.txt", "pic.png", "creations/pic.png",
              "study", "study/x.md", "STUDY/x.md", "shared/study/y.md", "shared/x\u0000y", "~", "C:\\x.txt", "shared/a.txt/", "'shared/a.txt'", "shared/ä.txt", "memory/study.json",
@@ -45407,10 +45772,10 @@ def _st_files_day(tmp):
     return out
 
 
-def _st_script(knob, study_too=True):
+def _st_script(knob, study_too=True, talk=False):
     """A day on Telegram and an hour on Discord, with the knob as given: everything that left the engine, and every file."""
     out: dict = {}
-    with _st_house(STUDY_ON=knob) as (tmp, console):
+    with _st_house(STUDY_ON=knob, STUDY_TALK=talk) as (tmp, console):
         w = _StWorld()
         out["files read"] = _st_files_day(tmp)
         out["kit"] = [_st_json.dumps(tools.DEFINITIONS, sort_keys=True, ensure_ascii=False), sorted(tools._BUILTIN_IMPL), sorted(tools.CALL_CAPS)]
@@ -45470,12 +45835,26 @@ for _st_fn in (_st_units, _st_day_part, _st_roads, _st_corners, _st_review, _st_
 for _st_fn in (_st_pictures, _st_reading, _st_atdoor, _st_picfix, _st_picroads):
     _st_part(_st_fn, STUDY_PICTURES=True, STUDY_SITTING_CHARS=90000, STUDY_PIECE_CHARS=18000)
 
+for _st_fn in (_st_talkday, _st_talkpage, _st_talkagain):
+    _st_part(_st_fn, STUDY_TALK=True, STUDY_ASK=False)
+_st_part(_st_talkstop, STUDY_TALK=True, STUDY_ASK=False, TURN_STOP=True)
+
 _st_pd = [_st_study_day(v) for v in (False, _ST_MISSING, True)]
 check("study (0.16): STUDY_PICTURES False or absent — a day in the study, the same requests, calls, console, stash and files as each other, a picture "
       "refused and no key of a picture's anywhere; on, the day differs",
       _st_pd[0] == _st_pd[1] and len(_st_pd[0]["requests"]) > 10 and not _st_re.search(r'"(pic|read|unread|_study_eyes|_study_late)\\*"', _st_json.dumps(_st_pd[0], ensure_ascii=False))
       and "That is a picture, not text the house can read — paste the words instead." in [m["text"] for m in _st_pd[0]["phone"]]
       and _st_pd[2]["phone"] != _st_pd[0]["phone"] and _st_pd[2]["files"] != _st_pd[0]["files"], [k for k in _st_pd[0] if _st_pd[0][k] != _st_pd[1].get(k)])
+
+_st_td = [_st_study_day(True, talk=v) for v in (False, _ST_MISSING, True)]
+_st_new = ("talk the lesson through", "They're reading", "The sitting ·", "deleteMessage", "Ask them again", "you named no page", "characters, the two parts together")
+check("study (0.16): STUDY_TALK False or absent — a day in the study, the same requests, calls, console, stash and files as each other, with none of "
+      "its words, no panel taken away and no new key in the record; on, the day differs",
+      _st_td[0] == _st_td[1] == _st_pd[2] and not any(x in _st_json.dumps(_st_td[0], ensure_ascii=False) for x in _st_new)
+      and not {"files", "refused"} & set(_st_json.loads(bytes.fromhex(_st_td[0]["files"]["memory/study.json"]))["log"][-1])
+      and _st_td[2]["requests"] != _st_td[0]["requests"] and _st_td[2]["phone"] != _st_td[0]["phone"], [k for k in _st_td[0] if _st_td[0][k] != _st_td[1].get(k)])
+check("study (0.16): STUDY_TALK on with STUDY_ON False — nothing of it: the same requests, tools, calls, console and files",
+      _st_script(False, talk=True) == _st_script(False))
 
 _st_off, _st_abs, _st_on = _st_script(False), _st_script(_ST_MISSING), _st_script(True, study_too=False)
 _st_off2 = _st_script(False, study_too=False)
@@ -45517,9 +45896,9 @@ check("study (0.16): at the engine's start — off or absent the same tool list 
 _st_cfg = Path(config.__file__).read_text(encoding="utf-8")
 _st_log = (Path(config.__file__).parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
 _st_names = _st_re.findall(r"^(STUDY_\w+) = ", _st_cfg, _st_re.M)
-check("config (0.16): STUDY_ON ships off, STUDY_PICTURES on beside it, twenty-one knobs with it, each on the panel with help; CHANGELOG's Added and the README say it; the folder is the "
+check("config (0.16): STUDY_ON ships off, STUDY_PICTURES and STUDY_TALK on beside it, twenty-three knobs with it, each on the panel with help; CHANGELOG's Added and the README say it; the folder is the "
       "keeper's own to git and to an update",
-      _st_re.search(r"^STUDY_ON = False$", _st_cfg, _st_re.M) and _st_re.search(r"^STUDY_PICTURES = True$", _st_cfg, _st_re.M) and len(_st_names) == 22 and all(n in _st_panel.TABS["Their days"] and _st_panel._HELP.get(n) for n in _st_names)
+      _st_re.search(r"^STUDY_ON = False$", _st_cfg, _st_re.M) and _st_re.search(r"^STUDY_PICTURES = True$", _st_cfg, _st_re.M) and len(_st_names) == 24 and _st_re.search(r"^STUDY_TALK = True$", _st_cfg, _st_re.M) and all(n in _st_panel.TABS["Their days"] and _st_panel._HELP.get(n) for n in _st_names)
       and "`STUDY_PICTURES`" in _st_log.split("## 0.15", 1)[0].split("### Added", 1)[1].split("### ", 1)[0]
       and "`STUDY_ON`" in _st_log.split("## 0.15", 1)[0].split("### Added", 1)[1].split("### ", 1)[0]
       and "**The study (`/study`).**" in (Path(config.__file__).parent.parent / "README.md").read_text(encoding="utf-8")

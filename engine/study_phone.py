@@ -239,21 +239,124 @@ def panel_text(d: dict) -> tuple[str, list]:
     node = course or cert
     if node is None:
         return "The study. Nothing is open yet.", [[("New", "st:new"), ("The shelf", "st:shelf")]]
+    due = study.again_due(d) if course else None  # the last sitting's page, never written
     return (f"The study — {study.where(node)}.\n{study.progress(node, d)}",
-            [[("Start a sitting", "st:start")], [("The shelf", "st:shelf"), ("New", "st:new")]])
+            [[("Start a sitting", "st:start")]] + ([[(f"Their notes for {due['name']}"[:60], f"st:again:{due['id']}")]] if due else [])
+            + [[("The shelf", "st:shelf"), ("New", "st:new")]])
 
 
-def panel(b, edit: dict | None = None) -> None:
+def panel(b, edit: dict | None = None, under: str = "") -> None:
+    """under (STUDY_TALK, _panel_under): it follows words of the friend's, without a sound — "short", or "full" after That's all."""
     b._study_nudged = False
     d = study.peek()
     text, rows = panel_text(d)
-    mid = _menu(b, text, rows, edit)
+    if under == "short":
+        s = d["sitting"]
+        text = f"The sitting · {study.sit_minutes(s)} min · {study.count(len(s['pieces']), 'piece')}"
+    mid = _under(b, text, rows) if under else _menu(b, text, rows, edit)
+    if study.talk() and d["sitting"] and mid:
+        _one_live(b, d, mid)
     if d["taking"] and mid and d["taking"].get("mid") != mid:
         with study._LOCK:
             d = study.load()
             if d["taking"]:
                 d["taking"]["mid"] = mid
                 study.save(d)
+
+
+PANEL_S = 5  # the most a call for the panel under the friend's words waits: never tried twice, nothing of the keeper's waits for more
+
+
+def _under(b, text: str, rows: list) -> int:
+    """The panel under the friend's words, without a sound: its id, 0 when it did not go — then there is none until their next
+    reply."""
+    try:
+        got = b.api("sendMessage", patience=PANEL_S, chat_id=b.chat_id, text=text, reply_markup=b._pp_markup(rows), disable_notification=True)
+    except Exception as e:  # noqa: BLE001
+        _log(f"study: the panel did not go — {type(e).__name__}: {e}")
+        return 0
+    _line(b, text)
+    return int((got or {}).get("message_id") or 0)
+
+
+def _off_phone(b, mid: int) -> None:
+    """A panel that is not the live one any more: deleted; refused, its buttons taken off; refused too, left. The road down: it is
+    tried again with the next one."""
+    todo = getattr(b, "_study_stale", []) + ([mid] if mid else [])
+    b._study_stale = []
+    while todo:
+        try:
+            try:
+                b.api("deleteMessage", patience=PANEL_S, chat_id=b.chat_id, message_id=todo[0])
+            except (urllib.error.HTTPError, RuntimeError):  # Telegram's own no
+                b.api("editMessageReplyMarkup", patience=PANEL_S, chat_id=b.chat_id, message_id=todo[0], reply_markup=b._pp_markup([]))
+        except (urllib.error.HTTPError, RuntimeError):  # it stays; a press on it is answered as things stand
+            pass
+        except Exception as e:  # noqa: BLE001
+            _log(f"study: an old panel is still there — {type(e).__name__}: {e}")
+            b._study_stale = todo[-20:]
+            return
+        todo.pop(0)
+
+
+def _panel_gone(b, s: dict) -> None:
+    """The sitting is over, whoever closed it: its live panel off the phone."""
+    if study.talk():
+        _off_phone(b, (getattr(b, "_study_panel", None) or ("", 0))[1] or s.get("panel") or 0)
+        b._study_panel = None
+
+
+def _one_live(b, d: dict, mid: int) -> None:
+    """STUDY_TALK: one panel of the sitting's on the phone: the one before `mid` deleted; refused, its buttons taken off; refused too,
+    left. While pieces are taken theirs is the live one, and it is made into the reading line later: never deleted."""
+    s = d["sitting"]
+    kept = getattr(b, "_study_panel", None) or ("", 0)
+    old = kept[1] or (s.get("panel") or 0 if kept[0] != s["id"] else 0)  # a bridge before this one wrote it down
+    b._study_panel = (s["id"], 0 if d["taking"] else mid)
+    if old != mid:
+        _off_phone(b, old)
+    b._study_unwritten = True
+    _panel_kept(b)
+
+
+def _panel_kept(b) -> None:
+    """The live panel's id in the sitting's record, for a bridge after this one. Nothing waits for the lock: held, the next poll."""
+    try:
+        if getattr(b, "_study_unwritten", False) and study.free(0):
+            if getattr(b, "_study_panel", None):
+                study.change(b._study_panel[0], panel=b._study_panel[1])
+            b._study_unwritten = False
+    except Exception as e:  # noqa: BLE001
+        _log(f"study: {type(e).__name__}: {e}")
+
+
+def _reading(b, n: int, msg: dict) -> None:
+    """STUDY_TALK, at That's all: the message that was pressed says what the friend is at, and has no buttons; the panel comes under
+    their words (_panel_under)."""
+    b._study_under = "full"
+    _menu(b, "The sitting is on." if not n else "They're reading the piece…" if n == 1 else f"They're reading the {n} pieces…", [], msg)
+
+
+def _panel_under(b) -> None:
+    """STUDY_TALK, after a turn of the sitting's — the friend's words sent, stopped or not come: the panel anew, the last message on the
+    phone, so its buttons are within reach. Words still on their way: once more when they came (_panel_late)."""
+    due, b._study_under = getattr(b, "_study_under", ""), ""
+    if not due:
+        return
+    try:
+        d = study.peek()
+        if d["sitting"] and not d["taking"]:
+            panel(b, under=due)
+            b._study_under = "short" if b.undelivered else ""
+    except Exception as e:  # noqa: BLE001 — a panel less: /study shows it
+        _log(f"study: {type(e).__name__}: {e}")
+
+
+def _panel_late(b) -> None:
+    """The panel an ordinary turn of the keeper's left due (after_turn) — not before the reply reached the phone."""
+    if getattr(b, "_study_under", "") and not b.undelivered:
+        _panel_under(b)
+    _panel_kept(b)
 
 
 def command(b, text: str) -> None:
@@ -298,7 +401,8 @@ def callback(b, cq: dict) -> None:
         said = STUMBLED.format(why=_why(e))
     if said:
         _send(b, said)
-    if data in ("st:stop",) or data.startswith("st:done:"):
+    _panel_under(b)
+    if data in ("st:stop",) or data.startswith(("st:done:", "st:again:")):
         b._study_t = 0  # the study is closed behind the keeper: what they say next is the friend's, and they know it
 
 
@@ -331,7 +435,8 @@ def press(b, data: str, msg: dict) -> str:
             return cancel(b)
         return all_in(b, msg, sure=kind == "yes")
     act = {"new": new, "newcert": new_cert, "newcourse": new_course, "in": new_in, "start": start, "mod": start_in,
-           "newmod": start_new, "total": shelf_total, "open": shelf_open, "done": course_done}.get(kind)
+           "newmod": start_new, "total": shelf_total, "open": shelf_open, "done": course_done,
+           **({"again": again} if study.talk() else {})}.get(kind)
     if act is None:
         return GONE
     d = study.load()
@@ -580,6 +685,8 @@ def cancel(b) -> str:
         if n:
             d["kept"].setdefault(t["module"], []).extend(t["pieces"])
         study.save(d)
+    if study.talk():
+        b._study_under = "short"  # the sitting's panel became the taking one: anew, when a sitting goes on
     m = study.by_id(t["module"], "module")
     first = "The sitting goes on." if t.get("how") == "more" else "Nothing started."
     if not n:
@@ -605,8 +712,11 @@ def all_in(b, msg: dict, sure: bool = False) -> str:
             d["taking"] = {}
             d["sitting"]["pieces"] = d["sitting"]["pieces"] + pieces
             study.save(d)
-        panel(b, msg)
+        if not study.talk():
+            panel(b, msg)
         n = len(pieces) + len(study.late(d["sitting"], b.history))  # a picture given before its words were read: its words are new
+        if study.talk():
+            _reading(b, n, msg)
         if n:
             engine_turn(b, study.more_line(n), "more pieces",
                         away="(their brain is away — the pieces are kept; they come to them with your next message)",
@@ -630,7 +740,10 @@ def all_in(b, msg: dict, sure: bool = False) -> str:
         return stopped
     pieces = study.load()["taking"].get("pieces") or []
     study.start(m, pieces)
-    panel(b, msg)
+    if study.talk():
+        _reading(b, len(pieces), msg)
+    else:
+        panel(b, msg)
     engine_turn(b, study.opening_line() if pieces else study.opening_bare_line(), "a sitting's opening",
                 away="(their brain is away — the sitting is on; the pieces reach them with your next message)",
                 mid="(they were mid-reply — the sitting is on; the pieces reach them with your next message)")
@@ -648,9 +761,11 @@ def _turn(b, text: str, marks: dict, what: str, quiet: bool = False, wait: float
         return None, "mid"
     events: list = []
     over = threading.Event()
-    before, jrun = 0, None
+    before, jrun, watch = len(b.history), None, None  # known before anything can raise: a fault never empties the visit
     study.HERE.on = bool(study.sitting())
     try:
+        if study.talk():
+            watch = _watch(b)
         if not b.history:  # an empty room: the last visit's last turns ride at the door, as with a message of the keeper's
             b.carry_in()
         before = len(b.history)
@@ -675,12 +790,19 @@ def _turn(b, text: str, marks: dict, what: str, quiet: bool = False, wait: float
     finally:
         study.HERE.on = False
         over.set()
+        if watch:
+            _watch_end(b, watch)
         try:
             b._jf_run_end(jrun, False)
         except Exception:  # noqa: BLE001
             pass
         b.lock.release()
     b.last_activity = time.time()
+    if study.QUIET and study.talk():
+        study.QUIET["stopped"] = any(k == "stopped" for k, _ in events)
+        if not study.QUIET.get("refused"):  # one cut or turned down before the study saw it
+            study.QUIET["refused"] = next((str(p["result"]) for k, p in reversed(events) if k == "tool" and p.get("name") == "write_study_page"
+                                           and not str(p["result"]).startswith("written: ")), "")
     tokens = next((p for k, p in events if k == "tokens"), None)
     if tokens:  # the pieces are large: the fold after the keeper's next message measures from here
         b.last_tokens = tokens
@@ -692,10 +814,49 @@ def _turn(b, text: str, marks: dict, what: str, quiet: bool = False, wait: float
     return said, ""
 
 
+def _watch(b) -> list:
+    """STUDY_TALK: the keeper's /stop looked for while the friend writes, as around a turn of the keeper's (telegram.turn, TURN_STOP)."""
+    import ollama_client
+    if not getattr(config, "TURN_STOP", False):
+        return []
+    ollama_client._TL.turn_began = time.time()
+    with b._stop_lock:
+        b._turns_now += 1
+    try:
+        return [b._stop_watch_start()]
+    except Exception as e:  # noqa: BLE001 — the turn runs without it
+        _log(f"(/stop: {type(e).__name__}: {e})")
+        return [None]
+
+
+def _watch_end(b, watch: list) -> None:
+    import ollama_client
+    try:
+        b._stop_watch_end(watch[0])
+    except Exception as e:  # noqa: BLE001
+        _log(f"(/stop: {type(e).__name__}: {e})")
+    ollama_client._TL.turn_began = None
+    with b._stop_lock:
+        b._turns_now = max(0, b._turns_now - 1)
+
+
 def engine_turn(b, text: str, what: str, away: str, mid: str, kept: str = "") -> bool:
     """An engine turn of the sitting that is on, with what is due above it. kept: the line as the house keeps it, when it
     differs. False when it did not run — the keeper is told why."""
+    if study.talk():
+        b._study_under = getattr(b, "_study_under", "") or "short"
     s = study.sitting()
+    marks, pictures = _above(b, s, text, kept)
+    said, why = _turn(b, text, marks, what, pictures=pictures)
+    if said is None:
+        _send(b, mid if why == "mid" else away)
+        return False
+    study.rode(s, b.history)
+    return True
+
+
+def _above(b, s: dict, text: str, kept: str = "") -> tuple[dict, list]:
+    """What is due above an engine turn of that sitting, as its keys, and the pictures with it."""
     marks = study.above(s, b.history)
     n = len(marks.get("_study_pieces") or [])
     pictures = study.eyes(s, marks)
@@ -705,12 +866,7 @@ def engine_turn(b, text: str, what: str, away: str, mid: str, kept: str = "") ->
         marks["_study_kept"] = study.stand_in(s, n) + "\n\n" + (kept or text)
     elif kept and kept != text:
         marks["_study_kept"] = kept
-    said, why = _turn(b, text, marks, what, pictures=pictures)
-    if said is None:
-        _send(b, mid if why == "mid" else away)
-        return False
-    study.rode(s, b.history)
-    return True
+    return marks, pictures
 
 
 NOT_RUN = {"mid": MID_REPLY, "away": "(their brain is away — nothing changed; press again when it is back)"}
@@ -734,23 +890,86 @@ def quiz(b, msg: dict) -> str:
     return ""
 
 
-def quiet_turn(b, kind: str, bell: str, ids: dict, quiet: bool = False, wait: float = 0) -> str:
+def quiet_turn(b, kind: str, bell: str, ids: dict, quiet: bool = False, wait: float = 0, above: tuple = ({}, [])) -> str:
     """The friend's turn for their pages after Stop or Course done: (what they wrote), for the keeper. The state changed already: a
-    brain that is away only means the turn did not happen, and the keeper is told."""
+    brain that is away only means the turn did not happen, and the keeper is told. above: the pieces, when the turn is given
+    again."""
     study.QUIET.clear()
     study.QUIET.update(ids, kind=kind, wrote=[])
+    study.QUIET.pop("refused", None)  # the log's: what the house said the time before, not in this turn
     try:
-        said, why = _turn(b, bell, {"_study": str(ids.get("id") or "done")}, "the quiet turn", quiet=quiet, wait=wait)
-        wrote = list(study.QUIET["wrote"])
+        said, why = _turn(b, bell, dict(above[0], _study=str(ids.get("id") or "done")), "the quiet turn", quiet=quiet, wait=wait,
+                          pictures=above[1])
+        wrote, refused = list(study.QUIET["wrote"]), study.refusal(study.QUIET.get("refused") or "")
+        stopped = bool(study.QUIET.get("stopped"))
     finally:
         study.QUIET.clear()
     if said is None:
         return ("(they were mid-reply" if why == "mid" else "(their brain is away") + " — the counts are kept, but their quiet turn for " \
                "their pages did not happen)"
+    if study.talk():
+        offer = not wrote and (stopped or bool(refused))
+        _refused(b, kind, ids, "" if wrote else refused, offer)
+        if stopped:
+            _stop_said(b, quiet)
+        if offer:
+            line = f"(their page was not written — {'the turn was stopped' if stopped else 'the house refused it: ' + refused})"
+            if quiet:  # a notice has no buttons: /study offers the turn while the module has no page
+                return line
+            _menu(b, line, [[("Ask them again", f"st:again:{ids['id'] if kind == 'stop' else ids['course']}")]])
+            return ""
     if not wrote:
         return "(they left their pages as they are)"
     names = wrote[0] if len(wrote) == 1 else ", ".join(wrote[:-1]) + " and " + wrote[-1]
     return f"(they wrote their page{'s' if len(wrote) > 1 else ''} for {names})"
+
+
+def _stop_said(b, quiet: bool) -> None:
+    """The bridge's own line for a turn the keeper stopped, said here before what became of the page — and then not again when the
+    poll hands the /stop over (as in read_unread)."""
+    import doors
+    rec = doors.read_turn_stop(taken=True) or {}
+    (_notice if quiet else _send)(b, b._stop_text(rec))
+    if b._stop_seen.get(rec.get("by")) == "first":
+        b._stop_seen[rec["by"]] = "again"
+
+
+def _refused(b, kind: str, ids: dict, why: str, offer: bool) -> None:
+    """The last refusal kept for the turn given again: a sitting's in its log entry, a course's here (while it is offered)."""
+    try:
+        if kind == "stop":
+            study.note_refused(ids["id"], why)
+        else:
+            kept = {k: v for k, v in getattr(b, "_study_refused", {}).items() if k != ids["course"]}
+            b._study_refused = dict(kept, **({ids["course"]: why} if offer else {}))
+    except Exception as e:  # noqa: BLE001 — what became of the page is told all the same
+        _log(f"study: {type(e).__name__}: {e}")
+
+
+def again(b, arg: str, msg: dict) -> str:
+    """Ask them again, and Their notes for a module: the friend's quiet turn once more, for a sitting that is over (its pieces above it
+    when the visit does not hold them) or a course marked done. Nothing to give again once the page is there, or a later
+    sitting."""
+    why = _can_start(b)
+    if why:
+        return why
+    if b.lock.locked():
+        return MID_REPLY
+    course = study.by_id(arg, "course")
+    if course:
+        kept = getattr(b, "_study_refused", {})
+        why = kept.get(arg, "")
+        if not course["done"] or arg not in kept and study.read_page(course)[0] != "none":
+            return GONE
+        _send(b, "They're writing its pages now.")
+        return quiet_turn(b, "done", study.done_line(course, study.load(), again=why),
+                          {"cert": course["up"]["id"] if course["up"] else "", "course": course["id"]})
+    s = study.ended(arg)
+    if s is None or study.outdated(s):
+        return GONE
+    _send(b, "They're writing their notes now.")
+    bell = study.over_line(s, again=str(s.get("refused") or ""))
+    return quiet_turn(b, "stop", bell, s, above=_above(b, s, bell))
 
 
 def stop(b, quiet: bool = False, wait: float = 0, first: str = "") -> str:
@@ -761,6 +980,7 @@ def stop(b, quiet: bool = False, wait: float = 0, first: str = "") -> str:
     s = study.stop(to_last=quiet)
     if s is None:
         return ""
+    _panel_gone(b, s)
     over = f"The sitting is over: {study.count(s['minutes'], 'minute')}."
     tell = (lambda x: _notice(b, x)) if quiet else (lambda x: _send(b, x))
     if guest(b):  # the friend's quiet turn is not a guest's to sit in
@@ -780,6 +1000,7 @@ def close_left(b) -> None:
         if not study.free():
             return
         study.update(owed=dict(d["owed"], told=True))
+        _panel_gone(b, d["owed"])
         _notice(b, f"No sign of you in the study for {study.cap('STUDY_SITTING_MAX_H', 6)} hours, so the house closed it at your last one. "
                  f"The sitting is over: {study.count(d['owed']['minutes'], 'minute')}.")
 
@@ -805,6 +1026,7 @@ def close_for_visit(b, quiet: bool = False) -> None:
         line = stop(b, quiet=quiet, wait=3) or ""
         if line == MID_REPLY:  # a reply is still in flight: the time is kept, the page waits for no one
             s = study.stop()
+            _panel_gone(b, s)
             line = f"The sitting is over: {study.count(s['minutes'], 'minute')}. They were mid-reply, so their quiet turn for their " \
                    "pages did not happen."
     except KeyboardInterrupt:
@@ -864,6 +1086,7 @@ def _after_it(b, d: dict, text: str, edited: bool, seen: dict, why: str = "") ->
 
 def passed_on(b) -> None:
     """After a message of the keeper's went to the friend on its ordinary road, and was answered: the line _after_it left for it, once."""
+    _panel_late(b)
     after, b._study_after = getattr(b, "_study_after", None), None
     if not after or getattr(b, "_exchange_t", None) == after["said"]:  # the bridge's mark of a word between them
         return  # nothing to say, or it did not reach the friend: the keeper was told that
@@ -1351,6 +1574,8 @@ def after_turn(b, marks: dict | None) -> None:
         s = study.sitting()
         if s and study.free():
             study.rode(s, b.history)
+        if s and study.talk():
+            b._study_under = "short"  # once the turn's last line is out: passed_on, or the poll's tick (/me)
     _after(b)
 
 
@@ -1408,6 +1633,7 @@ def holds() -> bool:
 def tick(b) -> None:
     """At each poll: a part held past its wait, a sitting the keeper left, the quiet turn owed for one, the evening bell. The poll never
     stands behind another door's write: whatever has something to write asks study.free() first, and else waits for the next."""
+    _panel_late(b)
     if getattr(b, "_study_part", None) and part_left(b) <= 0:
         if not study.free():
             return

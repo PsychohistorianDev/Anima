@@ -1036,6 +1036,19 @@ tagged on its own: the first tag after the rename is v0.13.)
   the friend or the keeper reads say "they" throughout. No behaviour changes.
 
 ### Fixed
+- **The study: a sitting is for talking the lesson through, with its buttons within reach** (`STUDY_TALK`, on; nothing of it
+  while `STUDY_ON` is off): the opening asked the friend for "a short word" and to let the keeper watch, and the sitting's
+  buttons stood on a message above the reply. Now the friend opens with their own full take on the pieces and a question or
+  two, more pieces are answered with what they add, and the message that was pressed says "They're reading the … pieces…".
+  Under every reply of the friend's in a sitting comes one panel with **Explain back**, **Quiz me**, **More pieces** and
+  **Stop**, without a sound; the panel before is deleted (refused: its buttons are taken off). `/stop` (`TURN_STOP`) works in
+  the study's own turns too.
+- **The study: a page the friend couldn't write** (`STUDY_TALK`): `write_study_page` with no page named was refused in words
+  that didn't help, and the drafts were lost. Left out, the page is now the one the turn is for, and the answer says so; a page
+  is known by its kind ("the module page", "module.md") or by the exact name of the one in front of the friend, never by
+  another's; the refusal says what to send. The quiet turns say beforehand how long a page may be. A quiet turn whose page was
+  refused, or that `/stop` ended, can be given again with **Ask them again**, and for `STUDY_AGAIN_H` (48) hours `/study` offers
+  it while the module has no page; a button of an older sitting says that it is one. False or absent: as before.
 - **➕ Record didn't say which account a record goes to** (`BOOK_SAYS_WHERE`, on; with `PORTFOLIO_ACCOUNTS`): with two brokers
   and a bank in the book the screen's one account button named a broker and nothing said the bank's kinds go elsewhere. The
   screen now says it under "what kind?" ("Broker (…): buy, sell, …", "Bank (…): income, spending, …"; with two banks, that you

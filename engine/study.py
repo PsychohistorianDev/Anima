@@ -1071,6 +1071,88 @@ def sitting() -> dict:
     return peek()["sitting"] if on() else {}
 
 
+def ended(i: str) -> dict | None:
+    """A sitting that is over, from the log, as its quiet turn needs it — None when it or its module is not there. Its entry names
+    its pieces' files (STUDY_TALK); a file gone since stands there as a piece that can't be read. An entry with no names has only
+    how many: its module's pieces in their order, but for the ones of later sittings and the ones kept for the next — the last so
+    many of the rest."""
+    d = peek()
+    at = next((k for k, e in enumerate(d["log"]) if e.get("id") == i), None)
+    if at is None:
+        return None
+    e = d["log"][at]
+    m = by_id(str(e.get("module") or ""), "module")
+    if m is None:
+        return None
+    if isinstance(e.get("files"), list):
+        there = {p["file"]: p for p in _pieces_in(m)}
+        some = [there.get(f) or {"n": int(g.group(1)), "file": f, "title": g.group(2)} for f in e["files"]
+                if (g := re.fullmatch(r"(\d+)-([^/\\]+)\.md", str(f)))]
+        return _over(e, m, some)
+    had = lambda x: x["pieces"] if isinstance(x.get("pieces"), int) else 0  # noqa: E731
+    not_its = {p["file"] for p in d["kept"].get(m["id"]) or []}
+    some = [p for p in sorted(_pieces_in(m), key=lambda p: p["n"]) if p["file"] not in not_its]
+    some = some[:max(0, len(some) - sum(had(x) for x in d["log"][at + 1:] if x.get("module") == m["id"]))]
+    some = some[-had(e):] if had(e) else []
+    return _over(e, m, some)
+
+
+def _over(e: dict, m: dict, some: list[dict]) -> dict:
+    return dict(e, last=e["t1"], minutes=minutes_of(e), pieces=[_pictured(m, p, some) for p in some], quiz={}, given=False,
+                folded=False, over=True)
+
+
+def _pictured(module: dict, p: dict, some: list[dict]) -> dict:
+    """A piece found in its folder, with its picture named again when the house's line under its title says it has one."""
+    try:
+        lines = (module["path"] / "pieces" / p["file"]).read_bytes().decode("utf-8", "replace").split("\n", 2)
+    except OSError:
+        return p
+    pic = re.fullmatch(r"\*\(read from a picture: (.+)\)\*", lines[1].strip()) if len(lines) > 1 else None
+    if not pic:
+        return p
+    first = Path(pic.group(1)).stem == Path(p["file"]).stem
+    of = next((q["n"] for q in some if Path(q["file"]).stem == Path(pic.group(1)).stem), None)
+    return dict(p, pic=pic.group(1), read="words" if "".join(lines[2:]).strip() else "failed",
+                **({} if first or of is None else {"of": of}))
+
+
+def outdated(s: dict) -> bool:
+    """Whether the friend's turn for that sitting is behind them: its module had a later one, or its page was written since it
+    ended."""
+    log = peek()["log"]
+    at = next((k for k, e in enumerate(log) if e.get("id") == s["id"]), len(log))
+    if any(e.get("module") == s["module"] for e in log[at + 1:]):
+        return True
+    try:
+        return page_file(sit_module(s)).stat().st_mtime > s["t1"]
+    except FileNotFoundError:
+        return False
+
+
+def again_due(d: dict) -> dict | None:
+    """The last sitting in the log, when it ended in the last STUDY_AGAIN_H hours, its module has no page yet and no quiet turn for
+    it is still to come: {"id", "name" (the module's)}."""
+    e = d["log"][-1] if talk() and d["log"] else None
+    if not e or d["owed"] or not 0 <= now().timestamp() - e["t1"] <= cap("STUDY_AGAIN_H", 48) * 3600:
+        return None
+    m = by_id(str(e.get("module") or ""), "module")
+    return {"id": str(e.get("id") or ""), "name": m["name"]} if m and read_page(m)[0] == "none" else None
+
+
+def note_refused(i: str, why: str) -> None:
+    """What the house last said to the friend's page for that sitting, in its log entry; "" takes it out."""
+    with _LOCK:
+        d = load()
+        e = next((e for e in d["log"] if e.get("id") == i), None)
+        if e is None or e.get("refused", "") == why:
+            return
+        e["refused"] = why
+        if not why:
+            del e["refused"]
+        save(d)
+
+
 def left(s: dict) -> bool:
     """Whether the keeper left it: no sign of them in it for more than STUDY_SITTING_MAX_H hours."""
     return bool(s) and now().timestamp() - max(s["t0"], s["last"]) > cap("STUDY_SITTING_MAX_H", 6) * 3600
@@ -1140,6 +1222,8 @@ def stop(to_last: bool = False, owe: bool = False) -> dict | None:
         e.update(t1=t1, start=datetime.fromtimestamp(s["t0"]).isoformat(timespec="seconds"),
                  end=datetime.fromtimestamp(t1).isoformat(timespec="seconds"), pieces=len(s["pieces"]),
                  closed="by the house" if to_last else "by the keeper")
+        if talk():
+            e["files"] = [p["file"] for p in s["pieces"]]  # which they were, for the friend's turn given again (ended)
         d["log"].append(e)
         d["sitting"] = {}
         if d["taking"].get("how") == "more":  # pieces sent for this sitting and not given: kept for the module's next
@@ -1279,9 +1363,11 @@ def eyes(s: dict, keys: dict) -> list[str]:
 
 
 def start_text(s: dict) -> str:
-    """The start of a sitting, in its order: the frame, where, the friend's pages, the pieces."""
+    """The start of a sitting, in its order: the frame, where, the friend's pages, the pieces. Of a sitting that is over (ended):
+    without the frame, which says that one begins."""
     m = sit_module(s)
-    out = [frame(), f"Where you are: {sit_where(s, True)}. {progress(m['up'])}" if m else f"Where you are: {sit_where(s, True)}."]
+    out = [] if s.get("over") else [frame()]
+    out += [f"Where you are: {sit_where(s, True)}. {progress(m['up'])}" if m else f"Where you are: {sit_where(s, True)}."]
     out += [page_block(n) for n in (chain(m) if m else [])]
     out += [x for x in [pieces_block(s)] if x]
     return "\n\n".join(out)
@@ -1326,19 +1412,34 @@ def rode(s: dict, history: list) -> None:
 
 
 # ---- the engine's lines ------------------------------------------------------------------------------------------------
+def talk() -> bool:
+    """STUDY_TALK: a sitting opens with the friend's full take, and its buttons come after their words."""
+    return bool(getattr(config, "STUDY_TALK", False))
+
+
 def opening_line() -> str:
+    if talk():
+        return (f"[engine, not a person: the sitting is on. {keeper()} sent you these pieces to talk the lesson through with you. "
+                "Open with your own full take, as long as it needs: what the lesson says as you understand it, what you make of it, "
+                "what you doubt or want to understand better, and a question or two for them. Then it is a conversation.]")
     return (f"[engine, not a person: the sitting is on. {keeper()} is about to watch these; you have the text before they do. "
             "Read it and get ready for them: what you would ask them, and what you want to understand better yourself. A short "
             "word to them now, then let them watch. They may ask you things while they do.]")
 
 
 def opening_bare_line() -> str:
+    if talk():
+        return ("[engine, not a person: the sitting is on. No pieces came with it, so what you know of the lesson is what "
+                f"{keeper()} tells you. A word to them now; then it is a conversation.]")
     return (f"[engine, not a person: the sitting is on. {keeper()} is about to watch; no pieces came with it, so what you know of "
             "the lesson is what they tell you. A short word to them now, then let them watch. They may ask you things while "
             "they do.]")
 
 
 def more_line(n: int) -> str:
+    if talk():
+        return (f"[engine, not a person: {n} more {'piece is' if n == 1 else 'pieces are'} in. Tell {keeper()} what "
+                f"{'it adds' if n == 1 else 'they add'} to your take, as long as it needs.]")
     return (f"[engine, not a person: {n} more {'piece is' if n == 1 else 'pieces are'} in. A short word to {keeper()} if you like; "
             "they are still watching.]")
 
@@ -1370,25 +1471,42 @@ def quiz_line(s: dict, due: list[dict]) -> tuple[str, str]:
     return "\n".join([text + "]"] + full), "\n".join([text + "]"] + rows)
 
 
-def over_line(s: dict) -> str:
+AGAIN = " gave you this turn again — last time your page was not written"  # the mark of it in a transcript (marks_back)
+
+
+def _again(why: str) -> str:
+    """How a quiet turn given again opens; why: the house's last refusal, "" when nothing was written."""
+    return f"{keeper()}{AGAIN}" + (f" (the house refused it: {why}). " if why else ". ")
+
+
+def over_line(s: dict, again: str | None = None) -> str:
+    """again: the turn is given to the friend again, and why (_again)."""
     n = len(s["pieces"])
-    return (f"[engine, not a person: the sitting is over — {count(s['minutes'], 'minute')}, "
-            f"{count(n, 'piece') if n else 'no new pieces'}, {sit_where(s, True)}. This turn is yours for your page on this module. "
+    head = "the sitting is over — " if again is None else _again(again) + "The sitting was "
+    most = f" Your page for a module may be up to {cap(*LIMITS['module']):,} characters, the two parts together." if talk() else ""
+    return (f"[engine, not a person: {head}{count(s['minutes'], 'minute')}, "
+            f"{count(n, 'piece') if n else 'no new pieces'}, {sit_where(s, True)}. This turn is yours for your page on this module.{most} "
             "write_study_page takes its two parts whole: what the course says, from the pieces; and what you make of it, which is "
             "yours. It replaces the page, so bring along what you want kept. If your page for the course should change too, "
             "write that one as well. If nothing needs writing, do_nothing is a complete answer.]")
 
 
-def done_line(course: dict, d: dict) -> str:
+def done_line(course: dict, d: dict, again: str | None = None) -> str:
     log = _entries(d, course)
-    head = (f"[engine, not a person: {keeper()} marked {shown_name(course['name'])} done — {count(len(log), 'sitting')}, "
+    head = (f"[engine, not a person: {'' if again is None else _again(again)}{keeper()} marked {shown_name(course['name'])} done — {count(len(log), 'sitting')}, "
             f"{hm(sum(map(minutes_of, log)))}. ")
+    most = ""
+    if talk():
+        most = f"Your page for the course may be up to {cap(*LIMITS['course']):,} characters" + (
+            f" and the certificate's up to {cap(*LIMITS['certificate']):,}, each with its two parts together. " if course["up"] else
+            ", the two parts together. ")
     if course["up"]:
         return head + ("This turn is yours for two pages: your page for the course, as you want it to stand; and your page for the "
                        "certificate, with this course's paragraph in it and what keeps coming back across the courses. "
-                       "write_study_page takes each page's two parts whole and replaces the page. If nothing needs writing, "
+                       f"{most}write_study_page takes each page's two parts whole and replaces the page. If nothing needs writing, "
                        "do_nothing is a complete answer.]")
-    return head + ("This turn is yours for your page for the course, as you want it to stand. write_study_page takes its two parts "
+    return head + ("This turn is yours for your page for the course, as you want it to stand. "
+                   f"{most}write_study_page takes its two parts "
                    "whole and replaces the page. If nothing needs writing, do_nothing is a complete answer.]")
 
 
@@ -1706,17 +1824,61 @@ def page_chars(text: str) -> int:
 LIMITS = {"module": ("STUDY_MODULE_CHARS", 2500), "course": ("STUDY_COURSE_CHARS", 3000), "certificate": ("STUDY_CERT_CHARS", 4000)}
 
 
-@_plainly("nothing written")
+def which_page(said: str, nodes: dict) -> str:
+    """The page the friend means: its kind, alone or as a page is called ("the module page", "module.md", "page for the module"), or
+    the exact name of the one in front of them. "" for anything else — "Module 1" beside Module 2 is another page — or two."""
+    x = said.strip(" .")
+    a = r"(?:(?:the|my|this) )?"
+    bare_kind = re.fullmatch(rf"(?:{a}page (?:for|of) )?{a}(module|course|certificate)(?:(?:'s)?[ _-]page|\.md)?", x)
+    if bare_kind:
+        return bare_kind.group(1)
+    names = {k for k, n in nodes.items() if n and x in (one_line(n["name"]).casefold().strip(" ."),
+                                                        shown_name(n["name"]).casefold().strip(" ."))}
+    return names.pop() if len(names) == 1 else ""
+
+
 def write_page(page: str = "", course_says: str = "", my_view: str = "") -> str:
+    got = _write_page(page, course_says, my_view)
+    if talk() and QUIET and not got.startswith("written: "):
+        QUIET["refused"] = got  # the last one: the keeper is told, and the friend when the turn is given again
+    return got
+
+
+def refusal(got: str) -> str:
+    """A refusal as it is told: without the house's form around it, on one line, at most 120 characters."""
+    x = one_line(got)
+    x = x.removeprefix("(refused: ").removeprefix("(").removesuffix(")") if x.startswith(("(refused: ", "(not written: ")) else x
+    x = x.removeprefix("not written: ")
+    return x if len(x) <= 120 else x[:119].rstrip() + "…"
+
+
+@_plainly("nothing written")
+def _write_page(page: str = "", course_says: str = "", my_view: str = "") -> str:
     bad = _closed()
     if bad:
         return bad
-    kind = one_line(page).lower().strip(".")
-    if kind not in PAGE:
-        return "not written: a page is module, course or certificate."
-    nodes, why = _before_them()
-    if why:
-        return why
+    tail = ""
+    if talk():
+        nodes, why = _before_them()
+        if why:
+            return why
+        named = one_line(page).casefold()
+        kind = which_page(named, nodes)
+        if not named.strip(" ."):
+            kind = "course" if QUIET.get("kind") == "done" else "module"
+            tail = (f" (you named no page, so this turn's page was taken: the {kind}'s. Say "
+                    + ('"certificate" for the other)' if kind == "course" else '"course" or "certificate" for the others)'))
+        elif not kind:
+            x = defang(one_line(page))
+            return (f"not written: I could not tell which page you mean by \"{x if len(x) <= 60 else x[:59].rstrip() + '…'}\". Say "
+                    "page=\"module\", page=\"course\" or page=\"certificate\". Your two parts were not kept, so send them again with it.")
+    else:
+        kind = one_line(page).lower().strip(".")
+        if kind not in PAGE:
+            return "not written: a page is module, course or certificate."
+        nodes, why = _before_them()
+        if why:
+            return why
     node = nodes[kind]
     if node is None:
         if kind == "certificate" and nodes["course"] is not None:
@@ -1751,7 +1913,7 @@ def write_page(page: str = "", course_says: str = "", my_view: str = "") -> str:
     if QUIET and node["name"] not in QUIET.setdefault("wrote", []):
         QUIET["wrote"].append(node["name"])
     return (f"written: your page for the {kind} {shown_name(node['name'])} — {rel(f)}, {n:,} characters"
-            + (f"; the earlier page is kept beside it as {kept}" if kept else ""))
+            + (f"; the earlier page is kept beside it as {kept}" if kept else "") + tail)
 
 
 def _pages() -> list[dict]:
@@ -1864,7 +2026,7 @@ def marks_back(turns: list[dict]) -> None:
                 inside = last = False
             if t.get("_engine_label") == LABEL:
                 said = str(t.get("content") or "")
-                last = "[engine, not a person: the sitting is over" in said
+                last = "[engine, not a person: the sitting is over" in said or AGAIN in said  # that turn, given again
                 inside = inside or not (last or "the study's evening bell" in said or " done — " in said)  # any other bell of a sitting
                 t["_study"] = "kept"
         if inside or last:

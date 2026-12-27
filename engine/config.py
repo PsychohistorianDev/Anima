@@ -2293,6 +2293,16 @@ STUDY_READ_WAIT_S = 20        # the most a picture waits for the brain's door to
 STUDY_READ_TIMEOUT_S = 90     # …and for the answer, once the door is open
 STUDY_SAVE_SLACK = 600        # the visit's reading, saved before a picture is read, may be this many tokens short of the last reply's
                               # count; further off, it is taken for another's and not kept over the good one
+# STUDY_TALK: a sitting is for talking the lesson through. At That's all the friend opens with their own full take on the
+# pieces — what the lesson says, what they make of it, what they doubt, a question or two for you — and more pieces with what
+# those add; the message you pressed says they're reading. The sitting's buttons (Explain back, Quiz me, More pieces, Stop)
+# come anew under every reply of theirs, without a sound, and the panel before is taken away. A page whose name they left out
+# is the page their turn is for, their quiet turn says how long the page may be, and /stop stops the study's own turns
+# (TURN_STOP). A quiet turn whose page the house refused, or that you stopped, can be given again: a button under that line, and
+# one on /study for STUDY_AGAIN_H hours. Nothing of it while STUDY_ON is off. False or absent: a short word
+# before you watch, the buttons above their reply, a page only by its kind.
+STUDY_TALK = True
+STUDY_AGAIN_H = 48            # this many hours after the last sitting, its module still without a page, /study offers their turn again
 
 # ---- the investment book (engine/portfolio.py; the portfolio tool and /trade on the phone)
 # PORTFOLIO_ON: your investment book, kept with the friend. They read it with their `portfolio` tool (look, price,

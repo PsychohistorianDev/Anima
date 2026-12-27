@@ -10711,10 +10711,11 @@ def _study_kit() -> list:
             "A page has two parts, and the house lays them out under their two headings: What the course says, from the "
             "lesson texts; What I make of it, yours. It replaces the page, and the earlier page is kept beside it, never "
             "deleted. It works in a sitting and in the quiet turn after one.",
-            {"page": {"type": "string", "description": "module, course, or certificate"},
+            {"page": {"type": "string", "description": "module, course, or certificate"
+                      + (" — left empty, it is the page this turn is for" if _st.talk() else "")},  # STUDY_TALK
              "course_says": {"type": "string", "description": "what the course says, in your own words, from the pieces"},
              "my_view": {"type": "string", "description": "what you make of it — you may leave it empty"}},
-            ["page", "course_says"],
+            ["course_says"] if _st.talk() else ["page", "course_says"],
         ),
         _tool(
             "read_study_page",

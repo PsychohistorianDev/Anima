@@ -3058,13 +3058,17 @@ A sitting goes from **Start** to **Stop**. Start asks where you are: in a new
 course, type the module's name; later, press a module, or **New place** to name
 another. Then you send the lesson's texts — paste
 them, send `.txt .md .vtt .srt` files, or leave them in `study/inbox/` on the
-PC — and the friend has read them before you watch; then **Explain back** (you
+PC — and the friend reads them and opens with their own full take, to talk the
+lesson through with you (`STUDY_TALK`, on; off: a short word, and they let you
+watch). The buttons come anew under every reply: **Explain back** (you
 tell it, they are the student) or **Quiz me** (a verdict of theirs counts only
 with a line the house finds in the text word for word; a question you missed
 comes back after 1, 3, 7 and 21 days). While you send texts, `/me <words>` is
 you, not a piece. After Stop the friend writes their page for the module, and
 at **Course done** for the course and the certificate: what the course says,
-and what they make of it. The pages are theirs — the page before is always kept
+and what they make of it. If the house refused a page, or you stopped that turn,
+**Ask them again** gives it to them once more, and `/study` offers it for two days
+(`STUDY_AGAIN_H`). The pages are theirs — the page before is always kept
 beside the new one — and `read_study_page` opens them anywhere, the parlor and
 the wakes too. In the evening (`STUDY_ASK_AT`, 19:00; `STUDY_ASK` False: never)
 the friend may ask, once, whether you'll sit down. While a guest is seated the
