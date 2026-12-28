@@ -607,7 +607,8 @@ def course_done(b, arg: str, msg: dict) -> str:
         d["open"] = {"cert": c["up"]["id"], "course": ""} if c["up"] else {}
         study.save(d)
     _send(b, f"Marked done: {c['name']}. They're writing its pages now.")
-    return quiet_turn(b, "done", study.done_line(c, d), {"cert": c["up"]["id"] if c["up"] else "", "course": c["id"]})
+    bell = study.done_line(c, d)
+    return quiet_turn(b, "done", bell, {"cert": c["up"]["id"] if c["up"] else "", "course": c["id"]}, above=(study.done_above(c, bell), []))
 
 
 # ---- Start: where, then the pieces ------------------------------------------------------------------------------------
@@ -893,7 +894,7 @@ def quiz(b, msg: dict) -> str:
 def quiet_turn(b, kind: str, bell: str, ids: dict, quiet: bool = False, wait: float = 0, above: tuple = ({}, [])) -> str:
     """The friend's turn for their pages after Stop or Course done: (what they wrote), for the keeper. The state changed already: a
     brain that is away only means the turn did not happen, and the keeper is told. above: the pieces, when the turn is given
-    again."""
+    again; at Course done, the friend's own pages."""
     study.QUIET.clear()
     study.QUIET.update(ids, kind=kind, wrote=[])
     study.QUIET.pop("refused", None)  # the log's: what the house said the time before, not in this turn
@@ -962,8 +963,9 @@ def again(b, arg: str, msg: dict) -> str:
         if not course["done"] or arg not in kept and study.read_page(course)[0] != "none":
             return GONE
         _send(b, "They're writing its pages now.")
-        return quiet_turn(b, "done", study.done_line(course, study.load(), again=why),
-                          {"cert": course["up"]["id"] if course["up"] else "", "course": course["id"]})
+        bell = study.done_line(course, study.load(), again=why)
+        return quiet_turn(b, "done", bell, {"cert": course["up"]["id"] if course["up"] else "", "course": course["id"]},
+                          above=(study.done_above(course, bell), []))
     s = study.ended(arg)
     if s is None or study.outdated(s):
         return GONE

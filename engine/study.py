@@ -1491,21 +1491,73 @@ def over_line(s: dict, again: str | None = None) -> str:
             "write that one as well. If nothing needs writing, do_nothing is a complete answer.]")
 
 
+def done_pages() -> bool:
+    """STUDY_DONE_PAGES: the friend's own pages stand above the turn for a course that is done."""
+    return bool(getattr(config, "STUDY_DONE_PAGES", False))
+
+
+def done_above(course: dict, line: str) -> dict:
+    """What stands above that turn, as its keys: the lead, the friend's page for each module in the order they were made — once they
+    pass STUDY_DONE_CHARS, counted from the newest, the older ones named only — then the course's and the certificate's. The
+    transcript, a stash and a guest get the stand-in."""
+    if not done_pages():
+        return {}
+    name, some = shown_name(course["name"]), [(m, *read_page(m)) for m in modules(course)]
+    most, held, shown, over, rows = cap("STUDY_DONE_CHARS", 60000), 0, 0, False, []
+    for m, kind, text in reversed(some):
+        its, text = f"the module {shown_name(m['name'])}", _page_shown(text)
+        if kind == "none":
+            rows.append(f"No page of yours yet for {its}.")
+            continue
+        if kind == "bad":
+            rows.append(f"Your page for {its} ({rel(page_file(m))}) could not be read just now.")
+            continue
+        over = over or held + len(text) > most
+        if over:
+            rows.append(f"Your page for {its} is not laid out here (too many to show at once) — read_study_page opens it.")
+            continue
+        held, shown = held + len(text), shown + 1
+        rows.append(f"Your page for {its} ({rel(page_file(m))}):\n{text}")
+    up = course["up"]
+    if any(kind != "none" for _, kind, _ in some):
+        lead = (f"(The study: {name} is done. Your own pages for it are below, as you wrote them: its {count(len(some), 'module')}, then "
+                + ("your page for the course and your page for the certificate as they stand" if up else "your page for the course as it stands")
+                + ". They are yours, shown so that you can write from them.)")
+    else:
+        lead = (f"(The study: {name} is done. None of its modules has a page of yours yet; "
+                + ("your page for the course and your page for the certificate as they stand are below.)" if up else
+                   "your page for the course as it stands is below.)"))
+    kept = (f"(the study: your pages for {name} — {count(shown, 'module page')}" + (", the course's and the certificate's" if up else
+            " and the course's") + " — were laid out here; not repeated)")
+    return {"_table": "\n\n".join([lead] + rows[::-1] + [page_block(course)] + ([page_block(up)] if up else [])),
+            "_study_kept": f"{kept}\n\n{line}"}
+
+
 def done_line(course: dict, d: dict, again: str | None = None) -> str:
     log = _entries(d, course)
     head = (f"[engine, not a person: {'' if again is None else _again(again)}{keeper()} marked {shown_name(course['name'])} done — {count(len(log), 'sitting')}, "
             f"{hm(sum(map(minutes_of, log)))}. ")
     most = ""
-    if talk():
+    if talk() or done_pages():
         most = f"Your page for the course may be up to {cap(*LIMITS['course']):,} characters" + (
             f" and the certificate's up to {cap(*LIMITS['certificate']):,}, each with its two parts together. " if course["up"] else
             ", the two parts together. ")
+    drawn = ""
+    if done_pages():
+        up = course["up"]
+        if any(read_page(m)[0] != "none" for m in modules(course)):
+            drawn = ", drawn from your module pages"
+            head += ("Your own pages for its modules are above, with your page for the course "
+                     + ("and your page for the certificate as they stand. " if up else "as it stands. "))
+        else:
+            head += ("None of its modules has a page of yours; your page for the course "
+                     + ("and your page for the certificate as they stand are above. " if up else "as it stands is above. "))
     if course["up"]:
-        return head + ("This turn is yours for two pages: your page for the course, as you want it to stand; and your page for the "
+        return head + (f"This turn is yours for two pages: your page for the course, as you want it to stand{drawn}; and your page for the "
                        "certificate, with this course's paragraph in it and what keeps coming back across the courses. "
                        f"{most}write_study_page takes each page's two parts whole and replaces the page. If nothing needs writing, "
                        "do_nothing is a complete answer.]")
-    return head + ("This turn is yours for your page for the course, as you want it to stand. "
+    return head + (f"This turn is yours for your page for the course, as you want it to stand{drawn}. "
                    f"{most}write_study_page takes its two parts "
                    "whole and replaces the page. If nothing needs writing, do_nothing is a complete answer.]")
 

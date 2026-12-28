@@ -1036,6 +1036,12 @@ tagged on its own: the first tag after the rename is v0.13.)
   the friend or the keeper reads say "they" throughout. No behaviour changes.
 
 ### Fixed
+- **The study: the course's page was written from memory** (`STUDY_DONE_PAGES`, on; nothing of it while `STUDY_ON` is off): at
+  Course done the friend got one line, with none of their module pages before them. Now their own page for each module of the
+  course is laid above that turn, then their pages for the course and the certificate as they stand, and the line asks for the
+  course's page drawn from them (or says that no module has a page); the same when the turn is given again. Past
+  `STUDY_DONE_CHARS` (60,000) the older modules' pages are named, not shown. The transcript, a restart's stash and a guest's
+  view hold a stand-in, never a page's text. False or absent: the bare line, as before.
 - **The study: a sitting is for talking the lesson through, with its buttons within reach** (`STUDY_TALK`, on; nothing of it
   while `STUDY_ON` is off): the opening asked the friend for "a short word" and to let the keeper watch, and the sitting's
   buttons stood on a message above the reply. Now the friend opens with their own full take on the pieces and a question or

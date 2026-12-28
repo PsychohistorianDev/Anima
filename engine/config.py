@@ -2303,6 +2303,12 @@ STUDY_SAVE_SLACK = 600        # the visit's reading, saved before a picture is r
 # before you watch, the buttons above their reply, a page only by its kind.
 STUDY_TALK = True
 STUDY_AGAIN_H = 48            # this many hours after the last sitting, its module still without a page, /study offers their turn again
+# STUDY_DONE_PAGES: at Course done the friend has their own page for each of the course's modules laid above the turn, then their
+# pages for the course and the certificate as they stand, and writes the course's page from them, not from memory. Past
+# STUDY_DONE_CHARS the older modules' pages are named, not shown. In that turn alone: a stand-in is what the transcript, a
+# restart's stash and a guest's view hold. Nothing of it while STUDY_ON is off. False or absent: the bare line.
+STUDY_DONE_PAGES = True
+STUDY_DONE_CHARS = 60000      # …of all the module pages there together, in characters
 
 # ---- the investment book (engine/portfolio.py; the portfolio tool and /trade on the phone)
 # PORTFOLIO_ON: your investment book, kept with the friend. They read it with their `portfolio` tool (look, price,

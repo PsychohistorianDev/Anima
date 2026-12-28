@@ -42287,7 +42287,7 @@ _ST_PNG = _st_b64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUl
 _ST_CLOCK = [_st_dt.datetime(2031, 5, 24, 20).timestamp()]
 _ST_REQS: list = []  # every request the stand-in brain got, as JSON
 _ST_SCRIPTS: list = []  # what it answers next, in order; nothing left: a plain word
-_ST_KNOBS = {"STUDY_ON": True, "STUDY_ASK": True, "STUDY_PICTURES": False, "STUDY_TALK": False, "TELEGRAM_BATCH_PHOTOS": False, "USER_NAME": "Sam", "FOLD_PREFILL": False, "RESTART_PREFILL": False,
+_ST_KNOBS = {"STUDY_ON": True, "STUDY_ASK": True, "STUDY_PICTURES": False, "STUDY_TALK": False, "STUDY_DONE_PAGES": False, "TELEGRAM_BATCH_PHOTOS": False, "USER_NAME": "Sam", "FOLD_PREFILL": False, "RESTART_PREFILL": False,
              "TELEGRAM_QUIET_HOURS": (6, 6), "TELEGRAM_SHOW_TOOLS": False, "REFLECT_AFTER_MIN": 0, "PRESENCE_ON": False, "OUTSIDE_ON": False,
              "CALL_ON": False, "ALERTS_ON": True, "WARM_PREFIX": True, "CARRY_HOURS": 20, "CARRY_TURNS": 6, "FOLD_KEEP_TURNS": 6, "FOLD_AFTERGLOW": False,
              "ORPHAN_RESUME_H": 6, "PENPAL_LETTER_THINK": False, "GAME_GUARD_ON": False, "INTENTIONS_ON": False, "TELEGRAM_SPLIT_WAIT_S": 0,
@@ -45036,12 +45036,13 @@ def _st_picroads(c, tmp, config, tg, w, console):
     srv.server_close()
 
 
-def _st_study_day(pictures, talk=False):
-    """A day with the study in it, STUDY_PICTURES as given: everything that left the engine, and every file."""
+def _st_study_day(pictures, talk=False, done=None):
+    """A day with the study in it, STUDY_PICTURES as given: everything that left the engine, and every file. done: STUDY_DONE_PAGES, and the
+    day goes on to Course done, refused and given again."""
     out: dict = {}
     import random
     ids, seed = _st_os.urandom, random.Random(7)
-    with _st_house(STUDY_PICTURES=pictures, STUDY_TALK=talk) as (tmp, console):
+    with _st_house(STUDY_PICTURES=pictures, STUDY_TALK=talk, STUDY_DONE_PAGES=False if done is None else done) as (tmp, console):
         _st_os.urandom = seed.randbytes  # the ids, the same on every side
         try:
             w = _StWorld()
@@ -45079,6 +45080,15 @@ def _st_study_day(pictures, talk=False):
             _st_brain(_ST_REST)
             w.press("st:stop")
             w.tick()
+            if done is not None:
+                _st_brain(("write_study_page", {"page": "course", "course_says": "Dough " * 600}), "Hm.")
+                w.press("st:done:" + w.store(tmp)["open"]["course"])
+                _st_brain(("write_study_page", {"page": "course", "course_says": "All of it."}), "There.")
+                w.btn("Ask them again")
+                w.say("good night")
+                w.quiet(w.b.stash)
+                out["stash after"] = _st_json.loads(_st_tg.RESUME_FILE.read_text(encoding="utf-8"))
+                _st_tg.RESUME_FILE.unlink()  # it names the house's own folder: kept above, evened
             out.update(requests=list(_ST_REQS), phone=w.ph.msgs, calls=w.ph.calls, console=console,
                        files={p.relative_to(tmp).as_posix(): p.read_bytes().hex() for p in sorted(tmp.rglob("*")) if p.is_file() and p.name not in ("calls.log", "lock.log")})
         finally:
@@ -45744,6 +45754,109 @@ def _st_talkstop(c, tmp, config, tg, _w, console):
 # ---- end of the talk's block
 
 
+# ---- when a course is done (STUDY_DONE_PAGES): the friend's own pages laid above that turn, a stand-in everywhere else
+_ST_DONE_IN = ("[engine, not a person: {again}Sam marked {course} done — 0 sittings, 0 h 0 min. Your own pages for its modules are above, with your "
+               "page for the course and your page for the certificate as they stand. This turn is yours for two pages: your page for the course, as "
+               "you want it to stand, drawn from your module pages; and your page for the certificate, with this course's paragraph in it and what "
+               "keeps coming back across the courses. Your page for the course may be up to 3,000 characters and the certificate's up to 4,000, each "
+               "with its two parts together. write_study_page takes each page's two parts whole and replaces the page. If nothing needs writing, "
+               "do_nothing is a complete answer.]")
+_ST_DONE_OWN = ("[engine, not a person: Sam marked {course} done — 0 sittings, 0 h 0 min. Your own pages for its modules are above, with your page for "
+                "the course as it stands. This turn is yours for your page for the course, as you want it to stand, drawn from your module pages. "
+                "Your page for the course may be up to 3,000 characters, the two parts together. write_study_page takes its two parts whole and "
+                "replaces the page. If nothing needs writing, do_nothing is a complete answer.]")
+_ST_DONE_IN0 = _ST_DONE_IN.replace("Your own pages for its modules are above, with your page for the course and your page for the certificate as they stand. ",
+                                   "None of its modules has a page of yours; your page for the course and your page for the certificate as they stand are above. "
+                                   ).replace(", drawn from your module pages", "")
+_ST_DONE_OWN0 = _ST_DONE_OWN.replace("Your own pages for its modules are above, with your page for the course as it stands. ",
+                                     "None of its modules has a page of yours; your page for the course as it stands is above. ").replace(", drawn from your module pages", "")
+_ST_DONE_LEAD = ("(The study: {} is done. Your own pages for it are below, as you wrote them: its {}, then your page for the course and your page for the "
+                 "certificate as they stand. They are yours, shown so that you can write from them.)")
+
+
+def _st_donepages(c, tmp, config, tg, _w, console):
+    import study
+    w = _StTalk()
+
+    def course(name, up, *pages):
+        made = study.make("course", up, name)[0]
+        for i, text in enumerate(pages, 1):
+            m = study.make("module", made, f"Module {i}")[0]
+            if text is not None:
+                study.page_file(m).write_bytes(text if isinstance(text, bytes) else text.encode("utf-8"))
+        return made
+
+    def finish(made, *then, data=None):
+        _st_brain(*then)
+        return w.since(lambda: w.press(data or f"st:done:{made['id']}"))
+    cert = study.make("certificate", None, "Baking Basics")[0]
+    course("Cakes", cert, "OTHERCOURSE, a page of another course.")
+    bread = course("Bread", cert, "# Module 1 — Bread\n\nPAGETEXT one.\n", None, "PAGETEXT three.")
+    study.page_file(cert).write_text("PAGETEXT of the certificate.", encoding="utf-8")
+    at = "study/baking-basics/bread"
+    got, asked = finish(bread, _st_write(page="course", **_ST_TWO), _st_write(page="certificate", course_says="One course so far."), "There.")
+    line = _ST_DONE_IN.format(again="", course="Bread")
+    c.ok("done: a course in a certificate — the whole request, to the byte: each module's page in its order, the course's, the certificate's, the line",
+         asked[0] == "\n\n".join([_ST_DONE_LEAD.format("Bread", "3 modules"), f"Your page for the module Module 1 ({at}/module-1/module.md):\n# Module 1 — Bread\n\n"
+                                  "PAGETEXT one.", "No page of yours yet for the module Module 2.", f"Your page for the module Module 3 ({at}/module-3/module.md):\n"
+                                  "PAGETEXT three.", _ST_NO_COU, "Your page for the certificate (study/baking-basics/certificate.md):\nPAGETEXT of the certificate.", line]), asked)
+    c.ok("done: both pages written, the phone as before", got[0]["text"] == "Marked done: Bread. They're writing its pages now."
+         and got[-1]["text"] == "(they wrote their pages for Bread and Baking Basics)" and _ST_TWO["course_says"] in study.page_file(bread).read_text(encoding="utf-8")
+         and "One course so far." in study.page_file(cert).read_text(encoding="utf-8"), got)
+    # what is kept of it
+    stand = "(the study: your pages for Bread — 2 module pages, the course's and the certificate's — were laid out here; not repeated)"
+    w.b._checkpoint()
+    script = w.b.file.read_text(encoding="utf-8")
+    c.ok("done: the transcript holds the stand-in and the line, no page's text", f"{stand}\n\n{line}" in script and "PAGETEXT" not in script, script)
+    w.quiet(w.b.stash)
+    stash = _st_tg.RESUME_FILE.read_text(encoding="utf-8")
+    c.ok("done: a restart's stash too", "were laid out here; not repeated)" in stash and "PAGETEXT" not in stash, stash)
+    r = len(_ST_REQS)
+    w.b.guest = "Dana"
+    w.say("Hello, I'm Dana.")
+    w.b.guest = ""
+    seen = _ST_REQS[r]
+    c.ok("done: a guest's view holds neither the pages nor the stand-in", "I'm Dana" in seen and "PAGETEXT" not in seen and "laid out here" not in seen, seen[-1500:])
+    w.restart()
+    w.quiet(w.b.resume)
+    r = len(_ST_REQS)
+    w.say("Back.")
+    c.ok("done: after a restart the stand-in rides, no page's text", "were laid out here; not repeated)" in _ST_REQS[r] and "PAGETEXT" not in _ST_REQS[r], _ST_REQS[r][-1500:])
+    # on its own; no module with a page; one that can't be read
+    _, asked = finish(course("Alone", None, "PAGETEXT alone."), "Hm.")
+    c.ok("done: a course on its own, to the byte", asked[0] == "\n\n".join([
+        "(The study: Alone is done. Your own pages for it are below, as you wrote them: its 1 module, then your page for the course as it stands. They are yours, "
+        "shown so that you can write from them.)", "Your page for the module Module 1 (study/courses/alone/module-1/module.md):\nPAGETEXT alone.", _ST_NO_COU,
+        _ST_DONE_OWN.format(course="Alone")]), asked)
+    second = study.make("certificate", None, "Second")[0]
+    got = [finish(course("Bare", None, None), "Hm.")[1][0], finish(course("Empty", second, None), "Hm.")[1][0]]
+    c.ok("done: no module with a page: said so above and in the line, to the byte", got == ["\n\n".join([
+        "(The study: Bare is done. None of its modules has a page of yours yet; your page for the course as it stands is below.)",
+        "No page of yours yet for the module Module 1.", _ST_NO_COU, _ST_DONE_OWN0.format(course="Bare")]), "\n\n".join([
+            "(The study: Empty is done. None of its modules has a page of yours yet; your page for the course and your page for the certificate as they stand are below.)",
+            "No page of yours yet for the module Module 1.", _ST_NO_COU, _ST_NO_CER, _ST_DONE_IN0.format(again="", course="Empty")])], got)
+    _, asked = finish(course("Broken", second, b"\xff\xfe\xfa no text"), "Hm.")
+    c.ok("done: a page that can't be read: said, its place named", "\n\nYour page for the module Module 1 (study/second/broken/module-1/module.md) could not be read just "
+         "now.\n\n" in asked[0] and asked[0].endswith(_ST_DONE_IN.format(again="", course="Broken")), asked)
+    # refused, and given again
+    twice = course("Twice", second, "PAGETEXT twice.")
+    got, first = finish(twice, _st_write(page="course", course_says="Dough " * 600), "Hm.")
+    data = next(d for row in got[-1]["buttons"] for _, d in row)
+    got, asked = finish(twice, _st_write(**_ST_TWO), "There.", data=data)
+    again = f"Sam gave you this turn again — last time your page was not written (the house refused it: {_ST_TALK_PAST.format('3,599', '3,000')}). "
+    c.ok("done: the turn given again has the pages above it again", asked[0] == first[0].replace("[engine, not a person: ", "[engine, not a person: " + again)
+         and "PAGETEXT twice." in asked[0] and got[-1]["text"] == "(they wrote their page for Twice)", (got, asked))
+    # the budget, counted from the newest
+    config.STUDY_DONE_CHARS = 50
+    named = "Your page for the module {} is not laid out here (too many to show at once) — read_study_page opens it."
+    _, asked = finish(course("Long", second, "OLDSMALL", "b" * 26, "c" * 25, None, "d" * 25), "Hm.")
+    c.ok("done: past STUDY_DONE_CHARS the newest are whole and every older one is named, the course's and the certificate's there all the same",
+         f"{named.format('Module 1')}\n\n{named.format('Module 2')}\n\nYour page for the module Module 3 (" in asked[0] and "c" * 25 in asked[0] and "d" * 25 in asked[0]
+         and "b" * 26 not in asked[0] and "OLDSMALL" not in asked[0] and _ST_NO_COU in asked[0] and _ST_NO_CER in asked[0], asked)
+    c.ok("done: no other course's page in any of it", not any("OTHERCOURSE" in x for x in _ST_REQS))
+# ---- end of the done pages' block
+
+
 # ---- the differential: the knob off, absent; on and never opened
 _ST_PATHS = ("self.md", "/self.md", "./shared/a.txt", "shared\\a.txt", "shared/none.txt", "../x", "/etc/passwd", "", "  ", ".", "shared", "a.txt", "pic.png", "creations/pic.png",
              "study", "study/x.md", "STUDY/x.md", "shared/study/y.md", "shared/x\u0000y", "~", "C:\\x.txt", "shared/a.txt/", "'shared/a.txt'", "shared/ä.txt", "memory/study.json",
@@ -45775,7 +45888,7 @@ def _st_files_day(tmp):
 def _st_script(knob, study_too=True, talk=False):
     """A day on Telegram and an hour on Discord, with the knob as given: everything that left the engine, and every file."""
     out: dict = {}
-    with _st_house(STUDY_ON=knob, STUDY_TALK=talk) as (tmp, console):
+    with _st_house(STUDY_ON=knob, STUDY_TALK=talk, STUDY_DONE_PAGES=talk) as (tmp, console):
         w = _StWorld()
         out["files read"] = _st_files_day(tmp)
         out["kit"] = [_st_json.dumps(tools.DEFINITIONS, sort_keys=True, ensure_ascii=False), sorted(tools._BUILTIN_IMPL), sorted(tools.CALL_CAPS)]
@@ -45838,6 +45951,7 @@ for _st_fn in (_st_pictures, _st_reading, _st_atdoor, _st_picfix, _st_picroads):
 for _st_fn in (_st_talkday, _st_talkpage, _st_talkagain):
     _st_part(_st_fn, STUDY_TALK=True, STUDY_ASK=False)
 _st_part(_st_talkstop, STUDY_TALK=True, STUDY_ASK=False, TURN_STOP=True)
+_st_part(_st_donepages, STUDY_TALK=True, STUDY_DONE_PAGES=True, STUDY_ASK=False)
 
 _st_pd = [_st_study_day(v) for v in (False, _ST_MISSING, True)]
 check("study (0.16): STUDY_PICTURES False or absent — a day in the study, the same requests, calls, console, stash and files as each other, a picture "
@@ -45853,8 +45967,15 @@ check("study (0.16): STUDY_TALK False or absent — a day in the study, the same
       _st_td[0] == _st_td[1] == _st_pd[2] and not any(x in _st_json.dumps(_st_td[0], ensure_ascii=False) for x in _st_new)
       and not {"files", "refused"} & set(_st_json.loads(bytes.fromhex(_st_td[0]["files"]["memory/study.json"]))["log"][-1])
       and _st_td[2]["requests"] != _st_td[0]["requests"] and _st_td[2]["phone"] != _st_td[0]["phone"], [k for k in _st_td[0] if _st_td[0][k] != _st_td[1].get(k)])
-check("study (0.16): STUDY_TALK on with STUDY_ON False — nothing of it: the same requests, tools, calls, console and files",
+check("study (0.16): STUDY_TALK and STUDY_DONE_PAGES on with STUDY_ON False — nothing of them: the same requests, tools, calls, console and files",
       _st_script(False, talk=True) == _st_script(False))
+
+_st_dd = [_st_study_day(False, talk=True, done=v) for v in (False, _ST_MISSING, True)]
+check("study (0.16): STUDY_DONE_PAGES False or absent — a day to Course done and its turn given again, the same requests, calls, console, stash and files "
+      "as each other: the bare line, no page above it; on, that turn differs and the phone does not",
+      _st_dd[0] == _st_dd[1] and sum("Sam marked Bread done — " in _st_last_user(_st_json.loads(x)) for x in _st_dd[0]["requests"]) >= 2
+      and not any(x in _st_json.dumps(_st_dd[0], ensure_ascii=False) for x in ("Your own pages for it", "None of its modules", "laid out here", "drawn from your module"))
+      and _st_dd[2]["requests"] != _st_dd[0]["requests"] and _st_dd[2]["phone"] == _st_dd[0]["phone"], [k for k in _st_dd[0] if _st_dd[0][k] != _st_dd[1].get(k)])
 
 _st_off, _st_abs, _st_on = _st_script(False), _st_script(_ST_MISSING), _st_script(True, study_too=False)
 _st_off2 = _st_script(False, study_too=False)
@@ -45896,9 +46017,9 @@ check("study (0.16): at the engine's start — off or absent the same tool list 
 _st_cfg = Path(config.__file__).read_text(encoding="utf-8")
 _st_log = (Path(config.__file__).parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
 _st_names = _st_re.findall(r"^(STUDY_\w+) = ", _st_cfg, _st_re.M)
-check("config (0.16): STUDY_ON ships off, STUDY_PICTURES and STUDY_TALK on beside it, twenty-three knobs with it, each on the panel with help; CHANGELOG's Added and the README say it; the folder is the "
+check("config (0.16): STUDY_ON ships off, STUDY_PICTURES, STUDY_TALK and STUDY_DONE_PAGES on beside it, twenty-five knobs with it, each on the panel with help; CHANGELOG's Added and the README say it; the folder is the "
       "keeper's own to git and to an update",
-      _st_re.search(r"^STUDY_ON = False$", _st_cfg, _st_re.M) and _st_re.search(r"^STUDY_PICTURES = True$", _st_cfg, _st_re.M) and len(_st_names) == 24 and _st_re.search(r"^STUDY_TALK = True$", _st_cfg, _st_re.M) and all(n in _st_panel.TABS["Their days"] and _st_panel._HELP.get(n) for n in _st_names)
+      _st_re.search(r"^STUDY_ON = False$", _st_cfg, _st_re.M) and _st_re.search(r"^STUDY_PICTURES = True$", _st_cfg, _st_re.M) and len(_st_names) == 26 and _st_re.search(r"^STUDY_DONE_PAGES = True$", _st_cfg, _st_re.M) and _st_re.search(r"^STUDY_TALK = True$", _st_cfg, _st_re.M) and all(n in _st_panel.TABS["Their days"] and _st_panel._HELP.get(n) for n in _st_names)
       and "`STUDY_PICTURES`" in _st_log.split("## 0.15", 1)[0].split("### Added", 1)[1].split("### ", 1)[0]
       and "`STUDY_ON`" in _st_log.split("## 0.15", 1)[0].split("### Added", 1)[1].split("### ", 1)[0]
       and "**The study (`/study`).**" in (Path(config.__file__).parent.parent / "README.md").read_text(encoding="utf-8")

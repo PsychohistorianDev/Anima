@@ -3065,7 +3065,8 @@ tell it, they are the student) or **Quiz me** (a verdict of theirs counts only
 with a line the house finds in the text word for word; a question you missed
 comes back after 1, 3, 7 and 21 days). While you send texts, `/me <words>` is
 you, not a piece. After Stop the friend writes their page for the module, and
-at **Course done** for the course and the certificate: what the course says,
+at **Course done** for the course and the certificate, with their module pages
+laid before them (`STUDY_DONE_PAGES`): what the course says,
 and what they make of it. If the house refused a page, or you stopped that turn,
 **Ask them again** gives it to them once more, and `/study` offers it for two days
 (`STUDY_AGAIN_H`). The pages are theirs — the page before is always kept
