@@ -1036,6 +1036,16 @@ tagged on its own: the first tag after the rename is v0.13.)
   the friend or the keeper reads say "they" throughout. No behaviour changes.
 
 ### Fixed
+- **A tool's result could be lost when two threads ran tools at once**: the black box's mark of what each door is in the middle
+  of (`memory/.doing/`) was kept in one list with no lock, and two calls ending together could raise an error out of the tool
+  call itself. The list and its file are now under one lock, and no fault in the mark reaches the call it stands beside. With
+  marks from two threads the file names the newest one still open and lists them all; a tool that ends takes off its own
+  thread's mark, so one still running stays named. For a single thread the file is the same bytes as before.
+- **The suite failed on macOS and Windows, and now and then on every system**: a check took `Poem` and `poem` for two folders
+  (they are one where the filesystem doesn't tell case apart), and some compared two runs of the engine to the byte while the
+  real clock could change a line between them: which files the shelf names as newest, the minute in `friends.json` or the
+  second a record was made, the line about what was written since the last talk. They now compare like with like. Three
+  checks held only in 2026, and some failed with a midnight inside the run: they hold in any year, and across one.
 - **A good morning back was set aside as a second greeting** (`GREETING_FAIR`, on): the rule against a greeting said again
   looked at every earlier word of the friend's in the visit, so a letter written alone before dawn that began "Good morning"
   cost them the answer to the keeper's own good morning. A greeting is now one too many only when it isn't their first answer

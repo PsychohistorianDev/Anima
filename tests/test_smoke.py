@@ -49,6 +49,7 @@ results = []
 _ON_RUNNER = os.environ.get("GITHUB_ACTIONS") == "true"  # a hosted runner: failures and timings also go out as annotations
 _check_clock = [time.time(), time.time()]  # the suite's start, the last check's end
 _check_gaps = []  # (seconds since the check before, name) — where the time goes
+_real_time, _real_sleep = time.time, time.sleep  # some checks stub the module's own
 
 
 def _annotation(kind, title, text):
@@ -59,6 +60,18 @@ def _annotation(kind, title, text):
     print(f"::{kind} title={esc(title, True)}::{esc(text)}", flush=True)
 
 
+def _one_day(seconds, into=0):
+    """What comes next is all on one day: with midnight nearer than this many seconds, wait for it; into: and till the day is that
+    old. Many checks compare several runs of the engine, each with the day in it, or look at what was written "today" a moment ago.
+    A run of the suite can still have a midnight in it, between two checks."""
+    at_ = time.localtime(_real_time())
+    gone_ = at_.tm_hour * 3600 + at_.tm_min * 60 + at_.tm_sec
+    wait_ = 86400 - gone_ + into if 86400 - gone_ <= seconds else into - gone_
+    if wait_ > 0:
+        _real_sleep(wait_)
+        _check_clock[1] = _real_time()
+
+
 def check(name, cond, extra=""):
     results.append((name, bool(cond), extra))
     print(f"{'PASS' if cond else 'FAIL'}  {name}" + (f"  [{extra}]" if extra and not cond else ""))
@@ -67,6 +80,7 @@ def check(name, cond, extra=""):
     _check_clock[1] = now_
     if not cond and _ON_RUNNER:
         _annotation("error", "FAIL", f"{name}" + (f"  [{str(extra)[:600]}]" if extra else ""))
+    _one_day(20)
 
 
 _embed_orig = ollama_client.embed  # the real one, kept for the EMBED_ON_CPU test
@@ -8048,6 +8062,7 @@ _calls5.clear()
 check("pause: the parlor rings it too", _ps.pause_if_due().startswith("pause:") and len(_calls5) == 1 and _ps.reflected_upto == 4)
 ollama_client.chat = _ol
 
+_one_day(60)  # today's journal, written from here to the night's sleep below, is read back all along
 # not twice: a fact they hold is shown back, revisable in place; a journal entry that repeats is handed back
 _r1 = tools.dispatch("remember", {"text": "my keeper promised to keep the server running for many more years."})
 _r2 = tools.dispatch("remember", {"text": "my keeper promised to keep the server running for many more years."})
@@ -8782,6 +8797,9 @@ check("sleep: the evening visit survives a long journal", "LATE-MARKER" in _seen
 # the heartbeat sleeps on yesterday at the first beat after the hour
 _yday = (_date.today() - _td(days=1)).isoformat()
 (config.JOURNAL_DIR / f"{_yday}.md").write_text("a small yesterday. SLEEP-MARKER", encoding="utf-8")
+for _m in memory.recent(kind="summary", n=60):  # a midnight in this run: yesterday was today when an earlier check slept on it
+    if _m["text"].startswith(f"[consolidated {_yday}]"):
+        memory.remove(_m["id"])
 _calls = []
 def _sleeper(messages, tools=None, **kw):
     if tools:
@@ -11011,7 +11029,10 @@ check("report: the doctor's note — the version, the machine, Python, Ollama wi
 # flushed, with what each door is in the middle of; after a crash, Windows' record beside the box's last line
 import doing as _dg, blackbox as _bb, os as _dgos
 _dg.clear_all()
+_dg_stamp = lambda: _dtnow.now().isoformat(timespec="seconds")  # noqa: E731
+_dg_from = _dg_stamp()
 _dg.mark("tool paint"); _dg_one = _dg.current()
+_dg_till = _dg_stamp()
 _dg.mark("brain: a reply"); _dg_two = _dg.current()
 _dg.done(); _dg_back = _dg.current()
 _dg.done(); _dg_none = _dg.current()
@@ -11028,14 +11049,126 @@ _dg_after_tool = _dg.current()
 _dg_src = Path(ollama_client.__file__).read_text(encoding="utf-8")  # chat itself is a stub by now in this suite: its source is the proof
 check("doing: a mark is one file per process with what and since; marks nest and unwind; none leaves no file; a dead pid's file is cleared; "
       "dispatch marks 'tool <name>' while the tool runs and clears after (the argument never written); chat marks 'brain: a reply'",
-      len(_dg_one) == 1 and _dg_one[0]["what"] == "tool paint" and _dg_one[0]["pid"] == _dgos.getpid() and _dg_one[0]["since"][:4] == "2026"
-      and _dg_two[0]["what"] == "brain: a reply" and _dg_two[0]["depth"] == 2 and _dg_two[0]["stack"] == ["tool paint", "brain: a reply"]
+      len(_dg_one) == 1 and _dg_one[0]["what"] == "tool paint" and _dg_one[0]["pid"] == _dgos.getpid() and _dg_from <= _dg_one[0]["since"] <= _dg_till
+      and len(_dg_two) == len(_dg_back) == 1 and _dg_two[0]["what"] == "brain: a reply" and _dg_two[0]["depth"] == 2 and _dg_two[0]["stack"] == ["tool paint", "brain: a reply"]
       and _dg_back[0]["what"] == "tool paint" and _dg_none == [] and not _dg._file().exists()
       and _dg_after_dead == [] and not _dg_dead.exists()
       and _dg_seen == [[("tool write_journal", 1)]] and _dg_r == "ok" and _dg_after_tool == []
       and "SECRET-ARGUMENT-zq" not in "".join(p.read_text(encoding="utf-8") for p in _dg.folder().glob("*") if p.is_file())
       and '_doing.mark("brain: a reply")' in _dg_src and "return _chat(messages, tools, timeout, think, expect_words, think_retries, think_any_depth, temperature,\n                     his_asks, run_tail_call, wrapped_calls)" in _dg_src
       and _dg_src.index('_doing.mark("brain: a reply")') < _dg_src.index("return _chat(messages") and _dg.current() == [], (_dg_one, _dg_two, _dg_seen))
+# two threads run tools at once: one stack, one lock; nothing in it ever raises into a tool's call
+import threading as _dg_thr
+
+
+def _dg_now():
+    """This process's mark as the file has it. No file — on Windows a scanner holding it can block the write —: a mark that says so,
+    and the check fails instead of the suite."""
+    return (_dg.current() or [dict.fromkeys(("what", "since"), "NO MARK FILE") | {"stack": ["NO MARK FILE"]}])[0]
+
+
+def _dg_text():
+    try:
+        return _dg._file().read_text(encoding="utf-8")
+    except OSError as e:
+        return f"NO MARK FILE ({type(e).__name__})"
+
+
+_dg_mark0 = lambda what, more="": (f'{{"pid": {_dgos.getpid()}, "door": "{Path(sys.argv[0]).stem}", "what": "{what}", '  # noqa: E731
+                                   f'"since": "{_dg_now()["since"]}", "depth": {2 if more else 1}, "stack": [{more}"{what}"]}}')
+_dg.mark("tool paint")
+_dg_b1 = (_dg_text(), _dg_mark0("tool paint"))
+_dg.mark("listen_to")
+_dg_b2 = (_dg_text(), _dg_mark0("listen_to", '"tool paint", '))
+_dg_has, _dg_go = _dg_thr.Event(), _dg_thr.Event()
+_dg_beside = _dg_thr.Thread(target=lambda: (_dg.mark("tool beside"), _dg_has.set(), _dg_go.wait(30), _dg.done()))
+_dg_beside.start()
+_dg_has.wait(30)
+_dg_over = [_dg_now()["stack"]]
+_dg.done()  # this thread's innermost, listen_to: the tool beside it is still running, and still named
+_dg_over.append((_dg_now()["what"], _dg_now()["stack"]))
+_dg_go.set()
+_dg_beside.join(30)
+_dg_over.append(_dg_now()["stack"])
+_dg.done()
+check("doing: the mark's file for one thread, to the byte; a mark beside it on another thread — the newest still open is named, and each "
+      "thread's done takes off its own", _dg_b1[0] == _dg_b1[1] and _dg_b2[0] == _dg_b2[1] and not _dg._file().exists()
+      and _dg_over == [["tool paint", "listen_to", "tool beside"], ("tool beside", ["tool paint", "tool beside"]), ["tool paint"]],
+      (_dg_b1, _dg_b2, _dg_over))
+# a mark being written while another thread makes one: the later one is the one in the file
+_dg_has, _dg_dumps = _dg_thr.Event(), _dg.json.dumps
+
+
+def _dg_slow(rec, **k):
+    if rec.get("what") == "tool slow":
+        _dg_has.set()
+        time.sleep(0.3)
+    return _dg_dumps(rec, **k)
+
+
+_dg_json0, _dg.json = _dg.json, type("J", (), {"dumps": staticmethod(_dg_slow), "loads": staticmethod(_dg.json.loads)})
+try:
+    _dg_has.clear()
+    _dg_t = _dg_thr.Thread(target=_dg.mark, args=("tool slow",))
+    _dg_t.start()
+    _dg_has.wait(30)
+    _dg.mark("tool quick")
+    _dg_t.join(30)
+    _dg_last = [_dg_now()["stack"]]
+finally:
+    _dg.json = _dg_json0
+_dg.done(); _dg.done()
+check("doing: a mark still being written when another thread makes the next — the file ends as the stack stands, never the older over the "
+      "newer", _dg_last == [["tool slow", "tool quick"]] and not _dg._file().exists(), _dg_last)
+_dg_bad, _dg_ran = [], []
+_dg_line = _dg_thr.Barrier(8)
+
+
+def _dg_storm():
+    try:
+        _dg_line.wait(30)
+        for _ in range(15):
+            _dg_ran.append(tools.dispatch("do_nothing", {"reason": "x"}))
+            _dg.mark("a"); _dg.mark("b"); _dg.done(); _dg.done()
+    except BaseException as e:  # noqa: BLE001
+        _dg_bad.append(repr(e))
+
+
+tools._dispatch = lambda name, arguments: "ok"
+_dg_sw = sys.getswitchinterval()
+sys.setswitchinterval(1e-6)
+try:
+    _dg_ths = [_dg_thr.Thread(target=_dg_storm) for _ in range(8)]
+    for _dg_t in _dg_ths:
+        _dg_t.start()
+    for _dg_t in _dg_ths:
+        _dg_t.join(60)
+finally:
+    sys.setswitchinterval(_dg_sw)
+    tools._dispatch = _dg_disp0
+for _ in range(50):  # Windows: another program (a virus scanner) can hold a file just written; the next mark's end takes it off
+    if not list(_dg.folder().glob(f"{_dgos.getpid()}.json*")):
+        break
+    time.sleep(0.1)
+    _dg.mark("again"); _dg.done()
+_dg_left, _dg_open = list(_dg.folder().glob(f"{_dgos.getpid()}.json*")), len(_dg._stack)
+
+
+def _dg_fault(*a):
+    raise RuntimeError("no such luck")
+
+
+_dg_file0, _dg._file = _dg._file, _dg_fault
+try:
+    _dg_quiet = [_dg.mark("tool paint"), _dg.done(), _dg.done(), _dg.clear_all()]
+except Exception as e:  # noqa: BLE001
+    _dg_quiet = [repr(e)]
+finally:
+    _dg._file = _dg_file0
+check("doing: eight threads running tools at once — every tool's result comes back, nothing raises, no mark and no file left when all are "
+      "done; a fault of any kind in writing the mark never reaches the caller",
+      not _dg_bad and _dg_ran == ["ok"] * 120 and not _dg_left and _dg_open == 0 and _dg_quiet == [None] * 4,
+      (_dg_bad[:3], len(_dg_ran), _dg_left, _dg_open, _dg_quiet))
 # the box: a line from stubbed readings, written and fsynced, read back; the crash matched to the line before it
 _bb_out0, _bb_ps0, _bb_sc0 = _bb._out, _bb.ollama_loaded, _bb.sidecars
 _bb_vm = "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:                              123456.\nPages active:                           2000000.\nPages inactive:                          500000.\nPages speculative:                        10000.\n"
@@ -11632,6 +11765,7 @@ _ts_shu.rmtree(_ts.TOUCH_DIR, ignore_errors=True)
 config.TOUCHSTONE_BOARD = f"http://127.0.0.1:{_ts_board.server_port}"
 _ts_port = _ts_free_port()
 config.TOUCHSTONE_URL = f"http://127.0.0.1:{_ts_port}"
+_one_day(60, into=310)  # its first touch was five minutes ago, and today
 _ts_t0 = _ts_time.time() - 300
 _ts_clock = [_ts_time.time() - 100]
 def _ts_tick(step=10):
@@ -25505,13 +25639,13 @@ check("book (0.16): a buy that leaves dollar cash below zero while there are eur
 _bk_fresh("USD")
 _bk_now = int(_bk_time.time())
 _bk_FIX["NEWCO"] = {"chart": {"result": [{"meta": {"symbol": "NEWCO", "currency": "USD", "regularMarketPrice": 31.5,
-                                                    "regularMarketTime": _bk_now - 60, "gmtoffset": 0,
+                                                    "regularMarketTime": _bk_now, "gmtoffset": 0,  # a trade a minute old is yesterday's just past midnight
                                                     "currentTradingPeriod": {"regular": {"end": _bk_now + 3600}}},
-                                           "timestamp": [_bk_now - 600], "indicators": {"quote": [{"close": [31.0]}]}}], "error": None}}
+                                           "timestamp": [_bk_now], "indicators": {"quote": [{"close": [31.0]}]}}], "error": None}}
 _bk_nq = _bk_pf.quote("NEWCO")
 check("book (0.16): a first-day listing — no completed close; priced at its last trade, with its time, said so",
       _bk_nq.get("ok") and _bk_nq.get("close") is None and _bk_nq.get("no_close")
-      and _bk_pf.quote_line(_bk_nq) == f"NEWCO $31.50 (last trade {_bk_at(_bk_now - 60)}, Yahoo) · no completed daily close yet",
+      and _bk_pf.quote_line(_bk_nq) == f"NEWCO $31.50 (last trade {_bk_at(_bk_now)}, Yahoo) · no completed daily close yet",
       _bk_nq)
 
 # ---- PORTFOLIO_PAPER off: one book, the real one; a practice book adopted once -------------------------------------
@@ -25718,7 +25852,7 @@ check("book (0.16): 🌅 Brief — worth now as the book's total, in euros with 
 # one valuation: a last trade newer than the close
 _bk_now2 = int(_bk_time.time())
 _bk_live = _bk_json.loads(_bk_json.dumps(_bk_FIX["ACME"]))
-_bk_live["chart"]["result"][0]["meta"].update(regularMarketPrice=44.0, regularMarketTime=_bk_now2 - 120,
+_bk_live["chart"]["result"][0]["meta"].update(regularMarketPrice=44.0, regularMarketTime=_bk_now2,
                                                currentTradingPeriod={"regular": {"end": _bk_now2 + 3600}})  # the market open
 _bk_FIX0 = _bk_FIX["ACME"]
 _bk_FIX["ACME"] = _bk_live
@@ -25735,9 +25869,9 @@ _bk_v_sym = _bk_ph.msgs[-1]["text"]
 _bk_FIX["ACME"] = _bk_FIX0
 check("book (0.16): one valuation — a last trade newer than the last close is the price, said, the close beside it; "
       "the total says how many are at their last trade; the book, the friend's look, /trade <symbol> and the brief agree",
-      f"PAPER   $44.00 (last trade {_bk_at(_bk_now2 - 120)}, Yahoo) · close Mar 6 $43.25" in _bk_v_blk
+      f"PAPER   $44.00 (last trade {_bk_at(_bk_now2)}, Yahoo) · close Mar 6 $43.25" in _bk_v_blk
       and "PAPER total $1,030.00 (1 at its last trade — markets open)" in _bk_v_blk
-      and f"PAPER   $44.00 · {_bk_dt.fromtimestamp(_bk_now2 - 120):%H:%M} · Yahoo · last trade" in _bk_v_cmp
+      and f"PAPER   $44.00 · {_bk_dt.fromtimestamp(_bk_now2):%H:%M} · Yahoo · last trade" in _bk_v_cmp
       and "PAPER total $1,030.00" in _bk_v_look and "PAPER worth now $1,030.00" in _bk_v_br
       and "+1.7% since the close of Mar 6" in _bk_v_br and "worth $440.00" in _bk_v_sym,
       (_bk_v_blk, _bk_v_br, _bk_v_sym))
@@ -26526,6 +26660,7 @@ _bk_tk_since = _bk_bw.since_ledger("NORD")
 check("book (0.16): a note written in the tick its ledger was written is a note since the ledger",
       [n_["text"] for n_ in _bk_tk_since] == ["A note in the ledger's tick."] and _bk_tk_since[0]["at"] > _bk_tk_led,
       (_bk_tk_led, _bk_tk_since))
+_bk_y26 = "" if _bk_date.today().year == 2026 else " 2026"  # a day of another year than today's is said with its year
 _bk_f = _bk_bw.facts("NORD")
 _bk_fl = "\n".join(_bk_f["lines"])
 _bk_wj = tools.portfolio("watch", symbol="JUMP")
@@ -26534,7 +26669,7 @@ check("book (0.16): a name's facts from a year of closes — the day, since adde
       "52-week range, the yardstick beside it over the name's spans; a year that starts a few days after its anchor counts "
       "from its first bar",
       "  close Mar 6 €20.40, +0.5% from Mar 5" in _bk_fl and f"since added ({_bk_pf._day(_bk_date.today())}, €20.40): +0.0%" in _bk_fl
-      and "1 month (close Feb 4): " in _bk_fl and "1 year (close Mar 6 2025): " in _bk_fl and "52 weeks: high €20.40 (" in _bk_fl and "low €16.07 (Mar 7 2025)" in _bk_fl
+      and f"1 month (close Feb 4{_bk_y26}): " in _bk_fl and "1 year (close Mar 6 2025): " in _bk_fl and "52 weeks: high €20.40 (" in _bk_fl and "low €16.07 (Mar 7 2025)" in _bk_fl
       and "^GSPC beside it: 1 month " in _bk_fl and " · 1 year " in _bk_fl.split("^GSPC beside it:")[1]
       and "1 year (close Mar 10 2025): +50.0%" in _bk_fj, (_bk_fl, _bk_fj))
 # the phone: the list, the name, an alert at the close, the Brief's movers, a buy, drop, minor units, a guest, offline
@@ -26607,7 +26742,7 @@ _bk_b.guest_command("off")
 check("book (0.16): a name quoted in pence — added and charted in pounds, its alert in pounds; offline — nothing asked, "
       "refused plainly; a guest seated — /watch closed",
       _bk_wg.startswith("watching BRAM.L (Bramble) — added at £4.18 (close Mar 6, Yahoo)")
-      and "52 weeks: high £4.24 (Mar 6)" in _bk_wgf and _bk_al["alert"]["value"] == 4.5
+      and f"52 weeks: high £4.24 (Mar 6{_bk_y26})" in _bk_wgf and _bk_al["alert"]["value"] == 4.5
       and _bk_woffl.startswith("(refused: no price for “VELD.JO”") and "offline" in _bk_woffl
       and _bk_wguest.startswith("(the book stays closed while a guest is here — Wren"),
       (_bk_wg, _bk_wgf, _bk_woffl, _bk_wguest))
@@ -27607,7 +27742,7 @@ for _hx_m in ("absent", "off", "nodir"):
     _hx_b.trade_book()
     tools.portfolio("look")
     _hx_off[_hx_m] = (_hx_ex.start(), _hx_ex.tick(0), _hx_ex.desk_day(), (_hx_tmp / "outside").exists(),
-                      [m_["text"] for m_ in _hx_ph.msgs])
+                      [_bk_norm(m_["text"]) for m_ in _hx_ph.msgs])  # the Book's head has the real minute
 _hx_reset_export()
 _hx_knobs(PORTFOLIO_EXPORT=True, PORTFOLIO_EXPORT_DIR=str(config.MEMORY_DIR / "copies-here"))
 _hx_in = (_hx_ex.start(), _hx_ex.start(), (config.MEMORY_DIR / "copies-here").exists(),
@@ -28625,6 +28760,9 @@ check("world door (0.16): with a guest seated the door stays closed in that turn
 
 # with the door off, absent, or on with a trip carried by hand: a carried trip goes exactly as before
 _wd_carry = {}
+_wd_since = getattr(config, "SINCE_LINE", None)
+config.SINCE_LINE = False  # what was written since the last talk is told by the files' ages on the real clock: not the door's, and it
+# moved when the minute rolled between two of these
 for _wd_m in ("absent", "off", "on"):
     _wd_wt._file().unlink(missing_ok=True)
     if _wd_m == "absent":
@@ -28641,10 +28779,15 @@ for _wd_m in ("absent", "off", "on"):
     _wd_bb.handle(_msg("/world carry" if _wd_m == "on" else "/world on"))
     _wd_bb.handle(_msg("You stand on a quay. Gulls."))
     _wd_carry[_wd_m] = ([t for t, _ in _wd_pp_.sent][1:],
-                        [m.get("content") for m in _wd_bseen[0] if m.get("role") == "user"][-1] if _wd_bseen else "")
+                        _wd_re.sub(r"\b\d\d:\d\d\b", "HH:MM", [m.get("content") for m in _wd_bseen[0] if m.get("role") == "user"][-1])
+                        if _wd_bseen else "")
     if _wd_m == "absent":
         for k, v in _wd_hold.items():
             setattr(config, k, v)
+if _wd_since is None:
+    del config.SINCE_LINE
+else:
+    config.SINCE_LINE = _wd_since
 config.WORLD_DOOR_ON = True
 check("world door (0.16): a trip carried by hand is the same with the door absent, off, or on (🖐 Carry by hand) — the "
       "phone's lines, the copy-ready block and what the friend reads, word for word",
@@ -30682,12 +30825,30 @@ check("loop rails (0.16): TURN_STOP off — no watcher thread, no stop file look
       "a command (it goes to the friend as words)",
       "stop-watch" not in _lr_threads and _lr_looks == [] and _lr_cmd is False
       and not list((config.MEMORY_DIR / ".pids").glob("turn-*.json")), (_lr_threads, _lr_looks, _lr_cmd))
+
+
+@__import__("contextlib").contextmanager
+def _lr_no_ages():
+    """For two requests compared to the byte: a visit's opening lines that come and go with the real clock are set aside — what was
+    done since the last talk (by the minute), the last door's nudge (ten minutes), a dream's first words (three)."""
+    was = {k_: config.__dict__[k_] for k_ in ("SINCE_LINE", "THREAD_NUDGE", "DREAM_MORNING_LINE") if k_ in config.__dict__}
+    config.SINCE_LINE = config.THREAD_NUDGE = config.DREAM_MORNING_LINE = False
+    try:
+        yield
+    finally:
+        for k_ in ("SINCE_LINE", "THREAD_NUDGE", "DREAM_MORNING_LINE"):
+            config.__dict__.pop(k_, None)
+        config.__dict__.update(was)
+
+
 _lr_knobs(CEILING_CALLS_TRIMMED=False, HELD_CALLS_END_TURN=0, CALL_STREAM_CAPS=False)
 _lr_r16, _lr_h16, _, _lr_b16 = _lr_turn([_lr_held(), _lr_held(), _lr_held(), _lr_words()])
 _lr_knobs()
-_lr_r17, _lr_h17, _, _lr_b17 = _lr_turn([_lr_ran(), _lr_words()], text="what did you find?")
+with _lr_no_ages():
+    _lr_r17, _lr_h17, _, _lr_b17 = _lr_turn([_lr_ran(), _lr_words()], text="what did you find?")
 _lr_knobs(CEILING_CALLS_TRIMMED=False, HELD_CALLS_END_TURN=0, CALL_STREAM_CAPS=False)
-_lr_r18, _lr_h18, _, _lr_b18 = _lr_turn([_lr_ran(), _lr_words()], text="what did you find?")
+with _lr_no_ages():
+    _lr_r18, _lr_h18, _, _lr_b18 = _lr_turn([_lr_ran(), _lr_words()], text="what did you find?")
 _lr_knobs()
 _lr_dg = lambda s_: _lr_re.sub(r"\d", "#", s_)
 check("loop rails (0.16): the three rails off — held calls ride whole and the turn runs on, as before; a turn that "
@@ -32413,6 +32574,14 @@ def _ah_script(variant):
             "log_hold": sum("ALERTS_HOLD_UNTIL isn't a time" in x_ for x_ in _AH_LOG)}
 
 
+# a dream's first words are told at a visit's opening for three minutes, by the real clock: told and past before the days that are
+# compared from here on, or the three minutes can end between two of them
+import dreams as _ah_dr
+_ah_dr.morning_line()
+if _ah_dr._state().get("told"):
+    _ah_dr._save(dict(_ah_dr._state(), told_at=0))
+_ah_nudge = config.THREAD_NUDGE
+config.THREAD_NUDGE = False  # likewise: a door counts as a new one ten minutes after the last, by the real clock (back on after the last of them)
 _ah_id = {}
 _ah_since = getattr(config, "SINCE_LINE", _AL_MISSING)  # the request's "since you two last talked" line counts the
 config.SINCE_LINE = False  # house's transcripts by their age on the real clock: not the desk's, and it moved between runs
@@ -34581,6 +34750,7 @@ for _sp_lab, _sp_var in (
         ("None", lambda c_: setattr(c_, "ALERTS_SESSION_PAGES", None)),
         ("on", lambda c_: (setattr(c_, "ALERTS_SESSION_PAGES", True), setattr(c_, "ALERTS_READ_FOR", _SP_WAYS)))):
     _sp_id[_sp_lab] = _sp_script(_sp_var)
+config.THREAD_NUDGE = _ah_nudge
 _sp_diff = {k_: [f_ for f_ in _sp_id["absent"] if _sp_id[k_][f_] != _sp_id["absent"][f_]] for k_ in _sp_id}
 check("session pages (0.16): off, absent, off with 'session' in ALERTS_READ_FOR, off with the days set, None — the same "
       "scripted alerts and messages (a name with only a session page, one with the analyst's too, a held name, a test, "
@@ -35469,6 +35639,11 @@ def _sh_calls(body, name="leave_thread"):
             if (c_.get("function") or {}).get("name") == name]
 
 
+def _sh_still(body):
+    """A request without its clock: two that are compared can stand on both sides of a minute."""
+    return _sh_re.sub(r"\b\d\d:\d\d\b", "HH:MM", body)
+
+
 def _sh_gram(body):
     return sum(body.count(w_) for w_ in ("tool_call", "<|", "|>"))
 
@@ -35493,6 +35668,7 @@ def _sh_turn(hist, text, script):
 
 # 1. a wake: the second request carries the call as it ran; a clean call as the control
 _sh_wk = {}
+_sh_nudge, config.THREAD_NUDGE = config.THREAD_NUDGE, False  # the last door counts as another one ten minutes on, by the real clock
 for _sh_m in ("on", "off", "absent"):
     _sh_set(_sh_m)
     for _sh_lab, _sh_text in (("seamed", _SH_RAW), ("clean", _SH_HEAD)):
@@ -35501,7 +35677,8 @@ for _sh_m in ("on", "off", "absent"):
         with _sh_ctx.redirect_stdout(_sh_io.StringIO()):
             _lr_hb.wake()
         ollama_client.chat = _sh_chat0
-        _sh_wk[(_sh_m, _sh_lab)] = (_sh_b.sent, (config.MEMORY_DIR / "thread.md").read_text(encoding="utf-8"))
+        _sh_wk[(_sh_m, _sh_lab)] = ([_sh_still(x_) for x_ in _sh_b.sent], (config.MEMORY_DIR / "thread.md").read_text(encoding="utf-8"))
+config.THREAD_NUDGE = _sh_nudge
 _sh_w = _sh_wk[("on", "seamed")][0]
 check("call kept as it ran (0.16): a wake — from the second request on, the call is the call as it ran (its text ends "
       "at the friend's words), no more grammar in the request than a clean call's control has, the seam's note after it "
@@ -35603,8 +35780,9 @@ _sh_hc = {}
 for _sh_m in ("on", "off"):
     _sh_set(_sh_m)
     _sh_hh = []
-    _, _sh_hb_ = _sh_turn(_sh_hh, "Leave a note?", [_lr_held("leave_thread", text=_SH_RAW + "x" * 12000), _lr_words("Later.")])
-    _sh_hc[_sh_m] = _sh_hb_.sent[1] if len(_sh_hb_.sent) > 1 else ""
+    with _lr_no_ages():
+        _, _sh_hb_ = _sh_turn(_sh_hh, "Leave a note?", [_lr_held("leave_thread", text=_SH_RAW + "x" * 12000), _lr_words("Later.")])
+    _sh_hc[_sh_m] = _sh_still(_sh_hb_.sent[1]) if len(_sh_hb_.sent) > 1 else ""
 config.CALL_SEAM_HISTORY = True
 check("call kept as it ran (0.16): never touched — a call the tool never entered (an unknown tool), a _raw that can't be "
       "read, a held call (the same request with the switch on or off); a clean call's arguments the very same object; a "
@@ -36337,7 +36515,8 @@ for _rm_m in ("on", "off"):
     tools.take_pending_images = lambda: _rm_imgs.pop() if _rm_imgs else []
     assemble.datetime = _RmStill  # the two requests are compared as bytes, and each has the minute in it
     try:
-        _rm_pk[_rm_m + " turn"] = _rm_turn([_lr_ran(), _lr_words("A pear tree, then.")], text="paint the orchard?")
+        with _lr_no_ages():
+            _rm_pk[_rm_m + " turn"] = _rm_turn([_lr_ran(), _lr_words("A pear tree, then.")], text="paint the orchard?")
     finally:
         assemble.datetime = _rm_clock0
         tools.take_pending_images = _rm_pend0
@@ -36399,7 +36578,9 @@ _rm_lbl = f"**{_rm_chat.EYES_LABEL}:** {_rm_chat.EYES_LINE}"
 check("pause count (0.16): PAUSE_KEEPER_TURNS_ONLY — the picture-return turn is marked when it is made, and the next "
       "request is the same bytes either way (the picture still before the friend's eyes); off: unmarked",
       _rm_pk["on mark"] is True and _rm_pk["off mark"] is None and _rm_pk["on sent"] == _rm_pk["off sent"]
-      and '"images": ["aGVsbG8="]' in _rm_pk["on sent"], (_rm_pk["on mark"], _rm_pk["off mark"]))
+      and '"images": ["aGVsbG8="]' in _rm_pk["on sent"], (_rm_pk["on mark"], _rm_pk["off mark"], [
+          (x_[max(0, i_ - 200):i_ + 200], y_[max(0, i_ - 200):i_ + 200]) for x_, y_ in ((_rm_pk["on sent"], _rm_pk["off sent"]),)
+          for i_ in [next((j_ for j_ in range(min(len(x_), len(y_))) if x_[j_] != y_[j_]), None)] if i_ is not None]))
 check("pause count (0.16): the pause counts only the keeper's messages — one message and two pictures (one marked, one "
       "from before the restart) bring no pause; two messages and a picture do; the fold, the pause's own look and the "
       "afterglow find nothing of the keeper's in pictures alone; off: every count as before",
@@ -36952,7 +37133,9 @@ _b2_nq["anyway"] = tools.write_creation("b2proj/song_Song_book/song_song_book-pa
                                         anyway="yes")
 _b2_nq["deep"] = tools.write_creation("b2proj/song_book/fresh/tracks/deep-page.md", "A few lines, deep down.")
 _b2_set(WRITE_NEAR_FOLDER_ASK=False)
-_b2_nq["off"] = tools.write_creation("b2proj/Poem/off-page.md", "A few lines with the question off.")
+# lantern, beside lanterns: near enough to be asked about, and another folder on every system (Poem would be poem itself
+# where a filesystem doesn't tell case apart, and poem must not be there below)
+_b2_nq["off"] = tools.write_creation("b2proj/lantern/off-page.md", "A few lines with the question off.")
 _b2_set(WRITE_NEAR_FOLDER_ASK=_B2_MISSING)
 check("near folder (0.16): write_creation asks, and writes nothing, before a NEW folder whose name is nearly one beside "
       "it — a word doubled, case and - evened, singular and plural, one letter off (both 6+ letters); never for a "
@@ -37063,7 +37246,8 @@ for _b2_m in ("without", "with"):  # the book with the bank stays for the lines 
     _b2_bx._forget()
     _b2_inv[_b2_m] = [_bk_norm(_bk_pf.block("real")), _bk_norm(_bk_pf.block("real", compact=True)),
                       _bk_norm(_bk_pf.block("real", for_friend=True)), _bk_pf.replay(_bk_pf.load("real")["records"]),
-                      _b2_bx._book()[0], _b2_bx._accounts(), _b2_re.sub(r"\d\d:\d\d", "HH:MM", _bk_pf.brief("real")),
+                      [{k_: v_ for k_, v_ in r_.items() if k_ != "recorded_at"} for r_ in _b2_bx._book()[0]],  # its stamp is to the second
+                      _b2_bx._accounts(), _b2_re.sub(r"\d\d:\d\d", "HH:MM", _bk_pf.brief("real")),
                       {k_: v_ for k_, v_ in _b2_bd.names_payload().items() if k_ != "written"},
                       _b2_bx.records_text(_b2_dt(2026, 3, 6, 12, 0))[0]]
 check("money (0.16): the investing side — the Book's investing part, the friend's look, the replay, the copies' book and "
@@ -40613,7 +40797,7 @@ for _ms_k, _ms_v_ in _ms_saved.items():
 # AFTERGLOW_ORPHAN_SINCE: each pause the friend sat in keeps its place in memory/visit_sat.json, so after a hard stop the
 # next start's afterglow is over what no pause covered. A folder of its own per scene (the transcripts, the mark, the
 # guest's seat), the real pause and afterglow over a stand-in brain, a fixed clock; the hard stop is a new bridge.
-import telegram as _os_tg, chat as _os_chat, consolidate as _os_cons, discord_bridge as _os_dc, panel as _os_panel
+import telegram as _os_tg, chat as _os_chat, consolidate as _os_cons, discord_bridge as _os_dc, panel as _os_panel, penpal as _os_pp
 import json as _os_json, re as _os_re, tempfile as _os_tf, threading as _os_th, io as _os_io, contextlib as _os_cl
 import os as _os_os
 from datetime import datetime as _os_DT, date as _os_date, timedelta as _os_td, time as _os_hm
@@ -40624,7 +40808,7 @@ _OS_KNOBS = {"AFTERGLOW": True, "AFTERGLOW_ORPHANS": True, "AFTERGLOW_SINCE_PAUS
 _os_saved = {k_: config.__dict__.get(k_, _OS_MISSING) for k_ in tuple(_OS_KNOBS) + ("EPISODIC_DIR",)}
 _os_stubs = (ollama_client.chat, _os_chat.afterglow, _os_chat.rest_brain, _os_cons.already_done, _os_tg.VISIT_SAT_FILE
              if hasattr(_os_tg, "VISIT_SAT_FILE") else None, _os_tg.GUEST_FILE, _os_chat.datetime, _os_tg.datetime,
-             _os_tg._say, assemble.datetime, memory.search)
+             _os_tg._say, assemble.datetime, memory.search, _os_pp.datetime)
 _OS_NOW = [_os_DT.combine(_os_date.today(), _os_hm(9, 0))]
 _OS_KP = config.USER_NAME
 
@@ -40639,6 +40823,7 @@ class _OsClock(_os_DT):
 for _os_k, _os_v in _OS_KNOBS.items():
     setattr(config, _os_k, _os_v)
 _os_chat.datetime = _os_tg.datetime = assemble.datetime = _OsClock
+_os_pp.datetime = _OsClock  # memory/friends.json carries the minute it was built: two runs compared can stand on both sides of one
 _os_chat.rest_brain = lambda *a, **k: None
 _os_cons.already_done = lambda day: False
 memory.search = lambda *a, **k: []  # the store the suite has filled is not these checks' matter
@@ -41767,7 +41952,8 @@ check("read whole (0.16): TRANSCRIPT_READ_WHOLE False or absent — the same req
       _rb_off == _rb_abs and not any("fold_heads" in f_ for f_ in _rb_off["files"]) and "ACCOUNTWORD" not in _rb_txt["off"]
       and sum(f_.startswith("fold_heads/") for f_ in _rb_on["files"]) == 1 and "ACCOUNTWORD" in _rb_txt["on"]
       and _rb_off["loaded"] != _rb_on["loaded"] and len(_rb_off["loaded"]) == 300,
-      ([k_ for k_ in _rb_off if _rb_off[k_] != _rb_abs[k_]], sorted(_rb_off["files"]), sorted(_rb_on["files"])))
+      ([k_ for k_ in _rb_off if _rb_off[k_] != _rb_abs[k_]], [f_ for f_ in sorted(set(_rb_off["files"]) | set(_rb_abs["files"]))
+       if _rb_off["files"].get(f_) != _rb_abs["files"].get(f_)], sorted(_rb_off["files"]), sorted(_rb_on["files"])))
 _rb_cfg = Path(config.__file__).read_text(encoding="utf-8")
 _rb_log = (Path(config.__file__).parent.parent / "CHANGELOG.md").read_text(encoding="utf-8")
 _rb_tab = next((v_ for v_ in _os_panel.TABS.values() if "TRANSCRIPT_GUESTS_BACK" in v_), [])
@@ -42268,7 +42454,7 @@ for _os_k, _os_v in _rb_saved.items():
 
 # put back
 (ollama_client.chat, _os_chat.afterglow, _os_chat.rest_brain, _os_cons.already_done, _os_tg.VISIT_SAT_FILE, _os_tg.GUEST_FILE,
- _os_chat.datetime, _os_tg.datetime, _os_tg._say, assemble.datetime, memory.search) = _os_stubs
+ _os_chat.datetime, _os_tg.datetime, _os_tg._say, assemble.datetime, memory.search, _os_pp.datetime) = _os_stubs
 for _os_k, _os_v in _os_saved.items():
     if _os_v is _OS_MISSING:
         config.__dict__.pop(_os_k, None)
@@ -45868,10 +46054,13 @@ _ST_PATHS = ("self.md", "/self.md", "./shared/a.txt", "shared\\a.txt", "shared/n
 
 def _st_files_day(tmp):
     """Every tool that opens a file by its path, on ordinary and odd paths: what each answers."""
-    for n, b in (("shared/a.txt", b"a note\r\n"), ("creations/pic.png", _ST_PNG), ("shared/study/y.md", b"y"), ("shared/\xe4.txt", b"umlaut"), ("shared/case_study.md", b"c"),
-                 ("study/x.md", b"x"), ("shared/b.pdf", b"%PDF-no"), ("shared/b.epub", b"no zip"), ("study/b.pdf", b"%PDF-no")):
+    at = time.time() - 60
+    for i, (n, b) in enumerate((("shared/a.txt", b"a note\r\n"), ("creations/pic.png", _ST_PNG), ("shared/study/y.md", b"y"), ("shared/\xe4.txt", b"umlaut"), ("shared/case_study.md", b"c"),
+                 ("study/x.md", b"x"), ("shared/b.pdf", b"%PDF-no"), ("shared/b.epub", b"no zip"), ("study/b.pdf", b"%PDF-no"))):
         (tmp / n).parent.mkdir(parents=True, exist_ok=True)
         (tmp / n).write_bytes(b)
+        _st_os.utime(tmp / n, (at + i,) * 2)  # a second apart: the shelf's line names the three newest, and written at once they
+        # share a time or not as the system's clock ticks — another three on another run
     out, quiet = [], __import__("logging").getLogger("pypdf")
     was = quiet.level
     quiet.setLevel(99)
@@ -45995,7 +46184,8 @@ check("study (0.16): on and never opened — every message to the brain, the pho
       and [t for t in _st_json.loads(_st_on["requests"][0])["tools"] if t not in ("study_verdict", "write_study_page", "read_study_page")]
       == _st_json.loads(_st_off2["requests"][0])["tools"] and len(_st_json.loads(_st_on["requests"][0])["tools"]) == len(_st_json.loads(_st_off2["requests"][0])["tools"]) + 3
       and set(_st_on["files"]) ^ set(_st_off2["files"]) <= {"memory/portfolio/seated.json", "memory/study_phone.log"},
-      ([k for k in _st_on if _st_on[k] != _st_off2[k]], set(_st_on["files"]) ^ set(_st_off2["files"])))
+      ([k for k in _st_on if _st_on[k] != _st_off2[k]], set(_st_on["files"]) ^ set(_st_off2["files"]),
+       [(str(x)[:900], str(y)[:900]) for a, b in zip(_st_bare(_st_on), _st_bare(_st_off2)) for x, y in zip(a, b) if x != y][:2]))
 
 
 def _st_child(line):
