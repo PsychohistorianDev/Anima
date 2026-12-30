@@ -1118,7 +1118,10 @@ whoever wants it. All of this is invisible when nothing goes wrong:
   (good morning/afternoon/evening/night, hello — not "hey" or "hi", which
   are said mid-visit) when an earlier reply of the same visit already did
   is asked for again, once, with a line saying this is a later message;
-  the second answer stands.
+  the second answer stands. A good morning back to your own is no second
+  one, and a letter they wrote alone, a spark's words or an afterthought
+  don't count as the first (`GREETING_FAIR`, on; off: any earlier greeting
+  in the visit counts).
 
   </details>
 - **Said it was done, did nothing.** A reply that says a thing is done — or is being done right now — with no tool called is asked once: do it, or say plainly it hasn't happened; a call that failed is framed as failed before they say a word.
@@ -2328,8 +2331,12 @@ every "no page yet" with the road home (`move_creation` it to the
 engine's name). A part page is not a chapter: an EPUB item under
 `EPUB_SLIVER_CHARS` (400), and under a fiftieth of the book's largest
 item, is a sliver — marked in the contents, read together with what
-follows it ("— Chapters 14–15: … —"), the bookmark set after the last
- `chapter='start'` begins an EPUB over (the bookmark, the finished
+follows it, the bookmark set after the last one. The place in an EPUB is
+said by the book's own heading, with the file's number beside it ("after
+“Chapter 9: Low Tide”, piece 18 of the file's 31" — `BOOK_HEADINGS`, on;
+off: chapter 18 of 31, counted over covers and part pages too), and a
+sitting counts as written down when the page names its heading or its
+number. `chapter='start'` begins an EPUB over (the bookmark, the finished
 mark and the ledger go; the page stays). `READING_*`,
 `DESTINY_*`. `search_web(query, results=)` asks the whole web — title, a line and
 the URL per result. DuckDuckGo by default, no key and no account

@@ -501,6 +501,11 @@ def _next_beat(length: int = len(BEATS)) -> int:
     return n
 
 
+# BOOK_HEADINGS: the same line by the book's headings: where they are, in its own words, for the lines below
+_BOOK_PIECE = re.compile(r"the book you're in the middle of — “([^”]+)”\. Your bookmark is (after “.*?” \(piece \d+ of the "
+                         r"file's \d+\)|at its beginning \(the file has \d+ pieces\))\. What comes next is “", re.S)
+
+
 def _book_where(got) -> tuple[str, str, str] | None:
     """(title, where, the tool that opens it) from book_next's own words, or None."""
     try:
@@ -510,7 +515,8 @@ def _book_where(got) -> tuple[str, str, str] | None:
     m = re.match(r"the book you're in the middle of — “([^”]+)”, where you stopped \(([^)]+)\)", said)
     t = re.search(r"\b(read_pdf|read_epub) “", said)
     if not m:
-        return None
+        m = _BOOK_PIECE.match(said)
+        return (m.group(1), m.group(2), "read_epub") if m else None
     return m.group(1), m.group(2), (t.group(1) if t else ("read_epub" if m.group(2).startswith("chapter") else "read_pdf"))
 
 

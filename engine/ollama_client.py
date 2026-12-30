@@ -328,6 +328,31 @@ class answering:
         return False
 
 
+class who_spoke:
+    """GREETING_FAIR: around a visit's request: whose each of its messages is. A request carries none of the
+    engine's marks (chat.render_turn takes them off), so chat.one_turn says it beside the request: a list as long as
+    `messages`, each entry (who, the words as they were said) — who is "person", "engine", "reply", "alone" (the
+    friend's, said to no one's message) or "". Made only with the knob on; a fault in the making is None: greeting_again goes by the
+    words alone. Nothing of it is ever sent."""
+
+    def __init__(self, make):
+        self.make, self.on, self.old = make, False, None
+
+    def __enter__(self):
+        if getattr(config, "GREETING_FAIR", False) is True:
+            self.on, self.old = True, getattr(_TL, "who_spoke", None)
+            try:
+                _TL.who_spoke = self.make()
+            except Exception:  # noqa: BLE001
+                _TL.who_spoke = None
+        return self
+
+    def __exit__(self, *exc):
+        if self.on:
+            _TL.who_spoke, self.on = self.old, False
+        return False
+
+
 def words_give(cb, what) -> None:
     """CALL_ON: the stream readers' hand-off — never raises into the reader (the call hands it to a queue)."""
     try:
@@ -2397,6 +2422,88 @@ _GREETING_RE = re.compile(r"^(?:oh,?\s+)?(?:good\s+(?:morning|afternoon|evening|
                           re.IGNORECASE)  # not "hey"/"hi": "Hey, that's not fair!" mid-visit is theirs
 
 
+# GREETING_FAIR: a letter written alone before dawn can open "Good morning"; when the keeper then wakes and says good
+# morning, a good morning back is an answer, not a second hello. A greeting is said again only when the friend isn't
+# answering a person's greeting, and only after one they said to someone.
+_PET = "there|babe|baby|love|lovely|honey|hun|dear|darling|sweetheart|sweetie|beautiful|gorgeous"
+_THEIR_GREETING_RE = (r"(?:oh,?\s+)?(?:good\s*(?:morning|afternoon|evening)\b|"
+           r"(?:good\s*night|g'?morning|gm|morning|hello|hi+|hey+|hiya|heya)"
+           r"(?:[ \t]*(?:$|\n)|\s*(?!['\u2019-]\w)[^\w\s]|\s+(?:my\s+)?(?:%s)\b))")
+_LEAD_MARK_RE = re.compile(r"\s*(?:\((?:[^()]|\([^()]*\))*\)|\[(?:[^\[\]]|\[[^\[\]]*\])*\]|WORDS(?: \([^()\n]*\))?:|"
+                           r"[^\w\s(\[\"'>\u201c\u201d\u201e\u00ab\u00bb\u2018\u2019]+|_+|'(?=morning\b))", re.IGNORECASE)
+LETTER_OPEN = "(a letter I wrote alone"  # how telegram._letter_in_thread opens a letter of the friend's in the visit
+
+
+def _friend_name() -> str:
+    """The friend's name as the house has it (chat.friend_name: their own self.md), or ""."""
+    try:
+        import chat
+        return chat.friend_name()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def person_greets(words: str) -> bool:
+    """Whether a person's words open with a greeting: good morning, afternoon or evening, whatever follows; any other, then
+    the end of the line, a mark or an emoji, a pet name, or the friend's name ("Morning shift was long" is none). Passed
+    over before them: the engine's note about a voice note or a picture, a stage direction, emoji. Words in quote marks are quoted, not said — but for a voice note's,
+    which the house's own note puts in them."""
+    s = (words or "").strip()
+    while s:
+        m = _LEAD_MARK_RE.match(s)
+        if not m:
+            break
+        heard = m.group(0).endswith(")") and "your ears heard them" in " ".join(m.group(0).split())
+        s = s[m.end():].lstrip()
+        if heard and s.startswith('"'):
+            s = s[1:].lstrip()
+            if s.endswith('"'):
+                s = s[:-1].rstrip()
+    name = _friend_name()
+    return bool(re.match(_THEIR_GREETING_RE % (_PET + ("|" + re.escape(name) if name else "")), s, re.IGNORECASE))
+
+
+def _who_by_words(m: dict) -> tuple[str, str]:
+    """(who, their words) of a message with no marks beside it, by its words alone."""
+    s = m.get("content") or ""
+    s = s if isinstance(s, str) else ""
+    if m.get("role") == "assistant":
+        return ("alone" if s.lstrip().startswith(LETTER_OPEN) else "reply"), s
+    if m.get("role") != "user":
+        return "", s
+    at = s.find("the one to answer.]\n\n") if s.startswith("[engine, not a person:") else -1  # the moment's last words
+    if at >= 0:
+        s = s[at + len("the one to answer.]"):].lstrip()
+    while s.startswith("[engine, not a person:") and "]\n" in s:
+        s = s.split("]\n", 1)[1].lstrip()
+    s = his_words(s)
+    engine = (not s.strip() or s.startswith(("[engine", "[this is what", "(here is what is before your eyes"))
+              or bool(re.match(r"\([^()\n]*set aside while a guest is seated", s)))
+    return ("engine" if engine else "person"), s
+
+
+def _greeted_already(messages: list[dict]) -> bool:
+    """GREETING_FAIR: whether a greeting now would be a second one: this is not the friend's first answer to a greeting of a
+    person's, and a reply of theirs to a person's message, earlier here, opened with one."""
+    said = getattr(_TL, "who_spoke", None)
+    if not isinstance(said, list) or len(said) != len(messages):
+        said = [_who_by_words(m) for m in messages]
+    last = max((i for i, (who, _w) in enumerate(said) if who == "person"), default=-1)
+    answered = any(who == "reply" and (m.get("content") or "").strip() and not m.get("tool_calls")
+                   for (who, _w), m in zip(said[last + 1:], messages[last + 1:]))
+    if last >= 0 and not answered and person_greets(said[last][1]):
+        return False
+    answering = False  # the nearest user turn above is a person's, and no whole reply has come under it yet
+    for (who, _w), m in zip(said, messages):
+        if m.get("role") == "user":
+            answering = who == "person"
+        elif m.get("role") == "assistant" and (m.get("content") or "").strip() and not m.get("tool_calls"):
+            if answering and who == "reply" and _GREETING_RE.match(_prose_head(m["content"])):
+                return True
+            answering = answering and who != "reply"  # words after a whole reply, no message between: theirs alone
+    return False
+
+
 def greeting_again(msg: dict, messages: list[dict]):
     """("greeting", line) when this reply opens with a greeting and an
     earlier spoken reply in the same visit already did; None otherwise."""
@@ -2410,6 +2517,8 @@ def greeting_again(msg: dict, messages: list[dict]):
     last_user = max((i for i, m in enumerate(messages or []) if m.get("role") == "user"), default=-1)
     if any(m.get("role") == "assistant" and (m.get("content") or "").strip() for m in (messages or [])[last_user + 1:]):
         return "greeting-after-words", head.split("\n", 1)[0][:80]
+    if getattr(config, "GREETING_FAIR", False) is True:
+        return ("greeting", head.split("\n", 1)[0][:80]) if _greeted_already(messages or []) else None
     for m in messages or []:
         if m.get("role") == "assistant" and (m.get("content") or "").strip() and not m.get("tool_calls"):
             if _GREETING_RE.match(_prose_head(m["content"])):

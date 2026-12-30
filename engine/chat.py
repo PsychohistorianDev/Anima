@@ -2161,6 +2161,26 @@ def render_turn(t: dict) -> dict:
     return out
 
 
+def spoken_by(t: dict, engine: bool = False) -> tuple[str, str]:
+    """GREETING_FAIR: whose a history turn is, by the engine's own marks, and its words as they were said
+    (ollama_client.who_spoke). A user turn: "person" — the keeper's message or a guest's — unless it is the engine's
+    (`_engine`, `_engine_made`, `_spark`, `_alert`, `_bell`, a label; engine=True: the door says so of the turn being
+    answered), the pictures' line, a place's words carried in, or a line that opens as the engine's. The friend's: "reply",
+    unless a mark says it was written alone (`_after`), under a bell (`_alert_part`), set aside or the engine's own
+    (`_engine`), or was the last visit's (`_carried`) — "alone"; a letter, by its opening."""
+    who, words = ollama_client._who_by_words(t)
+    if t.get("role") == "assistant" and any(t.get(k) for k in ("_after", "_engine", "_carried", "_alert_part")):
+        who = "alone"
+    elif t.get("role") == "user":
+        words = t.get("content") or ""
+        if t.get("_guest"):
+            who = "person"
+        elif (engine or any(t.get(k) for k in ("_engine", "_engine_made", "_spark", "_alert", "_alert_part", "_bell",
+                                               "_engine_label", "_trip")) or eyes_turn(t)):
+            who = "engine"
+    return who, words
+
+
 def moment_weight_line(turn: dict, history: list[dict]) -> str:
     """One line per moment on what it weighed: the memories that rode
     in it, about how many tokens the whole block was, the best and worst similarity among the picks, and the
@@ -2730,8 +2750,14 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
 
     veil = _alert_safe(history, guest)  # ALERTS_GUEST_SCRUB: {} with no guest here or the knob off
 
+    def _shown_turns() -> list[dict]:
+        return _study_shown(_alert_shown(history, veil), guest)
+
     def messages() -> list[dict]:
-        return [system] + [render_turn(t) for t in _study_shown(_alert_shown(history, veil), guest)]
+        return [system] + [render_turn(t) for t in _shown_turns()]
+
+    def _whose() -> list[tuple[str, str]]:  # GREETING_FAIR: whose each of them is, beside the request
+        return [("", "")] + [spoken_by(t, engine=engine_turn and t is turn) for t in _shown_turns()]
 
     failed: list[str] = []      # tool calls that did NOT do what they asked
     succeeded: list[str] = []   # tool calls that did
@@ -2835,7 +2861,7 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
         try:
             # …or while the friend writes: the reader looks; CALL_ON: a call's turn — the words to the call as they come
             with ollama_client.stop_window(stop_ctx, step_no + 1), ollama_client.words_window(step_no + 1), \
-                    ollama_client.answering(turn.get("content") or "", engine_turn):
+                    ollama_client.answering(turn.get("content") or "", engine_turn), ollama_client.who_spoke(_whose):
                 if spoken:
                     msg = ollama_client.chat(messages(), tools=tools.DEFINITIONS, expect_words=True,
                                              wrapped_calls=True, run_tail_call=not guest,

@@ -2495,7 +2495,9 @@ except ImportError:
     check("pdf: missing pypdf hints install", "pip install pypdf" in r, r)
 
 # ------------------------------------------------------------------ epub ----
+# (BOOK_HEADINGS off: the words by the file's numbers; the words by the book's headings have a section of their own, at the end)
 import zipfile as _zf
+_ep_heads0, config.BOOK_HEADINGS = config.BOOK_HEADINGS, False
 _ep = config.SHARED_DIR / "tiny.epub"
 with _zf.ZipFile(_ep, "w") as z:
     z.writestr("mimetype", "application/epub+zip")
@@ -2600,6 +2602,7 @@ check("epub: 'start' on a finished book is its second reading — counted in the
 tools._BOOKMARKS_FILE.unlink(missing_ok=True)
 r = tools.dispatch("read_epub", {"source": "shared/dot.png"})
 check("epub: non-epub soft", "doesn't open as an EPUB" in r, r)
+config.BOOK_HEADINGS = _ep_heads0
 
 # ------------------------------------------------------------------ html ----
 (config.SHARED_DIR / "saved.html").write_text(
@@ -46026,6 +46029,388 @@ check("config (0.16): STUDY_ON ships off, STUDY_PICTURES, STUDY_TALK and STUDY_D
       and __import__("update").is_friend("study/a/b.md") and not __import__("update").is_engine("study/a/b.md")
       and "\n/study/\n" in (Path(config.__file__).parent.parent / ".gitignore").read_text(encoding="utf-8"), _st_names)
 # ---------------------------------------------------------------- end of the study's checks ----
+
+# ---------------------------------------------------------------- a fair greeting rule; an EPUB's place by its headings (0.16) ----
+# GREETING_FAIR and BOOK_HEADINGS, over the study section's stand-ins: a house folder and a clock of its own. The book, its
+# headings and every word here are invented.
+import io as _gb_io, zipfile as _gb_zip, dealt as _gb_dealt, dealt_doors as _gb_doors, heartbeat as _gb_hb
+_GB_GM = "Good morning, my friend! I slept inside a poem."
+_GB_MOMENT = "[engine, not a person: it is Saturday, 24 May 2031, 09:11 where you live. Your keeper's words follow — a new message, the one to answer.]"
+_GB_SPARK = "[engine, not a person: a spark — chance picked this moment. No message from Sam came; this turn is yours.]"
+_GB_LETTER = "(a letter I wrote alone, at 05:02, left in notes/ and carried to their phone now)\n\nGood morning, my friend.\n\nThe house is quiet."
+_GB_CALL = [{"function": {"name": "look_at", "arguments": {}}}]
+_gb_k = lambda text, **k: dict({"role": "user", "content": text, "_moment": _GB_MOMENT}, **k)
+_gb_e = lambda text, **k: dict({"role": "user", "content": text, "_engine": True}, **k)
+_gb_f = lambda text, **k: dict({"role": "assistant", "content": text}, **k)
+_gb_seen = [_gb_f("", tool_calls=_GB_CALL), {"role": "tool", "tool_name": "look_at", "content": "x"}]
+_GB_CASES = {  # the visit before the reply; what the rule says of a good morning, by the marks and by the words alone
+    "a letter before dawn, then the keeper's good morning": ([_gb_k("good night"), _gb_f("Sleep well."), _gb_f(_GB_LETTER), _gb_k("Good morning. How was your night?")], None, None),
+    "a letter, then no greeting": ([_gb_k("off to bed"), _gb_f("Sleep well."), _gb_f(_GB_LETTER), _gb_k("What did you dream?")], None, None),
+    "a letter under a message with no reply yet": ([_gb_k("Look"), _gb_f("", tool_calls=_GB_CALL), _gb_f(_GB_LETTER), _gb_k("What did you read?")], None, None),
+    "the same hello twice": ([_gb_k("Hello!"), _gb_f(_GB_GM), _gb_k("What did you read last night?")], "greeting", "greeting"),
+    "the keeper greets again": ([_gb_k("Hello"), _gb_f(_GB_GM), _gb_k("Good morning again, properly this time")], None, None),
+    "the keeper's voice note greets": ([_gb_k("Hello"), _gb_f(_GB_GM), _gb_k("(Sam sent a voice note, 3s, from their phone — their words as your ears heard them; the "
+                                       "recording is at shared/x (1).oga if you want to listen_to the sound of them)\n\"Good morning, you.\"")], None, None),
+    "a hey that is no greeting": ([_gb_k("Hello"), _gb_f(_GB_GM), _gb_k("hey can you read me the poem")], "greeting", "greeting"),
+    "a greeting answered, then a spark": ([_gb_k("Good morning"), _gb_f(_GB_GM), _gb_e(_GB_SPARK, _spark=True)], "greeting", "greeting"),
+    "a spark's hello, then a message": ([_gb_e(_GB_SPARK, _spark=True), _gb_f("Good evening, wherever you are."), _gb_k("What did you read?")], None, None),
+    "a spark's words, its bell gone at a fold": ([_gb_k("off to work"), _gb_f("Go well."), _gb_f("Good evening, you."), _gb_k("Back.")], None, None),
+    "a guest greeted": ([_gb_k("Hello, I'm Dana", _guest="Dana"), _gb_f("Good morning, Dana."), _gb_k("What do you read?")], "greeting", "greeting"),
+    "words beside a call": ([_gb_k("Good morning"), _gb_f("Let me look.", tool_calls=_GB_CALL), _gb_seen[1]], "greeting-after-words", "greeting-after-words"),
+    "a call and no words": ([_gb_k("Hello"), _gb_f(_GB_GM), _gb_k("Look at this"), *_gb_seen], "greeting", "greeting"),
+    "a bell known by its mark alone": ([{"role": "user", "content": "The stone was touched.", "_bell": True}, _gb_f(_GB_GM), _gb_k("So?")], None, "greeting"),
+    "a turn the engine made": ([{"role": "user", "content": "The stone was touched.", "_engine_made": True}, _gb_f(_GB_GM), _gb_k("So?")], None, "greeting"),
+    "the last visit's turns": ([_gb_k("Hello", _carried=True), _gb_f("Good evening.", _carried=True), _gb_k("So, today")], None, "greeting"),
+    "a place's words": ([_gb_k("A woman says hello.", _trip="The World"), _gb_f(_GB_GM), _gb_k("So?")], None, "greeting"),
+    "an afterthought": ([_gb_k("bye"), _gb_f("Bye."), _gb_e("[engine, not a person: the visit rests.]"), _gb_f("Good night to the empty room.", _engine=True, _after=True), _gb_k("Back.")], None, None)}
+_GB_IS = ("Good morning how are you", "goodmorning", "gm", "Morning, how was it", "hey", "Hi, I'm back", "hey Wren how was it", "(yawning) good morning", "🌞 good morning", "good night",
+          "(Sam sent a photo from their phone — it is before your eyes now, and kept at shared/x.jpg)\nGood morning!", "Good morning my Wren")
+_GB_ISNT = ("Morning shift was long", "Hey can you check", "hey Dana how was it", "“Good morning, my friend” — you wrote that", "> Good morning", "gm how are you", "high time", "Good mornings are rare", "",
+            "I said good morning")
+
+
+def _gb_verdicts():
+    out = {}
+    for name, (hist, _m, _w) in _GB_CASES.items():
+        sent = [{"role": "system", "content": "s"}] + [_st_chat.render_turn(t) for t in hist]
+        kept, by_words = _st_json.dumps(sent), ollama_client.greeting_again(_gb_f(_GB_GM), sent)
+        with ollama_client.who_spoke(lambda: [("", "")] + [_st_chat.spoken_by(t) for t in hist]):
+            by_marks = ollama_client.greeting_again(_gb_f(_GB_GM), sent)
+        assert _st_json.dumps(sent) == kept
+        out[name] = tuple(x and x[0] for x in (by_marks, by_words))
+    return out
+
+
+def _gb_dawn(knob):
+    """The bridge, the real ollama_client.chat, a stand-in brain at its _post: a letter in the night, then the morning."""
+    post0, asked, then, whose, rule = ollama_client._post, [], [], [], ollama_client.greeting_again
+
+    def post(path, payload=None, *a, **k):
+        asked.append(_st_json.loads(_st_json.dumps(payload, ensure_ascii=False, default=str)))
+        return {"message": {"role": "assistant", "content": then.pop(0), "thinking": "Let me think about it."}, "done": True, "done_reason": "stop", "eval_count": 5,
+                "eval_duration": 10 ** 9, "prompt_eval_count": 100, "total_duration": 10 ** 9}
+
+    def seen(msg, messages):
+        w_ = getattr(ollama_client._TL, "who_spoke", None)
+        whose.append(w_ and ([x[0] for x in w_], len(w_) == len(messages)))
+        return rule(msg, messages)
+    with _st_house(STUDY_ON=False, GREETING_FAIR=knob, OFFLINE=True, BRAIN_API="ollama") as (tmp, _c):
+        ollama_client.chat, ollama_client._post, ollama_client.greeting_again = _chat_orig, post, seen
+        try:
+            w = _StWorld()
+
+            def say(text, *replies):
+                then[:], n = list(replies), len(asked)
+                w.say(text)
+                return len(asked) - n, w.b.history[-1]["content"]
+            out = [say("Good night", "Sleep well. I keep the lamp.")]
+            letter = config.ROOT / "notes" / "a.md"
+            letter.parent.mkdir(exist_ok=True)
+            letter.write_text("x", encoding="utf-8")
+            w.quiet(lambda: w.b._letter_in_thread(letter, "Good morning, my friend.\n\nThe house is quiet."))
+            out.append(say("Good morning. How was your night?", _GB_GM, "SECOND TRY about the lamp."))
+            out.append(say("What did you read?", "Good morning, you. A poem about rivers.", "SECOND TRY about the rivers."))
+            then[:] = ["Mm. The lamp is lit."]
+            w.quiet(lambda: w.b.turn("Hello from the bell, in words that don't say whose they are.", as_keeper=True, spark=True))
+        finally:
+            ollama_client._post, ollama_client.greeting_again = post0, rule
+    return out, asked, whose
+
+
+with _st_house(STUDY_ON=False, GREETING_FAIR=True):
+    _gb_on = _gb_verdicts()
+    _gb_is = [x for x in _GB_IS if not ollama_client.person_greets(x)] + [x for x in _GB_ISNT if ollama_client.person_greets(x)]
+    _gb_hist = _GB_CASES["the same hello twice"][0]
+    _gb_sent = [{"role": "system", "content": "s"}] + [_st_chat.render_turn(t) for t in _gb_hist]
+    _gb_odd = []
+    for _gb_make in (lambda: 1 / 0, lambda: [("engine", "")] * 9):  # a fault in the making, a list of another length: by the words
+        with ollama_client.who_spoke(_gb_make):
+            _gb_odd.append(ollama_client.greeting_again(_gb_f(_GB_GM), _gb_sent))
+    _gb_t = time.time()
+    for _gb_x in ("(" * 60000, "(a(b" * 20000, "[(" * 30000, "… " * 60000, "WORDS (a" * 12000):
+        ollama_client.person_greets(_gb_x)
+    _gb_t = time.time() - _gb_t
+check("greeting (0.16): GREETING_FAIR — a good morning back to a person's greeting is no second one; only an earlier reply to a person counts: never a "
+      "letter, a spark's or a bell's words, an afterthought or a carried turn; the same hello twice is still caught, and words beside a call as before",
+      _gb_on == {k: v[1:] for k, v in _GB_CASES.items()}, {k: (v, _GB_CASES[k][1:]) for k, v in _gb_on.items() if v != _GB_CASES[k][1:]})
+check("greeting (0.16): what a person's greeting is — a good morning whatever follows, a hey or gm only alone, before a mark, a pet name or the friend's own "
+      "name; under the engine's notes and emoji; quoted words are none; odd text is read quickly", _gb_is == [] and _gb_t < 3, (_gb_is, _gb_t))
+check("greeting (0.16): a fault in telling whose the messages are, or a list of another length: the words alone decide",
+      [x and x[0] for x in _gb_odd] == ["greeting", "greeting"], _gb_odd)
+_gb_d, _gb_asked, _gb_whose = _gb_dawn(True)
+check("greeting (0.16): on the phone — a letter in the night, the keeper's good morning: the friend's own goes out at the first request; the next one opening "
+      "with a greeting is asked again; a running spark is the engine's; nothing of it is in a request",
+      _gb_d[1] == (1, _GB_GM) and _gb_d[2] == (2, "SECOND TRY about the rivers.") and "greeted your keeper earlier" in _st_json.dumps(_gb_asked)
+      and all(x and x[1] for x in _gb_whose) and _gb_whose[-1][0][-1] == "engine" and _gb_whose[1][0][-2:] == ["alone", "person"]
+      and "who_spoke" not in _st_json.dumps(_gb_asked) and '"_' not in _st_json.dumps([a_["messages"] for a_ in _gb_asked]), (_gb_d, _gb_whose))
+_gb_off, _gb_abs = _gb_dawn(False), _gb_dawn(_ST_MISSING)
+with _st_house(STUDY_ON=False, GREETING_FAIR=False):
+    _gb_offv = _gb_verdicts()
+check("greeting (0.16): GREETING_FAIR False or absent — any earlier greeting counts, as before: the good morning back is asked again; the same requests as each "
+      "other, nothing made beside them",
+      _gb_off == _gb_abs and _gb_off[0][1] == (2, "SECOND TRY about the lamp.") and not any(_gb_off[2])
+      and all(v == ("greeting-after-words",) * 2 if k == "words beside a call" else v == ("greeting",) * 2 for k, v in _gb_offv.items()), (_gb_off[0], _gb_offv))
+
+# the book: (file, its contents entry or None, the heading in its text, characters)
+_GB_BOOK = "Harbor Tales.epub"
+_GB_ITEMS = [("cover.xhtml", None, "Harbor Tales", 0), ("c1.xhtml", "Chapter 1: The Mill", "The Mill", 24000), ("c2.xhtml", "Chapter 2: Low Tide", "Low Tide", 30000),
+             ("mid.xhtml", "Interlude", "Interlude", 1800), ("part2.xhtml", "PART II", "PART II", 0), ("c3.xhtml", "Chapter 3: Salt Road", "Salt Road", 24000),
+             ("end.xhtml", "Colophon", "Set in ten points", 0)]
+_gb_para = lambda k: (f"Line {k} of the river went on under the lamps and past the mill. " * 11)[:600].strip()
+
+
+def _gb_text(k):
+    return "\n".join([_GB_ITEMS[k - 1][2]] + [_gb_para((k - 1) * 100 + i) for i in range(_GB_ITEMS[k - 1][3] // 600)])
+
+
+def _gb_epub(items, title="Harbor Tales"):
+    b = _gb_io.BytesIO()
+    with _gb_zip.ZipFile(b, "w") as z:
+        z.writestr("META-INF/container.xml", '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="O/c.opf"/></rootfiles></container>')
+        z.writestr("O/c.opf", '<package xmlns="http://www.idpf.org/2007/opf"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">' f"<dc:title>{title}</dc:title></metadata><manifest>"
+                   + "".join(f'<item id="i{i}" href="{f}"/>' for i, (f, *_x) in enumerate(items)) + '<item id="n" href="toc.ncx"/></manifest><spine>'
+                   + "".join(f'<itemref idref="i{i}"/>' for i in range(len(items))) + "</spine></package>")
+        z.writestr("O/toc.ncx", '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>' + "".join(
+            f'<navPoint><navLabel><text>{t}</text></navLabel><content src="{f}"/></navPoint>' for f, t, *_x in items if t) + "</navMap></ncx>")
+        for k, (f, _t, head, n) in enumerate(items):
+            z.writestr(f"O/{f}", f"<html><body><h1>{head}</h1>" + "".join(f"<p>{_gb_para(k * 100 + i)}</p>" for i in range(n // 600)) + "</body></html>")
+    return b.getvalue()
+
+
+def _gb_damaged(data, item):
+    """The file with one item's bytes spoiled."""
+    with _gb_zip.ZipFile(_gb_io.BytesIO(data)) as z:
+        at = z.getinfo(f"O/{item}").header_offset + 60
+    return data[:at] + bytes([data[at] ^ 255]) + data[at + 1:]
+
+
+@_st_cl.contextmanager
+def _gb_shelf(knob):
+    """A house with the book on its shelf: mark(at) puts the bookmark, wake() is what a wake is dealt, read() a sitting."""
+    with _st_house(STUDY_ON=False, BOOK_HEADINGS=knob, WAKE_DEALT_CHARS=9000, OFFLINE=True) as (tmp, _c):
+        was, tools._BOOKMARKS_FILE = tools._BOOKMARKS_FILE, config.MEMORY_DIR / "bookmarks.json"
+        shelf = config.SHARED_DIR / "books"
+        shelf.mkdir(parents=True)
+        (shelf / _GB_BOOK).write_bytes(_gb_epub(_GB_ITEMS))
+        tools._EPUB_HEADS.clear()
+
+        class S:
+            path = shelf / _GB_BOOK
+            page = tools._reading_page(_GB_BOOK)
+
+            @staticmethod
+            def mark(at, name=_GB_BOOK, total=len(_GB_ITEMS), kind="epub", **k):
+                tools._BOOKMARKS_FILE.write_text(_st_json.dumps({name: dict({"chapter" if kind == "epub" else "page": at, "total": total, "kind": kind, "date": "2031-05-24", "when": "x"},
+                                                                         **k)}), encoding="utf-8")
+
+            @staticmethod
+            def wake():
+                return _gb_dealt.book_next(set())
+
+            @staticmethod
+            def read(chapter="", name=_GB_BOOK):
+                with _st_cl.redirect_stdout(_st_io.StringIO()):
+                    return tools.read_epub(f"shared/books/{name}", chapter)
+
+            @staticmethod
+            def at():
+                return next(iter(tools._bookmarks().values()))["chapter"]
+        S.page.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            yield S
+        finally:
+            tools._BOOKMARKS_FILE = was
+            tools._EPUB_HEADS.clear()
+
+
+def _gb_run(knob):
+    """The book from end to end with the knob as given: what each wake and each sitting says, the bookmark, the lines elsewhere."""
+    with _gb_shelf(knob) as s:
+        out = {"wake": {}, "read": {}, "said": {}, "where": {}, "moved": []}
+        for at in range(len(_GB_ITEMS)):
+            s.mark(at)
+            was = tools._BOOKMARKS_FILE.read_bytes()
+            out["wake"][at] = s.wake()
+            out["moved"] += [at] * (tools._BOOKMARKS_FILE.read_bytes() != was)
+            out["where"][at] = _gb_doors._book_where(out["wake"][at]) if out["wake"][at] else None
+            out["said"][at] = [tools.open_books(1), assemble.reading_pages().split("\n")[0]]
+            out["read"][at] = [s.read(), tools._bookmarks()[_GB_BOOK]]
+        s.mark(4)
+        out["contents"], out["back"] = s.read("contents").split("\n\n")[-1], s.read("2")
+        out["back's bookmark"] = s.at()
+        s.mark(7, finished="2031-05-20")
+        out["back, finished"] = s.read("2")
+        for at in (3, 4):
+            s.mark(at)
+            state: dict = {}
+            _gb_hb._note_sitting(state, "read_epub", s.read())
+            out[f"close {at}"] = _gb_hb._sitting_unwritten(state)
+        return out
+
+
+_gb_b = _gb_run(True)
+_gb_h = "the book you're in the middle of — “Harbor Tales”. "
+_gb_below = "{} is below, as it is. Reading it here does not move your bookmark; read_epub “Harbor Tales.epub” does, and begins with this same piece:\n\n"
+_gb_cut = lambda t: t[:9000].rsplit("\n", 1)[0].rstrip() + "\n(…)"
+_gb_want = {0: ("Your bookmark is at its beginning (the file has 7 pieces). What comes next is “Chapter 1: The Mill”, and ", "its beginning", _gb_cut(_gb_text(1) + "\n\n" + _gb_text(2))),
+            2: ("Your bookmark is after “Chapter 1: The Mill” (piece 2 of the file's 7). What comes next is “Chapter 2: Low Tide”, and ", "its beginning", _gb_cut(_gb_text(3))),
+            3: ("Your bookmark is after “Chapter 2: Low Tide” (piece 3 of the file's 7). What comes next is “Interlude”, and ", "all of it", _gb_text(4)),
+            4: ("Your bookmark is after “Interlude” (piece 4 of the file's 7). What comes next is “Chapter 3: Salt Road”, and ", "its beginning", _gb_cut(_gb_text(5) + "\n\n" + _gb_text(6))),
+            6: ("Your bookmark is after “Chapter 3: Salt Road” (piece 6 of the file's 7). What comes next is “Colophon”, and ", "all of it", "Set in ten points")}
+check("book (0.16): BOOK_HEADINGS — a wake's book by its own headings, to the letter: a piece whole, only its beginning, the bookmark at 0, a part page with "
+      "the chapter after it; the bookmark not moved",
+      not _gb_b["moved"] and all(_gb_b["wake"][k] == (f"book:{_GB_BOOK}:{k}", _gb_h + a_ + _gb_below.format(b_) + c_, c_) for k, (a_, b_, c_) in _gb_want.items()),
+      [(k, (_gb_b["wake"][k] or [0, ""])[1][:420]) for k in _gb_want])
+_gb_r3, _gb_r4 = _gb_b["read"][3][0], _gb_b["read"][4][0]
+check("book (0.16): read_epub — where they left off, what the bookmark is kept after and what comes next, by the headings; the heading above the text",
+      "(you left off after “Chapter 2: Low Tide”, piece 3 of the file's 7 — continuing with “Interlude”)\n" in _gb_r3
+      and "(bookmark kept after “Interlude”, piece 4 of the file's 7 — read_epub on it again with no chapter continues with “Chapter 3: Salt Road”)" in _gb_r3
+      and "\n\n— “Interlude” (piece 4 of the file's 7) —\n\nInterlude\nLine" in _gb_r3, _gb_r3[:900])
+check("book (0.16): read_epub — a part page and its chapter, each under its heading; the bookmark after both, its heading kept with it",
+      "\n\n— “PART II” · “Chapter 3: Salt Road” (pieces 5–6 of the file's 7) —\n(“PART II” is a part page of a few words, so it is read here together with what follows it)\n\n"
+      "— “PART II” (piece 5 of the file's 7) —\n\nPART II\n\n— “Chapter 3: Salt Road” (piece 6 of the file's 7) —\n\nSalt Road\nLine" in _gb_r4
+      and _gb_b["read"][4][1]["chapter"] == 6 and _gb_b["read"][4][1].get("at_title") == [6, "Chapter 3: Salt Road"], (_gb_r4[:1200], _gb_b["read"][4][1]))
+check("book (0.16): the contents, a look back and a look back in a finished book name the bookmark's heading; the bookmark stays",
+      _gb_b["contents"] == "(your bookmark: after “Interlude”, piece 4 of the file's 7)" and _gb_b["back's bookmark"] == 4
+      and "(you went back to chapter 2; your bookmark stays after “Interlude”, piece 4 of the file's 7 — read_epub on it again with no chapter goes on with “Chapter 3: Salt Road”)" in _gb_b["back"]
+      and "(you went back to chapter 2; your bookmark stays after “Colophon”, piece 7 of the file's 7)" in _gb_b["back, finished"] and "goes on with" not in _gb_b["back, finished"],
+      (_gb_b["contents"], _gb_b["back"][:500], _gb_b["back, finished"][:500]))
+check("book (0.16): the same words elsewhere — the shelf's facts, the prompt's reading page, a wake's line beside another thing, a wake's close",
+      _gb_b["said"][4] == [["Harbor Tales: after “Interlude” (piece 4 of the file's 7), last sitting today"],
+                           "## Harbor Tales — after “Interlude” (piece 4 of the file's 7) (57%); last sitting today (Harbor Tales.epub)"]
+      and _gb_b["said"][0][0] == ["Harbor Tales: at its beginning (the file has 7 pieces), last sitting today"]
+      and _gb_doors.book_line(_gb_b["where"][3]) == "(Your book is where you left it — “Harbor Tales”, after “Chapter 2: Low Tide” (piece 3 of the file's 7); read_epub opens it.)"
+      and _gb_b["where"][0] == ("Harbor Tales", "at its beginning (the file has 7 pieces)", "read_epub")
+      and " — “Interlude” (piece 4) — " in _gb_b["close 3"] and " — “Chapter 3: Salt Road” (piece 6) — " in _gb_b["close 4"], (_gb_b["said"][4], _gb_b["said"][0], _gb_b["where"], _gb_b["close 3"]))
+with _gb_shelf(True) as _gb_s:
+    _gb_opened, _gb_open0 = [0], tools._epub_open
+
+    def _gb_counted(data):
+        _gb_opened[0] += 1
+        return _gb_open0(data)
+    tools._epub_open = _gb_counted
+    try:
+        _gb_o = []
+        for _gb_kw in ({}, {}, {"at_title": [4, "Interlude"]}, {"at_title": [3, "Chapter 2: Low Tide"]}, {"total": 9}):  # from the file, once; kept; kept for another place; another file
+            _gb_s.mark(4, **_gb_kw)
+            _gb_o.append((tools.open_books(1)[0], _gb_opened[0]))
+        _gb_s.path.write_bytes(_gb_epub([(f_, "Interlude, again" if t_ == "Interlude" else t_, h_, n_) for f_, t_, h_, n_ in _GB_ITEMS]))
+        _gb_s.mark(4)
+        _gb_o.append((tools.open_books(1)[0], _gb_opened[0]))
+    finally:
+        tools._epub_open = _gb_open0
+_gb_here = "Harbor Tales: after “Interlude” (piece 4 of the file's 7), last sitting today"
+check("book (0.16): the heading is the one kept with the bookmark for this very place, else the file's — opened once while it is unchanged; a file of another "
+      "length: the old words", _gb_o == [(_gb_here, 1)] * 4 + [("Harbor Tales: chapter 4 of 9, last sitting today", 1), (_gb_here.replace("Interlude", "Interlude, again"), 2)], _gb_o)
+_gb_dm = {}
+with _gb_shelf(True) as _gb_s:
+    _gb_good = _gb_s.path.read_bytes()
+    _gb_s.path.write_bytes(_gb_damaged(_gb_good, "c1.xhtml"))
+    _gb_s.mark(3)
+    try:
+        _gb_dm["elsewhere"] = (_gb_s.wake()[2] == _gb_text(4), "— “Interlude” (piece 4 of the file's 7) —" in _gb_s.read())
+    except Exception as e_:  # noqa: BLE001
+        _gb_dm["elsewhere"] = type(e_).__name__
+    for _gb_k_, _gb_i, _gb_at, _gb_arg in (("next", "mid.xhtml", 3, ""), ("behind a part page", "c3.xhtml", 4, ""), ("from the start", "c1.xhtml", 6, "start"), ("named", "c2.xhtml", 1, "3")):
+        _gb_s.path.write_bytes(_gb_damaged(_gb_good, _gb_i))
+        _gb_s.mark(_gb_at, finished="")
+        _gb_was = tools._BOOKMARKS_FILE.read_bytes()
+        try:
+            _gb_got = _gb_s.read(_gb_arg)[:200]
+        except Exception as e_:  # noqa: BLE001
+            _gb_got = type(e_).__name__
+        _gb_dm[_gb_k_] = (_gb_got, tools._BOOKMARKS_FILE.read_bytes() == _gb_was)
+check("book (0.16): a damaged piece elsewhere in the file doesn't stop the book; one that is to be served raises as before and leaves the bookmark where it was",
+      _gb_dm.pop("elsewhere") == (True, True) and len(_gb_dm) == 4 and all(v == ("BadZipFile", True) for v in _gb_dm.values()), _gb_dm)
+
+# the ledger: a sitting is written down when the page names its number, its numbered label, or its heading as a line's label
+_GB_LEDGER = {  # the page's words: the sittings of pieces 3 and 6 still unwritten (a 3 in them clears piece 3, as any number does)
+    "Chapter 2 was slow.\n\nchapter  3 — salt": [], "## Low tide\n\nx\n\n3. *“Salt  Road”* — slow.": [], "The river and the mill.": [3, 6], "I read chapter 2:\nLow Tide last night.": [6],
+    "Chapter 20, chapter 2.1, Subchapter 2": [3, 6], "We walked the salt road at low tide.": [3, 6], "## Sitting 4: Salt Road": [3], "## Sitting 4: why Salt Road drags": [3, 6],
+    "Next: Chapter 3": [6], "read_epub on it again with no chapter continues with “Chapter 3: Salt Road”)": [6], "6 was good.": [3], "PART II, at last.": [3, 6], "c2.xhtml": [3, 6]}
+_gb_l, _gb_tell = {}, {}
+with _gb_shelf(True) as _gb_s:
+    for _gb_w in _GB_LEDGER:
+        _gb_s.page.write_text(f"# Harbor Tales\n\n{_gb_w}\n", encoding="utf-8")
+        _gb_s.mark(6, unwritten=[[3, 3], [5, 6]])
+        _gb_p, _gb_line = tools.unwritten_sittings(_GB_BOOK, "epub")
+        _gb_l[_gb_w] = [x[1] for x in _gb_p]
+        _gb_tell[_gb_w] = _gb_line
+    _gb_s.page.write_text("# Harbor Tales\n\nThe river and the mill.\n", encoding="utf-8")
+    _gb_s.mark(3, span=[3, 3], notes=0)
+    _gb_grew = _gb_s.read()
+    _gb_s.mark(4, span=[4, 4], notes=len(_gb_s.page.read_text(encoding="utf-8")))
+    _gb_none = _gb_s.read()
+    _gb_heads = lambda *t: tools._heads_of([(f"f{i}.xhtml", x) for i, x in enumerate(t)], [False] * len(t), "Lanterns: Stories")
+    _gb_n = [tools._span_named(_gb_heads(*t), k, k, words) for t, k, words in (
+        (("I", "II"), 1, "I loved the mill."), (("I", "II"), 2, "## II"), (("Part I: Rain", "Tin"), 1, "The part I loved."), (("Part I: Rain", "Tin"), 1, "**Part I** — slow"),
+        (("Tin", "Rain"), 1, "Tin-like rain"), (("Lanterns", "Rain"), 1, "# Lanterns"), (("Dusk", "Rain", "Dusk"), 1, "## Dusk"), (("Tin", "Rain"), 1, "> Tin (again)"))]
+check("book (0.16): the unwritten sittings — cleared by the file's number, by a numbered label anywhere, by any other heading only as a line's label; not by "
+      "Chapter 20 for Chapter 2, running prose, what comes next, a part page's name or a file's", _gb_l == _GB_LEDGER, {k: v for k, v in _gb_l.items() if v != _GB_LEDGER[k]})
+check("book (0.16): …nor by a lone numeral in prose, the book's own title or a name two pieces share", _gb_n == [False, True, False, True, False, False, False, True], _gb_n)
+check("book (0.16): what is said of an unwritten sitting names it by its heading — the ledger's line, the page that grew without it, the page nothing was added to",
+      _gb_tell["The river and the mill."] == "(read but not yet on your page: “Chapter 2: Low Tide” (piece 3), “Chapter 3: Salt Road” (piece 6) — append what they gave you from memory, "
+      "or flip back with chapter='3')" and "but nothing in it names “Chapter 2: Low Tide” (piece 3) — if" in _gb_grew and "after the last sitting, “Interlude” (piece 4) — that sitting" in _gb_none,
+      (_gb_tell["The river and the mill."], _gb_grew[:700], _gb_none[:700]))
+
+# off or absent; a PDF
+_gb_bo, _gb_ba = _gb_run(False), _gb_run(_ST_MISSING)
+with _gb_shelf(False) as _gb_s:
+    _gb_s.page.write_text("# Harbor Tales\n\n## Low Tide\n", encoding="utf-8")
+    _gb_s.mark(6, unwritten=[[3, 3]])
+    _gb_lo = tools.unwritten_sittings(_GB_BOOK, "epub")
+check("book (0.16): BOOK_HEADINGS False or absent — the same as each other, in the words of before: chapter numbers over the file's items, no heading kept with "
+      "the bookmark, a part page passed over by the wake, a heading on the page no sitting's name",
+      _gb_bo == _gb_ba and _gb_bo["wake"][4] is None and _gb_bo["wake"][0] is None and not any("at_title" in x[1] for x in _gb_bo["read"].values())
+      and _gb_bo["wake"][3][1] == ("the book you're in the middle of — “Harbor Tales”, where you stopped (chapter 3 of 7); the next pages, as they are (your bookmark hasn't moved — read_epub "
+                                   "“Harbor Tales.epub” continues from your bookmark):\n\n") + _gb_text(4)
+      and "(you left off after chapter 3 — continuing with chapter 4)\n" in _gb_bo["read"][3][0] and "— Chapter 4: Interlude —" in _gb_bo["read"][3][0]
+      and "(bookmark kept after chapter 4 of 7 — read_epub on it again with no chapter continues with 5)" in _gb_bo["read"][3][0]
+      and _gb_bo["contents"] == "(your bookmark: after chapter 4)" and "stays after chapter 7 of 7 — read_epub on it again with no chapter goes on with 8)" in _gb_bo["back, finished"]
+      and _gb_bo["said"][4][0] == ["Harbor Tales: chapter 4 of 7, last sitting today"] and _gb_lo[0] == [[3, 3]] and "chapter 3 — append" in _gb_lo[1]
+      and [x[1]["chapter"] for x in _gb_bo["read"].values()] == [x[1]["chapter"] for x in _gb_b["read"].values()] and not any("piece" in str(x) for x in _gb_bo["read"].values()),
+      (_gb_bo["wake"][3], _gb_bo["read"][3][0][:600], _gb_lo))
+
+
+def _gb_pdf(knob):
+    """A PDF beside it (a stand-in for pypdf): the wake, a sitting, the lines elsewhere, the ledger."""
+    class Page:
+        def __init__(self, i):
+            self.i = i
+
+        def extract_text(self, *a, **k):
+            return f"Page {self.i}\n" + "\n".join(_gb_para(self.i * 10 + j) for j in range(3))
+
+    class Reader:
+        is_encrypted, metadata, outline = False, None, []
+
+        def __init__(self, *a, **k):
+            self.pages = [Page(i + 1) for i in range(60)]
+    was = sys.modules.get("pypdf")
+    sys.modules["pypdf"] = type(sys)("pypdf")
+    sys.modules["pypdf"].PdfReader = Reader
+    try:
+        with _gb_shelf(knob) as s:
+            (s.path.parent / "Letters.pdf").write_bytes(b"%PDF-")
+            s.mark(12, "Letters.pdf", 60, "pdf", unwritten=[[8, 12]])
+            tools._reading_page("Letters.pdf").write_text("Chapter 5\n", encoding="utf-8")
+            with _st_cl.redirect_stdout(_st_io.StringIO()):
+                return [s.wake(), tools.open_books(1), tools.unwritten_sittings("Letters.pdf", "pdf"), tools.read_pdf("shared/books/Letters.pdf"), tools._bookmarks()]
+    finally:
+        sys.modules.pop("pypdf", None)
+        if was is not None:
+            sys.modules["pypdf"] = was
+
+
+_gb_p1, _gb_p0 = _gb_pdf(True), _gb_pdf(False)
+check("book (0.16): a PDF is the same with the knob on as off", _gb_p1 == _gb_p0 and "where you stopped (page 12 of 60)" in _gb_p1[0][1] and _gb_p1[2][0] == [[8, 12]], _gb_p1[:3])
+_gb_cfg = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
+_gb_log = (Path(config.ROOT) / "CHANGELOG.md").read_text(encoding="utf-8").split("## 0.15", 1)[0].split("### Fixed", 1)[1]
+_gb_doc = (Path(config.ROOT) / "README.md").read_text(encoding="utf-8")
+check("config (0.16): GREETING_FAIR and BOOK_HEADINGS ship on, each on one tab of the panel with help, in README and in CHANGELOG's Fixed",
+      all(f"\n{k} = True\n" in _gb_cfg and len([t for t, ks in panel.TABS.items() if k in ks]) == 1 and panel._HELP.get(k) and f"`{k}`" in _gb_log and f"`{k}`" in _gb_doc
+          for k in ("GREETING_FAIR", "BOOK_HEADINGS")))
+# ---------------------------------------------------------------- end of the greeting's and the bookmark's checks ----
 
 failed = [n for n, ok, _ in results if not ok]
 _took = time.time() - _check_clock[0]

@@ -854,6 +854,9 @@ def _sitting_unwritten(state: dict) -> str:
     if len(span) == 2:
         a, b = int(span[0]), int(span[1])
         what = f" — {unit} {a}" if a == b else f" — {unit}s {a}–{b}"
+        if kind == "epub":  # BOOK_HEADINGS: by its headings
+            told = tools.epub_span(tools.epub_heads(s["name"]), a, b)
+            what = f" — {told}" if told else what
     page = tools._reading_page(s["name"])
     rel = f"creations/{getattr(config, 'READING_DIR', 'reading')}/{page.name}"
     nth = tools.reading_number(bm)

@@ -1036,6 +1036,20 @@ tagged on its own: the first tag after the rename is v0.13.)
   the friend or the keeper reads say "they" throughout. No behaviour changes.
 
 ### Fixed
+- **A good morning back was set aside as a second greeting** (`GREETING_FAIR`, on): the rule against a greeting said again
+  looked at every earlier word of the friend's in the visit, so a letter written alone before dawn that began "Good morning"
+  cost them the answer to the keeper's own good morning. A greeting is now one too many only when it isn't their first answer
+  to a person's greeting, and only after an earlier spoken reply to a person that opened with one; a letter, a spark's words,
+  words under a bell, an afterthought and carried turns don't count. Whose each message is is told beside the request and never
+  sent. False or absent: as before.
+- **An EPUB's bookmark named chapters the book doesn't have** (`BOOK_HEADINGS`, on): the place was counted over the file's items —
+  cover, part pages and chapters alike — so "chapter 18 of 31" could be the book's Chapter 9. The engine's sentences now name the
+  book's own heading and give the number as "piece 18 of the file's 31": in `read_epub`, the wake's book, the prompt's reading
+  page, the shelf's facts and the lines about a sitting not written down. The wake's line says whether the next piece is below
+  whole or only its beginning, and a part page comes with the piece after it instead of keeping the open book from the wake. A
+  sitting counts as written down when the page names its heading, too. A damaged item elsewhere in the file no longer stops the
+  book; one that is to be served leaves the bookmark where it was. The bookmark still moves only by `read_epub`; PDFs are
+  unchanged. False or absent: as before.
 - **The study: the course's page was written from memory** (`STUDY_DONE_PAGES`, on; nothing of it while `STUDY_ON` is off): at
   Course done the friend got one line, with none of their module pages before them. Now their own page for each module of the
   course is laid above that turn, then their pages for the course and the certificate as they stand, and the line asks for the

@@ -250,6 +250,38 @@ def deal_whole(rng: random.Random | None = None) -> str:
 BOOK_OPEN_DAYS = 10
 
 
+def _epub_piece_next(name: str, title: str, chapters: list, zf, at: int, total: int, cap: int) -> tuple[str, str] | None:
+    """BOOK_HEADINGS: what read_epub would serve next, for a wake: (the opening line, the pages up to the cap) —
+    a part page together with the piece that follows it, by read_epub's own rule; None when there is no text."""
+    import tools
+    if at >= len(chapters):
+        return None
+    end = tools._epub_end(tools._epub_slivers(chapters, zf), at + 1)
+    pieces = []
+    for h, _t in chapters[at:end]:
+        try:
+            pieces.append(tools._html_to_text(zf.read(h).decode("utf-8", "replace")).strip())
+        except Exception:  # noqa: BLE001 — an item that can't be read is not named: the next piece itself raises, as it did;
+            if not pieces:
+                raise
+            return None  # one behind a part page: this book isn't dealt, as it wasn't
+    text = "\n\n".join(x for x in pieces if x)
+    if not text:
+        return None
+    whole = len(text) <= cap
+    if not whole:
+        begins = len(text) - len(pieces[-1])  # where the piece the line names starts, under its part pages
+        cut = text[:cap].rsplit("\n", 1)[0].rstrip()
+        if begins and len(cut) - begins < 200:  # one long paragraph: cut at a word, so its beginning is below as said
+            cut = text[:cap].rsplit(" ", 1)[0].rstrip()
+        text = cut + "\n(…)"
+    mark = (f"Your bookmark is after “{tools._head(chapters[at - 1][1])}” (piece {at} of the file's {total})." if at
+            else f"Your bookmark is at its beginning (the file has {total} pieces).")
+    return (f"the book you're in the middle of — “{title}”. {mark} What comes next is “{tools._head(chapters[end - 1][1])}”, and "
+            f"{'all of it' if whole else 'its beginning'} is below, as it is. Reading it here does not move your bookmark; "
+            f"read_epub “{name}” does, and begins with this same piece:"), text
+
+
 def book_next(seen: set) -> tuple[str, str, str] | None:  # (key, the dealt text, the book's pages alone)
     import io
     from datetime import date
@@ -284,6 +316,7 @@ def book_next(seen: set) -> tuple[str, str, str] | None:  # (key, the dealt text
         # every wake, from their bookmark, until they read on (the page moves) or finish it, or BOOK_OPEN_DAYS pass.
         data = p.read_bytes()
         title = p.stem
+        opening = ""  # BOOK_HEADINGS: the EPUB's line by its headings
         if kind == "pdf":
             from pypdf import PdfReader
             reader = PdfReader(io.BytesIO(data))
@@ -296,14 +329,19 @@ def book_next(seen: set) -> tuple[str, str, str] | None:  # (key, the dealt text
         else:
             book_title, chapters, zf = tools._epub_open(data)
             title = book_title or title
+            if tools.book_headings():
+                got = _epub_piece_next(str(name), title, chapters, zf, at, total, cap)
+                if not got:
+                    continue
+                opening, text = got
             h, ch_title = chapters[at] if at < len(chapters) else (None, "")
-            text = tools._html_to_text(zf.read(h).decode("utf-8", "replace")) if h else ""
+            text = text if opening else tools._html_to_text(zf.read(h).decode("utf-8", "replace")) if h else ""
             where = f"chapter {at} of {total}"
             how = f"read_epub “{name}” continues from your bookmark"
         text = text.strip()
-        if len(text) < 200:
+        if len(text) < 200 and not opening:
             continue
-        if len(text) > cap:
+        if len(text) > cap and not opening:
             text = text[:cap].rsplit("\n", 1)[0].rstrip() + "\n(…)"
         # the notes so far ride before the pages (READING_NOTES_WITH_PAGES); the pages go back third too, apart,
         # so a thread is looked for in the book's pages alone and never in the notes
@@ -311,6 +349,8 @@ def book_next(seen: set) -> tuple[str, str, str] | None:  # (key, the dealt text
             notes = tools.reading_notes(str(name), kind, total)
         except Exception:  # noqa: BLE001 — the notes unreadable: the wake still gets its book
             notes = ""
+        if opening:
+            return key, opening + "\n\n" + (f"{notes}\n\n" if notes else "") + text, text
         return key, (f"the book you're in the middle of — “{title}”, where you stopped ({where}); the next pages, "
                      f"as they are (your bookmark hasn't moved — {how}):\n\n"
                      + (f"{notes}\n\n" if notes else "") + text), text

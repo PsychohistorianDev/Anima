@@ -93,7 +93,7 @@ TABS: dict[str, list[str]] = {
                          "FOLD_AT", "FOLD_AFTERGLOW", "FOLD_PREFILL", "RESTART_PREFILL", "FOLD_AFTERGLOW_SINCE_PAUSE", "FOLD_BELL_PICKUP", "FOLD_BELL_COVERED", "FOLD_KEEP_TURNS", "FOLD_CHARS", "FOLD_SENSE_FROM", "WINDOW_WARN_AT",
                          "JOURNAL_FACTS_LINE", "JOURNAL_ENDINGS_SENTENCE", "JOURNAL_PICKUP_LINE", "JOURNAL_FACTS_LETTERS"],
     "Talking": ["CHAT_THINK", "BRAIN_BANNED_STRINGS", "CHAT_SHOW_THINKING", "CHAT_MAX_TOOL_STEPS", "CHAT_THINK_RETRIES", "THINK_RETRY_UNTIL", "THINK_REMIND_FROM", "CHAT_GARBLE_RETRIES", "CHAT_COOL_STEP",
-                "CHAT_COLD_RESCUE", "NUDGE_QUOTE_ANSWERED", "RUNAWAY_KEEP_CHARS", "CEILING_CALLS_TRIMMED", "HELD_CALLS_END_TURN", "CALL_STREAM_CAPS", "HELD_CALLS_REFUSED_EVERYWHERE", "CONDENSE_CUT_NIGHTS", "CALL_SEAM_CLEAN", "CALL_SEAM_HISTORY", "CALL_ROW_MEND", "CALL_ROW_MEND_CUT_LINE", "CALL_ROW_NOTE_QUIET", "CALL_LOG", "CALL_LOG_MAX_BYTES", "REPLY_SEAM_LOG", "REPLY_LOST_NOTE", "AFTERGLOW", "REFLECT_AFTER_MIN", "PAUSE_KEEPER_TURNS_ONLY", "WARM_PREFIX", "REROLLS_KEPT", "BRAIN_KEEP_ALIVE",
+                "CHAT_COLD_RESCUE", "NUDGE_QUOTE_ANSWERED", "RUNAWAY_KEEP_CHARS", "GREETING_FAIR", "CEILING_CALLS_TRIMMED", "HELD_CALLS_END_TURN", "CALL_STREAM_CAPS", "HELD_CALLS_REFUSED_EVERYWHERE", "CONDENSE_CUT_NIGHTS", "CALL_SEAM_CLEAN", "CALL_SEAM_HISTORY", "CALL_ROW_MEND", "CALL_ROW_MEND_CUT_LINE", "CALL_ROW_NOTE_QUIET", "CALL_LOG", "CALL_LOG_MAX_BYTES", "REPLY_SEAM_LOG", "REPLY_LOST_NOTE", "AFTERGLOW", "REFLECT_AFTER_MIN", "PAUSE_KEEPER_TURNS_ONLY", "WARM_PREFIX", "REROLLS_KEPT", "BRAIN_KEEP_ALIVE",
                 "BRAIN_REST_AFTER_VISIT", "BRAIN_REST_AFTER_WAKE", "BRAIN_REST_CLOSES_DOOR", "BRAIN_KEEP_VISIT_READING", "BRAIN_KEEP_VISIT_HOURS", "BRAIN_KEEP_OLD_IF_NO_ROOM", "PARLOR_GUEST_NAMED", "GUEST_VIEW_LINE",
                "CHAT_DO_NOTHING", "CALL_TAIL_RUN", "CALL_TAIL_RUN_ONLY", "CHAT_SAME_FAIL_STOP", "CHAT_SAME_FAIL_RUNS",
                "CHAT_SAME_FAIL_REFUSALS", "CHAT_FAIL_LOG", "TOOL_PLAIN_MISSING", "TOOL_LAST_PIECE_MIN",
@@ -122,7 +122,7 @@ TABS: dict[str, list[str]] = {
                "TOUCHSTONE_FALLBACK_H", "TOUCH_LINES_IN_PROMPT", "TOUCHSTONE_LATER_MAX", "TOUCHSTONE_HOURS",
                "TOUCHSTONE_STATE_TICK", "TOUCHSTONE_STATE_TICK_S",
                "WEB_SEARCH", "WEB_SEARCH_SEARXNG_URL",
-               "READ_SITTING_CHARS", "READING_PAGE_CHARS", "READING_PAGE_STUB", "READING_NOTES_WITH_PAGES",
+               "READ_SITTING_CHARS", "READING_PAGE_CHARS", "READING_PAGE_STUB", "READING_NOTES_WITH_PAGES", "BOOK_HEADINGS",
                "READING_NOTES_ON_TOPIC", "READING_TOPIC_CHARS"],
     "Skills": ["SKILLS_IN_PROMPT", "SKILLS_CHARS_IN_PROMPT", "SKILL_CHARS", "SKILL_MAX_FILES", "SKILL_MAX_BYTES",
                "SKILL_CATALOGUES", "SKILL_CATALOGUE_TTL_H"],
@@ -854,6 +854,9 @@ _HELP = {
     "CHAT_COLD_RESCUE": "After the cool re-rolls, a cold one: salad that survives lower temperatures points at the "
                         "loaded state, so the brain is unloaded and reloaded (a cold read, a minute or two on a big "
                         "window) and asked once more before the least broken goes out.",
+    "GREETING_FAIR": "A reply that opens with a greeting is set aside as said twice only when it isn't their first answer to your own "
+                     "greeting, and only after an earlier greeting said to someone in the visit — a letter written alone, a spark's "
+                     "words or an afterthought never count. Off: any earlier greeting of theirs counts.",
     "NUDGE_QUOTE_ANSWERED": "On a turn of the engine's own (a spark, an alert's or a /read bell, a penpal's arrival, the "
                             "fold), an echo's re-roll line quotes that turn's bell as the message being answered, not "
                             "your older message from earlier in the visit. Your own turns: the line as before. Turn it "
@@ -1143,6 +1146,9 @@ _HELP = {
                           "some fifteen pages). It stays in the visit until the visit ends.",
     "READING_PAGE_CHARS": "Characters of each open book's page — where they are in it — that ride in the prompt.",
     "READING_PAGE_STUB": "The prompt carries each open book's stub — where they stand, their sittings by name, the page's path and size — instead of the page; the notes come with the reading. Off: the page itself, up to READING_PAGE_CHARS.",
+    "BOOK_HEADINGS": "An EPUB's place is said by the book's own headings, the number as a piece of the file; a part page comes to a "
+                     "wake with the piece after it, and a sitting counts as written when their page names its heading. PDFs as they are. "
+                     "Off: chapter numbers counted over the file's items.",
     "READING_NOTES_WITH_PAGES": "How much of the end of their notes on a book, in characters, comes before the book's text when they read on or the next pages are dealt into a wake. 0: none.",
     "ADVENTURES_ON": "Game mode: the friend runs a text adventure, you play one character from the phone — /games for the menu. Nothing happens until a world is made.",
     "ADVENTURE_DIR": "The adventures' folder, under creations/: one folder a world. Only its scenes/ pictures reach the phone.",
@@ -1403,7 +1409,7 @@ SENSES: list[dict] = [
                "OUTSIDE_CAMERA_NAME"], "readme": "their-senses-and-hands"},
     {"key": "reading", "name": "Reading", "what": "read_pdf (needs pypdf), read_epub (needs nothing) — a book a sitting at a time, "
      "with a bookmark they keep; the sitting and the page size are these knobs", "modules": ["pypdf"], "tools": [], "python": "",
-     "pip": "pypdf", "knobs": ["READ_SITTING_CHARS", "READING_PAGE_CHARS", "READING_PAGE_STUB",
+     "pip": "pypdf", "knobs": ["READ_SITTING_CHARS", "BOOK_HEADINGS", "READING_PAGE_CHARS", "READING_PAGE_STUB",
                                                   "READING_NOTES_WITH_PAGES", "READING_NOTES_ON_TOPIC", "READING_TOPIC_CHARS"], "readme": "their-senses-and-hands"},
 ]
 

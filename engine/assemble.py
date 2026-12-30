@@ -651,7 +651,8 @@ def reading_pages() -> str:
         unit = "chapter" if kind == "epub" else "page"
         when = "today" if age == 0 else "yesterday" if age == 1 else f"{age} days ago"
         nth = tools.reading_number(bm)
-        head = (f"## {title} — {'read to the end' if finished else f'{unit} {at} of {total}'}"
+        where = (tools.epub_where(str(name), bm, at, total) if kind == "epub" else "") or f"{unit} {at} of {total}"  # BOOK_HEADINGS
+        head = (f"## {title} — {'read to the end' if finished else where}"
                 f"{'' if finished else f' ({100 * at // max(total, 1)}%)'}"
                 f"{f', {tools._reading_ordinal(nth)} reading' if nth > 1 else ''}; last sitting {when}"
                 f" ({name})")

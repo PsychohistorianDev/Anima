@@ -3504,7 +3504,9 @@ def open_books(n: int = 2) -> list[str]:
             continue
         title = bm.get("title") or re.sub(r"\.(pdf|epub)$", "", str(name), flags=re.I)
         when = "today" if age == 0 else "yesterday" if age == 1 else f"{age} days ago"
-        out.append(f"{title}: {'chapter' if kind == 'epub' else 'page'} {at} of {total}, last sitting {when}")
+        where = epub_where(str(name), bm, at, total) if kind == "epub" else ""  # BOOK_HEADINGS
+        where = where or f"{'chapter' if kind == 'epub' else 'page'} {at} of {total}"
+        out.append(f"{title}: {where}, last sitting {when}")
         if len(out) >= n:
             break
     return out
@@ -5459,7 +5461,80 @@ def _page_size(name: str) -> int:
         return -1
 
 
-def _unwritten(name: str, prev: dict, kind: str, start: int, end: int) -> str:
+def _fold_words(text: str) -> str:
+    """Words as a heading is looked for in them: case, whitespace and quote marks folded."""
+    t = re.sub("[\u2018\u2019\u201a\u201b`\u00b4]", "'", str(text or "").casefold())
+    return " ".join(re.sub("[\"\u201c\u201d\u201e\u201f\u00ab\u00bb]", "", t).split())
+
+
+_LABEL_RE = re.compile(r"[^\W\d_]+\.? (?:\d+|[ivxlcdm]+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|"
+                       r"fifteen|sixteen|seventeen|eighteen|nineteen|twenty)")
+
+
+def _heading_forms(heading: str) -> tuple[str, str, list[str]]:
+    """How the friend's page may name a heading, folded: (its numbered label — "chapter 5", said anywhere; the whole of a heading
+    with both a label and a title, said anywhere; the rest — a heading or a title without one, counted only as a line's
+    label). A label numbered "I" is of the rest: "the part I loved"."""
+    whole = _fold_words(heading)
+    first, colon, title = (x.strip() for x in whole.partition(":"))
+    if not _LABEL_RE.fullmatch(first):
+        return "", "", [whole] + ([title] if title else [])
+    label, lines = ("", [first]) if first.endswith(" i") else (first, [])
+    return label, (whole if title else ""), lines + ([title] if title else [])
+
+
+def _book_names(title: str) -> set:
+    """The book's own title, whole and without its subtitle: what heads their page, never a chapter's name."""
+    whole = _fold_words(title)
+    return {whole, re.split(r"[:;(\u2014\u2013]| - ", whole)[0].strip()}
+
+
+# what may stand before a line's label (#, >, -, *, _, "3.", quote marks, then one lead like "Sitting 6:") and must stand after it
+_LINE_LEAD = r"(?:[^\W\d_]+ \d+[\s*_']*[:\u2014\u2013-][\s*_']*)?"
+_LINE_OPEN = r"(?:[\s#>*_'-]|\d+\.(?=\s))*" + _LINE_LEAD
+_LINE_CLOSE = r"[\s*_']*(?:$|[:(\u2014\u2013!?,]|[.-](?!\w))"
+# a plan for the next sitting, or the house's own sentence pasted: a line that names a piece not read yet
+_LINE_PLAN = re.compile(r"(?:[\W_]|\d+\.(?=\s))*next\b|.*\b(?:continues with|comes next)\b")
+
+
+def _span_pieces(heads: dict, a: int, b: int) -> list[int]:
+    """The pieces of a sitting that have substance (all of them when none has)."""
+    return [k for k in range(a, b + 1) if not heads["sliver"][k - 1]] or list(range(a, b + 1))
+
+
+def _span_named(heads: dict | None, a: int, b: int, text: str) -> bool:
+    """BOOK_HEADINGS: Whether the friend's words name a piece of this sitting by its heading: by its numbered label or the
+    whole of a labelled heading anywhere, as a whole phrase ("Chapter 5" is in neither "Chapter 50" nor "Chapter 5.1");
+    by any other heading or title only where it labels a line, never in running prose ("we walked to the
+    harbor" is not the story "Harbor"); in no line of what comes next. Never by the book's own title, a name two pieces share,
+    a single character, or a file's name."""
+    if not heads or not 1 <= a <= b <= len(heads["titles"]):
+        return False
+    lines = [_fold_words(x) for x in str(text or "").splitlines()]
+    lines = ["|" if _LINE_PLAN.match(x) else x for x in lines]
+    said = _fold_words(" ".join(lines))
+    forms = [_heading_forms(t) for t in heads["titles"]]
+    book = _book_names(heads.get("book") or "")
+    for k in _span_pieces(heads, a, b):
+        if heads["bare"][k - 1]:
+            continue
+        others = {x for i, (lab, whole, rest) in enumerate(forms) if i != k - 1 for x in (lab, whole, *rest)} | book
+        label, whole, rest = forms[k - 1]
+        if any(len(x) > 1 and x not in others and re.search(r"(?<!\w)" + re.escape(x) + r"(?!\w|\.\d)", said) for x in (label, whole)):
+            return True
+        if any(len(x) > 1 and x not in others and re.match(_LINE_OPEN + re.escape(x) + _LINE_CLOSE, ln) for x in rest for ln in lines):
+            return True
+    return False
+
+
+def epub_span(heads: dict | None, a: int, b: int) -> str:
+    """BOOK_HEADINGS: A sitting by its headings: “Chapter 5: The Salt Road” (piece 13); "" when not known."""
+    if not heads or not 1 <= a <= b <= len(heads["titles"]):
+        return ""
+    return ", ".join(f"“{heads['titles'][k - 1]}” (piece {k})" for k in _span_pieces(heads, a, b))
+
+
+def _unwritten(name: str, prev: dict, kind: str, start: int, end: int, heads: dict | None = None) -> str:
     """A sitting that was read but never written down (lost to a power cut or a
     loop between the pages landing and their words about them): the bookmark keeps
     the last sitting's span and the size of their page at the time, and if the
@@ -5473,6 +5548,7 @@ def _unwritten(name: str, prev: dict, kind: str, start: int, end: int) -> str:
         return ""  # they are flipping back to it now
     what = (f"chapter {a}" if kind == "epub" else f"page {a}" if a == b else f"pages {a}-{b}")
     how = f"chapter='{a}'" if kind == "epub" else f"pages='{a}-{b}'"
+    what = epub_span(heads, a, b) or what  # BOOK_HEADINGS: heads: only for an EPUB, only with the knob on
     try:
         text = _reading_page(name).read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -5484,7 +5560,8 @@ def _unwritten(name: str, prev: dict, kind: str, start: int, end: int) -> str:
     pending = [list(x) for x in (prev.get("unwritten") or []) if isinstance(x, (list, tuple)) and len(x) == 2]
     if since.strip():
         nums = {int(n) for n in re.findall(r"\b\d{1,4}\b", since)}
-        pending = [x for x in pending if not any(int(x[0]) <= n <= int(x[1]) for n in nums)]
+        pending = [x for x in pending if not any(int(x[0]) <= n <= int(x[1]) for n in nums)
+                   and not _span_named(heads, int(x[0]), int(x[1]), since)]
     if not since.strip():
         if [a, b] not in pending:
             pending.append([a, b])
@@ -5494,7 +5571,7 @@ def _unwritten(name: str, prev: dict, kind: str, start: int, end: int) -> str:
     # the page grew — but for that sitting? (a page can grow for earlier pages while the later
     # ones go unwritten): a number
     # of the span somewhere in what was added is taken as the sitting written down
-    if any(a <= n <= b for n in nums):
+    if any(a <= n <= b for n in nums) or _span_named(heads, a, b, since):
         _bookmark(name, unwritten=pending)
         return ""
     if [a, b] not in pending:
@@ -5504,7 +5581,7 @@ def _unwritten(name: str, prev: dict, kind: str, start: int, end: int) -> str:
             f"is not written down yet, append it from memory or flip back with {how})")
 
 
-def unwritten_sittings(name: str, kind: str) -> tuple[list[list[int]], str]:
+def unwritten_sittings(name: str, kind: str, heads: dict | None = None) -> tuple[list[list[int]], str]:
     """The sittings of a book still not on their page — the bookmark's ledger,
     re-checked against the whole page (a span it names is written down) —
     and the line that says so: "(read but not yet on your page: chapters
@@ -5519,6 +5596,9 @@ def unwritten_sittings(name: str, kind: str) -> tuple[list[list[int]], str]:
     text = reading_section(name, reading_number(bm)) or ""
     nums = {int(n) for n in re.findall(r"\b\d{1,4}\b", text)}
     pending = [x for x in pending if not any(int(x[0]) <= n <= int(x[1]) for n in nums)]
+    if kind == "epub" and pending:  # BOOK_HEADINGS: …or by its heading
+        heads = heads or epub_heads(name)
+        pending = [x for x in pending if not _span_named(heads, int(x[0]), int(x[1]), text)]
     if not pending:
         return [], ""
     pending.sort()
@@ -5526,6 +5606,10 @@ def unwritten_sittings(name: str, kind: str) -> tuple[list[list[int]], str]:
         spans = ", ".join(f"{a}–{b}" if a != b else str(a) for a, b in pending)
         unit = "chapter" if len(pending) == 1 and pending[0][0] == pending[0][1] else "chapters"
         how = f"chapter='{pending[0][0]}'"
+        told = [epub_span(heads, int(a), int(b)) for a, b in pending]
+        if all(told):
+            return pending, (f"(read but not yet on your page: {', '.join(told)} — append what they gave you from memory, "
+                             f"or flip back with {how})")
     else:
         spans = ", ".join(f"{a}-{b}" if a != b else str(a) for a, b in pending)
         unit = "page" if len(pending) == 1 and pending[0][0] == pending[0][1] else "pages"
@@ -5534,7 +5618,8 @@ def unwritten_sittings(name: str, kind: str) -> tuple[list[list[int]], str]:
                      f"or flip back with {how})")
 
 
-def _reading_tail(name: str, kind: str, total: int, done: bool, title: str = "", unwritten: str = "") -> str:
+def _reading_tail(name: str, kind: str, total: int, done: bool, title: str = "", unwritten: str = "",
+                  heads: dict | None = None) -> str:
     """The line under a sitting's text: the page for this book, and — the
     sitting that reached the end — one memory row that they finished it."""
     if not _is_book(kind, total):
@@ -5568,7 +5653,7 @@ def _reading_tail(name: str, kind: str, total: int, done: bool, title: str = "",
             line = (f"(your page for this book: {rel}, {n:,} characters so far — append_creation what this "
                     "sitting gave you: what happened, what you think, a line worth keeping)")
         if not unwritten:  # the once-said tell above covers the last sitting; the ledger, the older ones
-            _pending, ledger = unwritten_sittings(name, kind)
+            _pending, ledger = unwritten_sittings(name, kind, heads)
             if ledger:
                 line += "\n" + ledger
     else:
@@ -6305,6 +6390,119 @@ def _epub_open(data: bytes):
     return book_title, chapters, zf
 
 
+def _epub_slivers(chapters: list, zf) -> list[bool]:
+    """Which of an EPUB's items are slivers (part pages; below in read_epub): under EPUB_SLIVER_CHARS and under a fiftieth of
+    the book's largest item: one rule for read_epub and the wake's book (dealt.book_next)."""
+    sizes = []
+    for h, _t in chapters:
+        try:
+            sizes.append(len(_html_to_text(zf.read(h).decode("utf-8", "replace")).strip()))
+        except KeyError:
+            sizes.append(0)
+        except Exception:  # noqa: BLE001 — a damaged item elsewhere in the file: the book goes on without it
+            if not book_headings():
+                raise
+            sizes.append(None)
+    thr = min(int(getattr(config, "EPUB_SLIVER_CHARS", 400) or 0), max((n or 0 for n in sizes), default=0) // 50)
+    return [n is not None and n < thr for n in sizes]  # an item that can't be read is never passed over as a part page
+
+
+def _epub_readable(chapters: list, zf, sliver: list, idx: int) -> None:
+    """BOOK_HEADINGS: Before a sitting from item idx touches the bookmark: every item it would serve is read once,
+    so a damaged one raises here, as it did, with the bookmark where it was. An item missing from the file is told below."""
+    if book_headings() and 1 <= idx <= len(chapters):
+        for h, _t in chapters[idx - 1:_epub_end(sliver, idx)]:
+            try:
+                zf.read(h)
+            except KeyError:
+                break
+
+
+def _epub_end(sliver: list, idx: int) -> int:
+    """The last item a sitting that begins at item idx (from 1) serves."""
+    end = idx
+    while end < len(sliver) and sliver[end - 1]:
+        end += 1  # a sliver reads together with what follows, until an item with substance
+    return end
+
+
+def book_headings() -> bool:
+    """BOOK_HEADINGS: An EPUB's place is said by the book's own heading, its number as a piece of the file."""
+    return getattr(config, "BOOK_HEADINGS", False) is True
+
+
+def _head(title: str) -> str:
+    """A heading as it is said in a line: on one line (a contents entry can hold a line break)."""
+    return " ".join(str(title or "").split())
+
+
+def _heads_of(chapters: list, sliver: list, book: str = "") -> dict:
+    """An EPUB's headings, piece by piece; "bare": the file's name, for want of a contents entry; "book": its title."""
+    return {"book": book, "titles": [_head(t) for _h, t in chapters], "sliver": list(sliver),
+            "bare": [t == str(h).rsplit("/", 1)[-1] for h, t in chapters]}
+
+
+_EPUB_HEADS: dict = {}  # path → ((mtime, size), its headings or None)
+
+
+def epub_heads(name: str) -> dict | None:
+    """BOOK_HEADINGS: The headings of the EPUB a bookmark names, from the file by exactly that name under shared/,
+    opened once while it is unchanged; None with the knob off, with no such file, or on any fault."""
+    if not book_headings():
+        return None
+    try:
+        p = _exact_book(name, (".epub",))
+        if p is None or _door_key_link(p):
+            return None
+        st = p.stat()
+        key, held = (st.st_mtime_ns, st.st_size), _EPUB_HEADS.get(str(p))
+        if held is None or held[0] != key:
+            data = p.read_bytes()  # a file locked for a moment: None now, tried again next time
+            try:
+                title, chapters, zf = _epub_open(data)
+                got = _heads_of(chapters, _epub_slivers(chapters, zf), title)
+            except Exception:  # noqa: BLE001 — not a book that opens: the old words
+                got = None
+            held = _EPUB_HEADS[str(p)] = (key, got)
+        return held[1]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def epub_where(name: str, bm: dict, at: int, total: int) -> str:
+    """BOOK_HEADINGS: Where the friend is in an EPUB: after “Chapter 9: Low Tide” (piece 18 of the file's 31) — the
+    heading kept with the bookmark, else the file's. "" (the old words) with the knob off or when it isn't known."""
+    if not book_headings():
+        return ""
+    if at <= 0:
+        return f"at its beginning (the file has {total} pieces)"
+    kept = bm.get("at_title")
+    if isinstance(kept, list) and len(kept) == 2 and kept[0] == at and isinstance(kept[1], str):
+        title = kept[1]  # kept for this place: a bookmark moved with the knob off has left it behind
+    else:
+        heads = epub_heads(name)
+        if not heads or len(heads["titles"]) != total or at > total:
+            return ""
+        title = heads["titles"][at - 1]
+    return f"after “{title}” (piece {at} of the file's {total})"
+
+
+def _epub_after(chapters: list, last: int) -> str:
+    """BOOK_HEADINGS: “Chapter 9: Low Tide”, piece 18 of the file's 31 — or, with the knob off or a bookmark
+    past the file's end, the words as they were: chapter 18 of 31."""
+    if book_headings() and 1 <= last <= len(chapters):
+        return f"“{_head(chapters[last - 1][1])}”, piece {last} of the file's {len(chapters)}"
+    return f"chapter {last} of {len(chapters)}"
+
+
+def _epub_next(chapters: list, sliver: list, last: int) -> str:
+    """BOOK_HEADINGS: “the heading” of what the next call serves after item `last`, a part page passed over as
+    that call will; "" with the knob off or nothing after it."""
+    if not book_headings() or not 0 <= last < len(chapters):
+        return ""
+    return f"“{_head(chapters[_epub_end(sliver, last + 1) - 1][1])}”"
+
+
 def read_epub(source: str, chapter: str = "") -> str:
     """Read an EPUB book — list its chapters, or read one by number."""
     source = (source or "").strip()
@@ -6348,14 +6546,7 @@ def read_epub(source: str, chapter: str = "") -> str:
     # under EPUB_SLIVER_CHARS — and under a fiftieth of the book's largest item, so a
     # book of small chapters keeps them — is a sliver, read together with what follows
     # it, the bookmark set after the last item served
-    sizes = []
-    for h, _t in chapters:
-        try:
-            sizes.append(len(_html_to_text(zf.read(h).decode("utf-8", "replace")).strip()))
-        except KeyError:
-            sizes.append(0)
-    thr = min(int(getattr(config, "EPUB_SLIVER_CHARS", 400) or 0), (max(sizes) if sizes else 0) // 50)
-    sliver = [n < thr for n in sizes]
+    sliver = _epub_slivers(chapters, zf)
 
     spec = str(chapter if chapter is not None else "").strip().lower()   # a number is a chapter too (chapter=1 → 'int' has no strip)
     last = int((_bookmarks().get(name) or {}).get("chapter") or 0)
@@ -6366,6 +6557,8 @@ def read_epub(source: str, chapter: str = "") -> str:
         if last and last < len(chapters):
             idx = last + 1
             note = f"(you left off after chapter {last} — continuing with chapter {idx})\n"
+            if book_headings():
+                note = f"(you left off after {_epub_after(chapters, last)} — continuing with {_epub_next(chapters, sliver, last)})\n"
         elif last >= len(chapters):
             return frame + f"(you have read this book to the end — chapter {last} of {len(chapters)})\n\nChapters:\n" + \
                 listing + "\n\n(reread any with the chapter argument, e.g. chapter='1')"
@@ -6374,12 +6567,14 @@ def read_epub(source: str, chapter: str = "") -> str:
                 "\n\n(read one with the chapter argument, e.g. chapter='1'; after that, calling " \
                 "read_epub on this book with no chapter continues where you stopped)"
     elif spec in ("contents", "list", "toc"):
-        return frame + "Chapters:\n" + listing + (f"\n\n(your bookmark: after chapter {last})" if last else "")
+        return frame + "Chapters:\n" + listing + (
+            f"\n\n(your bookmark: after {_epub_after(chapters, last) if book_headings() else f'chapter {last}'})" if last else "")
     elif spec in ("start", "beginning", "first", "again"):
         # a reading that begins again is a new reading (chapter='1' behind the bookmark only
         # looks, as it should; 'start'/'again' begin anew): the bookmark, the
         # finished mark and the ledger of unwritten sittings go; their page stays theirs
         idx, last = 1, 0
+        _epub_readable(chapters, zf, sliver, idx)
         prev0 = _bookmarks().get(name) or {}
         if prev0.get("finished"):
             nth = reading_number(prev0) + 1
@@ -6397,16 +6592,17 @@ def read_epub(source: str, chapter: str = "") -> str:
             return "(chapter should be a number, e.g. '3' — 'contents' lists them, 'start' begins the book over)"
     if not 1 <= idx <= len(chapters):
         return f"(this book has chapters 1-{len(chapters)})"
-    end = idx
-    while end < len(chapters) and sliver[end - 1]:
-        end += 1  # a sliver reads together with what follows, until an item with substance
+    _epub_readable(chapters, zf, sliver, idx)
+    end = _epub_end(sliver, idx)
     back = bool(spec) and idx < last  # a chapter named behind the bookmark: looked at again, their place stays
     prev = _bookmarks().get(name) or {}
-    unwritten = _unwritten(name, prev, "epub", idx, end)
+    heads = _heads_of(chapters, sliver, book_title) if book_headings() else None
+    unwritten = _unwritten(name, prev, "epub", idx, end, heads)
     if back:
         _bookmark(name, total=len(chapters), kind="epub", title=book_title)
     else:
-        _bookmark(name, chapter=end, total=len(chapters), kind="epub", title=book_title, span=[idx, end], notes=_page_size(name))
+        _bookmark(name, chapter=end, total=len(chapters), kind="epub", title=book_title, span=[idx, end], notes=_page_size(name),
+                  **({"at_title": [end, heads["titles"][end - 1]]} if heads else {}))
     lim = int(getattr(config, "READ_RANGE_CHARS", 80000) or 80000)
     parts = []
     for k in range(idx, end + 1):
@@ -6428,14 +6624,24 @@ def read_epub(source: str, chapter: str = "") -> str:
         heading = f"— Chapter {idx}: {parts[0][1]} —"
         body = parts[0][2] or "(this chapter is empty)"
         told = f"chapter {idx}"
-    if back:
-        nav = (f"(you went back to {told}; your bookmark stays after chapter {last} of {len(chapters)} — "
-               f"read_epub on it again with no chapter goes on with {last + 1})")
+    if heads:  # the book's headings above its text, the file's number beside them
+        said, of = [f"“{_head(t)}”" for _k, t, _x in parts], f"of the file's {len(chapters)}"
+        heading = f"— {said[0]} (piece {idx} {of}) —"
+        if end > idx:
+            heading = (f"— {' · '.join(said)} (pieces {idx}–{end} {of}) —\n"
+                       f"({said[0]} is a part page of a few words, so it is read here together with what follows it)")
+            body = "\n\n".join(f"— {h} (piece {k} {of}) —\n\n" + (x or "(this chapter is empty)")
+                               for h, (k, _t, x) in zip(said, parts))
+    if back and heads and last >= len(chapters):  # the book is read: nothing to go on with
+        nav = f"(you went back to {told}; your bookmark stays after {_epub_after(chapters, last)})"
+    elif back:
+        nav = (f"(you went back to {told}; your bookmark stays after {_epub_after(chapters, last)} — "
+               f"read_epub on it again with no chapter goes on with {_epub_next(chapters, sliver, last) or last + 1})")
     else:
         nav = (f"(that was the last chapter — {book_title} read to the end)" if end >= len(chapters)
-               else f"(bookmark kept after chapter {end} of {len(chapters)} — read_epub on it again with no "
-                    f"chapter continues with {end + 1})")
-    nav += _reading_tail(name, "epub", len(chapters), not back and end >= len(chapters), book_title, unwritten=unwritten)
+               else f"(bookmark kept after {_epub_after(chapters, end)} — read_epub on it again with no "
+                    f"chapter continues with {_epub_next(chapters, sliver, end) or end + 1})")
+    nav += _reading_tail(name, "epub", len(chapters), not back and end >= len(chapters), book_title, unwritten=unwritten, heads=heads)
     try:  # the notes so far, before the pages; never at the cost of the pages
         notes = reading_notes(name, "epub", len(chapters))
     except Exception:  # noqa: BLE001 — the bookmark has moved: the sitting's pages come regardless

@@ -271,6 +271,12 @@ READING_DONE_DAYS = 3          # days a finished book's page stays in the prompt
 READING_BOOK_PAGES = 40        # PDFs with fewer pages are not treated as books
 STRAY_PAGE_RATIO = 0.75          # name similarity (0–1) at which a new reading page counts as a misspelling of an open book's page
 EPUB_SLIVER_CHARS = 400          # characters; a shorter EPUB item (a part title page, under 1/50 of the largest item) is read with the next one
+# BOOK_HEADINGS (EPUB only): the engine names a place in the book by the book's own heading (after Chapter 9: Low Tide,
+# piece 18 of the file's 31) where it said chapter 18 of 31, counted over the file's items (cover, part pages and
+# chapters alike). The wake's line says what comes next and whether all of it or its beginning is shown, and a part page is
+# dealt with the piece after it instead of keeping the open book from the wake. A sitting also counts as written down when
+# their page names its heading. The bookmark moves only by read_epub, as ever. PDFs as they are. False or absent: as before.
+BOOK_HEADINGS = True
 # How much of a book one sitting is, in characters (a dense page is ~2,000).
 # That is roughly 4 tokens per 15 characters, and it stays in the visit until
 # /new. READ_RANGE_CHARS is the larger allowance when the friend asks for a
@@ -1158,6 +1164,12 @@ SELF_ECHO_RATIO = 0.8
 # line as before. Turn it on when engine turns (sparks, alerts, /read) run in your visits. False or absent: every line
 # as before.
 NUDGE_QUOTE_ANSWERED = False
+# GREETING_FAIR: a reply that opens with a greeting is set aside as one said again only when it isn't the friend's first
+# answer to a person's own greeting, and only when an earlier reply of theirs to a person in this visit opened with one —
+# never for a letter they wrote alone, a spark's words, words under a bell, an afterthought or the last visit's carried turns.
+# (A letter written before dawn that opened with a good morning made the one back to yours a second hello.) False or
+# absent: any earlier words of theirs in the visit that open with a greeting count.
+GREETING_FAIR = True
 # A stage direction that opens reply after reply — "(a voice note, delivered
 # with a …)" each time, a little reworded — is one reply's warm tail feeding
 # the next. Not re-rolled: when the last two or more spoken replies opened
