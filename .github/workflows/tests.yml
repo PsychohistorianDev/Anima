@@ -15,7 +15,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # the Windows runner takes several times as long as the other two; a job cut off at its limit reports nothing —
     # each step has its own limit below, so a hang names the step it is in
-    timeout-minutes: 50
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -28,12 +28,15 @@ jobs:
         run: python tests/test_smoke.py
         timeout-minutes: 25  # about 10 minutes on the Windows runner
       - name: optional Parlor voice contracts (speech models stubbed)
+        if: ${{ !cancelled() }}  # runs though a step before it failed: one push names every failure, not only the first
         run: python tests/test_live_voice.py
         timeout-minutes: 5
       # the call (CALL_ON): its own steps — real sockets and threads on 127.0.0.1, a fake call room, its own temp house
       - name: the call, the bridge's half (a fake call room over a real local socket)
+        if: ${{ !cancelled() }}  # runs though a step before it failed: one push names every failure, not only the first
         run: python tests/test_call.py
         timeout-minutes: 8  # about a minute: each step its own limit, so a hang names its step
       - name: the call room (numpy only; the checks that need py-cord say they are skipped)
+        if: ${{ !cancelled() }}  # runs though a step before it failed: one push names every failure, not only the first
         run: python tests/test_callroom.py
         timeout-minutes: 8

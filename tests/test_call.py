@@ -35,18 +35,17 @@ from pathlib import Path  # noqa: E402
 
 ENGINE = Path(__file__).resolve().parent.parent / "engine"
 sys.path.insert(0, str(ENGINE))
-for _stream in (sys.stdout, sys.stderr):
-    try:
-        _stream.reconfigure(encoding="utf-8", errors="replace")
-    except (AttributeError, ValueError):
-        pass
+import run_page  # noqa: E402
 
 results: list = []
+run_page.watch(lambda: (sum(ok for _, ok in results), len(results), [n for n, ok in results if not ok]))
 
 
 def check(name, cond, extra=""):
     results.append((name, bool(cond)))
     print(f"{'PASS' if cond else 'FAIL'}  {name}" + (f"  [{str(extra)[:1500]}]" if extra and not cond else ""), flush=True)
+    if not cond:
+        run_page.failed(name, extra)
 
 
 def wait_for(pred, timeout=45.0, step=0.01):
@@ -65,7 +64,9 @@ def wait_for(pred, timeout=45.0, step=0.01):
 
 
 # ------------------------------------------------------------------------------------------- the temporary house ----
-HOUSE = Path(tempfile.mkdtemp(prefix="anima-call-test-"))
+# resolved, as config's own ROOT is: the temp folder's name is a link on macOS (/var → /private/var) and a short name on
+# Windows (RUNNER~1), and a path inside the house is told from the house's resolved root
+HOUSE = Path(tempfile.mkdtemp(prefix="anima-call-test-")).resolve()
 import config  # noqa: E402
 
 _root = config.ROOT
@@ -404,7 +405,7 @@ def call_up(b, join=True, auto=True, keep_state=False):
     room.wait(lambda m: m.get("t") == "welcome")
     if join:
         room.join()
-        wait_for(lambda: c.is_live())
+        wait_for(lambda: c.is_live() and (c.start_due or c.pickup))  # …set once the start line is queued
         wait_for(lambda: c.phone_n == 0)
     return c, room
 
@@ -712,6 +713,40 @@ _c0.spoken[(1, 0)] = {}
 _c0.note_aside([{"seg": 1, "i": 0, "say": "I think the sky is green tonight."}, {"seg": 1, "i": 1, "say": "unplayed"}])
 check("call (0.16): what was heard and set aside — one line for the friend's next turn, only the sentences played to their end",
       _c0.load().get("lines") == [W("aside", heard="I think the sky is green tonight.")], _c0.load())
+_c0.state_file().unlink(missing_ok=True)
+
+# the record read on one thread (a turn's) while another (the link's) writes it: on Windows a file open for reading can't be
+# replaced, and the write — a line for the friend's next turn — would be lost
+_c0.add_line("the first line")
+_reading, _held, _under = threading.Event(), threading.Event(), []
+_read0, _replace0 = cb.Path.read_text, cb.os.replace
+
+
+def _slow_read(self, *a, **k):  # the reader held inside its read of the record
+    if threading.current_thread().name == "test-reader":
+        _reading.set()
+        _held.wait(0.5)
+        _reading.clear()
+    return _read0(self, *a, **k)
+
+
+def _seen_replace(src, dst, *a, **k):
+    _under.append(_reading.is_set())
+    return _replace0(src, dst, *a, **k)
+
+
+cb.Path.read_text, cb.os.replace = _slow_read, _seen_replace
+try:
+    _th = threading.Thread(target=_c0.load, name="test-reader")
+    _th.start()
+    _reading.wait(30)
+    _c0.add_line("the second line")
+    _held.set()
+    _th.join(30)
+finally:
+    cb.Path.read_text, cb.os.replace = _read0, _replace0
+check("call (0.16): the call's record is never replaced while another thread reads it, and no line is lost",
+      _under == [False] and _c0.load().get("lines") == ["the first line", "the second line"], (_under, _c0.load()))
 _c0.state_file().unlink(missing_ok=True)
 
 # ===================================================================================== the stream readers' hook -----
@@ -1729,5 +1764,6 @@ check("call (0.16): the lines are filled with this house's names", "Robin" in W(
 # ============================================================================================== the end ----------
 shutil.rmtree(HOUSE, ignore_errors=True)
 _passed = sum(1 for _, ok in results if ok)
+run_page.closing(_passed, len(results), [n for n, ok in results if not ok])
 print(f"\n{_passed}/{len(results)} passed")
 sys.exit(0 if _passed == len(results) else 1)

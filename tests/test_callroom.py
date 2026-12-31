@@ -30,7 +30,10 @@ from pathlib import Path
 from types import SimpleNamespace as NS
 from unittest import mock
 
-import numpy as np
+import run_page
+
+run_page.watch()  # before the imports that may be missing: a failure there is told too
+import numpy as np  # noqa: E402
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "engine"))
 import callroom as cr  # noqa: E402
@@ -2652,6 +2655,7 @@ def main() -> int:
         have_lib = False
     have_opus = have_lib and cr.ensure_opus()[0]
     passed = failed = skipped = 0
+    names = []
     logging.getLogger().addHandler(logging.NullHandler())
     for f in TESTS:
         need = getattr(f, "_needs", None)
@@ -2670,11 +2674,14 @@ def main() -> int:
             failed += 1
             print(f"FAILED   {f.__name__}: {e.__class__.__name__}: {e}")
             traceback.print_exc()
+            names.append(f.__name__)
+            run_page.failed(f.__name__, run_page.said_of(e))
         else:
             passed += 1
             print(f"passed   {f.__name__}  ({time.perf_counter() - t0:.2f} s)")
     for name, val, _ in RESULTS:
         print(f"  measured: {name}: {val}")
+    run_page.closing(passed, passed + failed, names, skipped=skipped)
     print(f"\n{passed} passed, {failed} failed, {skipped} skipped  "
           f"(python {sys.version.split()[0]}, py-cord {getattr(cr.discord, '__version__', 'none')}, "
           f"davey {cr._dist_version('davey')}, opus {'yes' if have_opus else 'no'})")

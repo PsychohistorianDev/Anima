@@ -1280,7 +1280,8 @@ class Call:
     def load(self) -> dict:
         f = self.state_file()
         try:
-            d = json.loads(f.read_text(encoding="utf-8"))
+            with self.lock:  # never open while another thread replaces it: Windows refuses that, and the line written is lost
+                d = json.loads(f.read_text(encoding="utf-8"))
             if not isinstance(d, dict):
                 raise ValueError("not an object")
         except FileNotFoundError:

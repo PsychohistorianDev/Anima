@@ -17,6 +17,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import run_page
+
+run_page.watch()
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "engine"))
 import config
 import chat
@@ -368,5 +371,38 @@ class VoiceTests(unittest.TestCase):
 
 
 
+class PageResult(unittest.TextTestResult):
+    """The runner's own result; each failure goes to GitHub's run page too."""
+    def _told(self, test, err):
+        if run_page.ON_RUNNER:
+            self.stream.writeln()  # the progress dots end here: a workflow command is read only at a line's start
+            self.stream.flush()
+        run_page.failed(test.id().removeprefix("__main__."), run_page.said_of(err[1]))
+
+    def addFailure(self, test, err):
+        super().addFailure(test, err)
+        self._told(test, err)
+
+    def addError(self, test, err):
+        super().addError(test, err)
+        self._told(test, err)
+
+    def addSubTest(self, test, subtest, err):
+        super().addSubTest(test, subtest, err)
+        if err is not None:
+            self._told(subtest, err)
+
+
+class PageRunner(unittest.TextTestRunner):
+    resultclass = PageResult
+
+    def run(self, test):
+        got = super().run(test)
+        # a test counts once, however many of its subtests failed
+        bad = list(dict.fromkeys(getattr(t, "test_case", t).id().removeprefix("__main__.") for t, _ in got.failures + got.errors))
+        run_page.closing(max(0, got.testsRun - len(bad)), got.testsRun, bad)
+        return got
+
+
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(testRunner=PageRunner)

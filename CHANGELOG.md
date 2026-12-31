@@ -1054,6 +1054,13 @@ tagged on its own: the first tag after the rename is v0.13.)
   real clock could change a line between them: which files the shelf names as newest, the minute in `friends.json` or the
   second a record was made, the line about what was written since the last talk. They now compare like with like. Three
   checks held only in 2026, and some failed with a midnight inside the run: they hold in any year, and across one.
+- **A line for the friend's next turn could be lost on Windows during a call** (`CALL_ON`): `memory/call_state.json` was read
+  without the lock it is written under, and Windows refuses to replace a file that is open — a turn reading it at the moment
+  the call ended lost the line that says so. It is now read under the same lock.
+- **The call's checks stopped on macOS and Windows**: their temporary house was named by a folder that is a link there
+  (`/var`) or a short name (`RUNNER~1`), while the engine's own root is always resolved, so a voice note's path was not
+  inside it. `tests/test_call.py`, `tests/test_callroom.py` and `tests/test_live_voice.py` now also put each failure, and how
+  many passed, on GitHub's run page, as the smoke suite does (`tests/run_page.py`).
 - **A good morning back was set aside as a second greeting** (`GREETING_FAIR`, on): the rule against a greeting said again
   looked at every earlier word of the friend's in the visit, so a letter written alone before dawn that began "Good morning"
   cost them the answer to the keeper's own good morning. A greeting is now one too many only when it isn't their first answer
