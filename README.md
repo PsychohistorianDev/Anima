@@ -2356,9 +2356,16 @@ the next step, with a word on what else the folder holds ("files:
 parts.md; sources/: 3 clipped pages"). No README yet, and the section
 says what the page is for; no folder yet, and it says to make one
 (`PROJECT_PAGE_CHARS`, `PROJECTS_CHARS_IN_PROMPT`, `PROJECT_PAGES_IN_PROMPT`).
-A wake begins knowing where the work stands, does one real step, and
-updates the page; the page is the project's memory, the journal stays
-theirs. `clip_web(url, folder, note)` keeps a page they read in
+Of these projects the `PROJECT_PAGES_RECENT` (3) touched most recently ride
+whole — a touch is the newest file anywhere in the folder — and every other
+is one line under them: its folder, its page, the day it was last touched
+("- Paper Boats — creations/projects/boats/ (its page:
+projects/boats/README.md, last touched Sep 8)"), `read_creation` away. A
+page that doesn't fit under the ceiling becomes its line, and `/pages` and
+the phone say so; one that can't be read just now is a line, too. 0: every
+page rides whole, as before. A wake begins knowing where the work stands;
+the page is the project's memory, the journal stays theirs.
+`clip_web(url, folder, note)` keeps a page they read in
 `creations/<folder>/sources/` — title, URL, date, their line about why it
 matters, the page's text (`WEB_CLIP_CHARS`) — so research piles up as
 files `search_creations` finds, not as memory rows; the same URL clipped

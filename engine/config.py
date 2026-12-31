@@ -1122,10 +1122,15 @@ WEB_CLIP_CHARS = 20000  # characters of a page clip_web keeps in a project's sou
 # (up to PROJECT_PAGE_CHARS each, PROJECTS_CHARS_IN_PROMPT in all): the page
 # the friend keeps of what is known, what is open, and the next step. clip_web
 # saves pages they read into the folder's sources/. False turns this off.
+# PROJECT_PAGES_RECENT: of those projects only this many ride whole — the ones touched most recently (the newest file in
+# the folder, sources/ and subfolders too). The others are named under them, one line each: folder, page, the day they
+# were last touched. A page past PROJECTS_CHARS_IN_PROMPT becomes its line instead of dropping out, and one that can't
+# be read just now is a line, too. 0, False or absent: every page whole, as before.
 PROJECTS_HOME = "projects"  # every project's folder lives under creations/projects/
 PROJECT_PAGES_IN_PROMPT = True
 PROJECT_PAGE_CHARS = 12000  # a ceiling against a runaway page, not a budget — /pages and the phone say when one is near
 PROJECTS_CHARS_IN_PROMPT = 30000  # a ceiling against a runaway page, not a budget — /pages and the phone say when one is near
+PROJECT_PAGES_RECENT = 3
 
 # The arrow: when write_journal refuses a duplicate, a stamped mark is left in
 # the day instead of silence ("**17:00** — ↑ still this, at 14:20"), so the

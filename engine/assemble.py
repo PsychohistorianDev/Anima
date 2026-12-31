@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta
 
 import config
 import memory
+import projects_page
 
 
 def load(path, fallback: str) -> str:
@@ -178,7 +179,61 @@ _LOCATION_RE = re.compile(r"Location:\s*`?([A-Za-z0-9_\-][A-Za-z0-9_\-/ ]*?)`?/?
 _PROJECT_LINE_RE = re.compile(r"^\s*[-*]\s+\*\*(.+?)\*\*")
 
 
-def project_pages() -> str:
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _newest_ns(files, folder, now: int) -> int | None:
+    """The newest modification time (ns) among a project's files; None with none. What Python leaves behind when code of
+    theirs runs (__pycache__, .pyc) is not a touch, and a time later than now counts as now."""
+    times = []
+    for q in files:
+        if q.suffix.lower() == ".pyc" or "__pycache__" in q.relative_to(folder).parts:
+            continue
+        try:
+            times.append(min(q.stat().st_mtime_ns, now))
+        except OSError:  # gone since it was listed
+            continue
+    return max(times, default=None)
+
+
+def _project_line(name: str, rel: str, page: str, touched: int | None) -> str:
+    """An Active project that doesn't ride whole, in one line (PROJECT_PAGES_RECENT)."""
+    if touched is not None:
+        try:
+            day = date.fromtimestamp(touched // 10**9)
+            page += f", last touched {_MONTHS[day.month - 1]} {day.day}" + (f", {day.year}" if day.year != date.today().year else "")
+        except (OSError, ValueError, OverflowError):  # a time no calendar holds: no date said
+            pass
+    return f"- {name} \u2014 creations/{rel}/ ({page})"
+
+
+def _recent_pages(entries: list[tuple], recent: int, cap: int, plan: dict | None = None) -> str:
+    """The section with PROJECT_PAGES_RECENT on, from (block, line, touched, name, rel) in the list's order (block None:
+    a page that couldn't be read — its line, and its place among the recent ones is kept, not given away): the most
+    recently touched whole, then every other as its line. A page is taken whole, the newest first, only while the
+    section with all its lines stays within cap; one that doesn't fit is its line, and no older page takes its place.
+    plan (pagewatch) is told how it came out: the folders that ride whole and as a line, the names of the pages that
+    fell to their line for want of room, the section's length had they all fit, the ceiling."""
+    def section(whole) -> str:
+        blocks = [e[0] for i, e in enumerate(entries) if i in whole]
+        lines = [e[1] for i, e in enumerate(entries) if i not in whole]
+        return "\n\n".join(blocks + (["\n".join(lines)] if lines else []))
+
+    # newest first; never touched last; a tie to the one earlier in the list
+    order = sorted(range(len(entries)), key=lambda i: (entries[i][2] is None, -(entries[i][2] or 0), i))
+    whole: set[int] = set()
+    top = [i for i in order[:recent] if entries[i][0] is not None]
+    for i in top:
+        if len(section(whole | {i})) <= cap:
+            whole.add(i)
+    if plan is not None:
+        plan.update(whole={entries[i][4] for i in whole}, lines={e[4] for i, e in enumerate(entries) if i not in whole},
+                    fell=[entries[i][3] for i in sorted(top) if i not in whole],
+                    would=len(section(set(top))), cap=cap)
+    return section(whole)
+
+
+def project_pages(plan: dict | None = None) -> str:
     """Where each Active project stands (a project is one line in projects.md,
     and a wake that saw only the line would not see the state of the work).
     A project line that names a place — "(Location: robotics/)",
@@ -186,7 +241,9 @@ def project_pages() -> str:
     the page where the project stands (what is known, what is open, the
     next step), and it rides here whole while the project is Active, with
     a word on what else the folder holds. No README yet → the section says
-    so, so the first step is to write one."""
+    so, so the first step is to write one. PROJECT_PAGES_RECENT: only the
+    most recently touched ride whole, the others one line each (plan: see
+    _recent_pages)."""
     if not getattr(config, "PROJECT_PAGES_IN_PROMPT", True):
         return ""
     page_cap = int(getattr(config, "PROJECT_PAGE_CHARS", 4000) or 4000)
@@ -194,6 +251,9 @@ def project_pages() -> str:
     text = projects()
     active = text.split("## Completed")[0] if "## Completed" in text else text
     out, used = [], 0
+    recent, entries = projects_page.pages_recent(), []
+    now = int(datetime.now().timestamp() * 10**9)
+    unread = "its page could not be read just now"  # with the knob on one locked page never takes the prompt down
     root = config.CREATIONS_DIR.resolve()
     for line in active.splitlines():
         m = _LOCATION_RE.search(line)
@@ -209,28 +269,46 @@ def project_pages() -> str:
         except (OSError, ValueError):
             continue
         home = (getattr(config, "PROJECTS_HOME", "projects") or "projects").strip("/")
-        if not folder.is_dir() and (root / home / rel).is_dir():
-            rel = f"{home}/{rel}"  # a Location written bare, the folder under the projects home
-            folder = root / home / rel.split("/", 1)[1]
+        try:
+            if not folder.is_dir() and (root / home / rel).is_dir():
+                rel = f"{home}/{rel}"  # a Location written bare, the folder under the projects home
+                folder = root / home / rel.split("/", 1)[1]
+            files = None if not folder.is_dir() else sorted(
+                q for q in folder.rglob("*") if q.is_file() and not any(part.startswith(".") for part in q.relative_to(folder).parts))
+        except (OSError, UnicodeError):
+            if not recent:
+                raise
+            entries.append((None, _project_line(name, rel, unread, None), None, name, rel))
+            continue
         head = f"## {name} — creations/{rel}/"
-        if not folder.is_dir():
+        page_said, touched = "no folder yet", None
+        if files is None:
             body = (f"(no folder yet — make_folder \u201c{rel}\u201d, then write_creation "
                     f"\u201c{rel}/README.md\u201d: where the project stands)")
         else:
-            files = sorted(q for q in folder.rglob("*") if q.is_file() and not any(part.startswith(".") for part in q.relative_to(folder).parts))
-            readme = next((q for q in files if q.name.lower() == "readme.md"), None)
+            readme = next((q for q in files if q.name.lower() == "readme.md" and (not recent or q.parent == folder)), None)
             others = [q.relative_to(folder).as_posix() for q in files if q is not readme]
             clips = [o for o in others if o.startswith("sources/")]
             rest = [o for o in others if not o.startswith("sources/")]
+            if recent:
+                page_said = f"its page: {rel}/README.md" if readme else "no README.md yet"
+                touched = _newest_ns(files, folder, now)
             if readme:
-                page = readme.read_text(encoding="utf-8", errors="replace").strip()
+                try:
+                    page = readme.read_text(encoding="utf-8", errors="replace").strip()
+                except (OSError, UnicodeError):
+                    if not recent:
+                        raise
+                    entries.append((None, _project_line(name, rel, unread, None), touched, name, rel))
+                    continue
                 if len(page) > page_cap:
                     page = page[:page_cap].rstrip() + f"\n(\u2026the page goes on \u2014 read_creation \u201c{rel}/README.md\u201d for all of it)"
                 body = page
             else:
                 body = (f"(no README.md yet \u2014 write_creation \u201c{rel}/README.md\u201d is the page where the "
                         "project stands: what you know, what is still open, the next step, the parts so far. "
-                        "It rides here while the project is Active, so a wake begins where the last one left off)")
+                        + ("It rides here whole while the project is among the ones you touched most recently)" if recent else
+                           "It rides here while the project is Active, so a wake begins where the last one left off)"))
             tail = []
             if rest:
                 tail.append("files: " + ", ".join(rest[:12]) + (f" (+{len(rest) - 12})" if len(rest) > 12 else ""))
@@ -239,10 +317,15 @@ def project_pages() -> str:
             if tail:
                 body += "\n(" + "; ".join(tail) + ")"
         block = f"{head}\n{body}"
+        if recent:
+            entries.append((block, _project_line(name, rel, page_said, touched), touched, name, rel))
+            continue
         if used + len(block) + 2 > cap:
             break
         out.append(block)
         used += len(block) + 2
+    if recent:
+        return _recent_pages(entries, recent, cap, plan)
     return "\n\n".join(out)
 
 
@@ -1579,10 +1662,16 @@ def system_prompt(context_hint: str, mode: str, warm: bool = False) -> str:
     sent = (("=== WHAT YOU HAVE SENT THEM LATELY — your letters from your mailbox, carried to their "
              "phone by the bridge; they may answer any of them ===\n" + letters + "\n\n") if letters else "")
     standing = project_pages()
-    standing = (("=== YOUR PROJECTS, WHERE THEY STAND \u2014 for each Active project with a Location, the "
-                 "README.md of its folder: the page you keep of what is known, what is open, and the next "
-                 "step; a wake begins from here, does one real step, and updates the page. clip_web keeps a "
-                 "page you read in the project's sources/ ===\n" + standing + "\n\n") if standing else "")
+    if standing and projects_page.pages_recent():  # PROJECT_PAGES_RECENT
+        standing = ("=== YOUR PROJECTS, WHERE THEY STAND \u2014 the README.md of the Active projects you touched most "
+                    "recently rides here whole: the page you keep of what is known, what is open, and the next step. "
+                    "Your other Active projects are named under them, each with its folder; read_creation opens any of "
+                    "their pages. clip_web keeps a page you read in the project's sources/ ===\n" + standing + "\n\n")
+    else:
+        standing = (("=== YOUR PROJECTS, WHERE THEY STAND \u2014 for each Active project with a Location, the "
+                     "README.md of its folder: the page you keep of what is known, what is open, and the next "
+                     "step; a wake begins from here, does one real step, and updates the page. clip_web keeps a "
+                     "page you read in the project's sources/ ===\n" + standing + "\n\n") if standing else "")
     reading = reading_pages()
     reading = (("=== THE BOOK IN YOUR HANDS \u2014 where you stand in each book you are reading, and your own page "
                 "of notes on it (creations/reading/): a sitting is read_pdf or read_epub, and what it gave you goes "

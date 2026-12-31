@@ -24298,7 +24298,11 @@ check("wake repeat (0.16): every what, a time that is no clock time, workdays no
       and _mv_bad[2].startswith("(your keeper's workdays aren't known here") and "unexpected keyword argument 'every'" in _mv_te
       and _mv_r_off.startswith("you'll be woken") and "repeats" not in _mv_r_off, (_mv_bad, _mv_te, _mv_r_off))
 _mv_wm = [d for d in tools._BUILTIN_DEFINITIONS if d["function"]["name"] == "wake_me"][0]
-_mv_rest = [d for d in tools._BUILTIN_DEFINITIONS if d["function"]["name"] != "wake_me"]
+import subprocess as _mv_sub
+_mv_out = _mv_sub.run([sys.executable, "-B", "-c", "import json, sys; sys.path.insert(0, sys.argv[1])\nimport config\nconfig.PROJECT_PAGES_RECENT = 0\nimport tools\n"
+                       "print('@@' + json.dumps([d for d in tools._BUILTIN_DEFINITIONS if d['function']['name'] != 'wake_me']))", str(Path(config.ROOT) / "engine")],
+                      capture_output=True, text=True, timeout=180).stdout  # the others as made with PROJECT_PAGES_RECENT off: its words are tested on their own, at the end
+_mv_rest = json.loads(_mv_out.rsplit("@@", 1)[1]) if "@@" in _mv_out else []
 _mv_SENT = (" With every= (\"day\", \"workdays\", or weekdays like \"sunday, tuesday\") and a clock time, the wake repeats — "
             "yours to keep or cancel_wake, nothing counted.")
 _mv_wm0 = _mv_json.loads(_mv_json.dumps(_mv_wm))
@@ -28217,7 +28221,7 @@ check("desk (0.16 fix): the note's cleaning is linear — a note of 60,000 blank
 # 10. off or absent — /help, the phone's help, every tool definition (the portfolio tool among them) and the prompt as
 # the parent commit's; on — the same
 _hx_hash_src = ("import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
-                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\n"
+                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\nconfig.PROJECT_PAGES_RECENT = 0\n"
                 "config.WORLD_TRIPS_ON = True\nks = " + repr(_hx_new[:5]) + "\n"
                 "if sys.argv[2] == 'absent':\n    [delattr(config, k) for k in ks if hasattr(config, k)]\n"
                 "else:\n    [setattr(config, k, (sys.argv[2] == 'on') if k != 'PORTFOLIO_EXPORT_DIR' else "
@@ -28391,7 +28395,7 @@ check("world door (0.16): every knob ships off or empty (the door, its address, 
 # off or absent: /help, the tool list and its definitions byte for byte as the parent commit had them (their hashes,
 # with WORLD_TRIPS_ON on); on: one tool more and the door's /help line
 _wd_hash_src = ("import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
-                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\n"
+                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\nconfig.PROJECT_PAGES_RECENT = 0\n"
                 "config.WORLD_TRIPS_ON = True\nif sys.argv[2] != 'absent':\n    config.WORLD_DOOR_ON = sys.argv[2] == 'on'\n"
                 "    config.WORLD_TRIP_NEXT_PART_S = 0\nelse:\n    [delattr(config, k) for k in list(vars(config)) if k.startswith('WORLD_DOOR_') or k == 'WORLD_TRIP_NEXT_PART_S']\n"
                 "import tools, telegram\nh = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()\n"
@@ -29411,7 +29415,7 @@ check("words as text (0.16): the pen row trimmed under `text` as under `content`
 # the definitions, /help: off or absent — the parent commit's hashes (with WORLD_TRIPS_ON, as the door's check);
 # on — the two tools declare `text` in `content`'s place, nothing else of any definition changes
 _kw_hash_src = ("import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
-                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\n"
+                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\nconfig.PROJECT_PAGES_RECENT = 0\n"
                 "config.WORLD_TRIPS_ON = True\nif sys.argv[2] == 'absent':\n    [delattr(config, k) for k in ('PIECE_TEXT_ARG', 'TOOL_KEEP_WORDS', 'TOOL_KEEP_WORDS_MIN') if hasattr(config, k)]\n"
                 "else:\n    config.PIECE_TEXT_ARG = sys.argv[2] == 'on'\n    config.TOOL_KEEP_WORDS = sys.argv[2] == 'on'\n"
                 "import tools, telegram\nh = lambda x: hashlib.sha1(json.dumps(x, sort_keys=True, ensure_ascii=False).encode('utf-8')).hexdigest()\n"
@@ -30107,7 +30111,7 @@ check("practice (0.16): with the log, the look-back and the activities on, the f
 # 8. off or absent: /help, the phone's help and every tool definition hash as the parent commit's; on: one tool and one
 # help line more, nothing else changed
 _pr_hash_src = ("import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
-                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\n"
+                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\nconfig.PROJECT_PAGES_RECENT = 0\n"
                 "config.WORLD_TRIPS_ON = True\nks = ('PRACTICE_ON', 'PRACTICE_LOOK', 'BODY_ACTIVITIES')\n"
                 "if sys.argv[2] == 'absent':\n    [delattr(config, k) for k in ks if hasattr(config, k)]\n"
                 "else:\n    [setattr(config, k, sys.argv[2] == 'on') for k in ks]\n"
@@ -30861,7 +30865,7 @@ check("loop rails (0.16): the three rails off — held calls ride whole and the 
 # off or absent: /help, the phone's help, the Discord help and every tool definition as the parent commit's; /stop on:
 # one line more in the Telegram help, nothing else
 _lr_hash_src = ("import sys, json, tempfile, hashlib\nsys.path.insert(0, sys.argv[1])\nsys.dont_write_bytecode = True\n"
-                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\n"
+                "import config\nfrom pathlib import Path\nconfig.MEMORY_DIR = Path(tempfile.mkdtemp())\nconfig.OFFLINE = True\nconfig.PROJECT_PAGES_RECENT = 0\n"
                 "ks = " + repr(_LR_KNOBS) + "\n"
                 "if sys.argv[2] == 'absent':\n    [delattr(config, k) for k in ks if hasattr(config, k)]\n"
                 "else:\n    [setattr(config, k, (sys.argv[2] == 'on') if k != 'HELD_CALLS_END_TURN' else (2 if sys.argv[2] == 'on' else 0)) for k in ks]\n"
@@ -46601,6 +46605,373 @@ check("config (0.16): GREETING_FAIR and BOOK_HEADINGS ship on, each on one tab o
       all(f"\n{k} = True\n" in _gb_cfg and len([t for t, ks in panel.TABS.items() if k in ks]) == 1 and panel._HELP.get(k) and f"`{k}`" in _gb_log and f"`{k}`" in _gb_doc
           for k in ("GREETING_FAIR", "BOOK_HEADINGS")))
 # ---------------------------------------------------------------- end of the greeting's and the bookmark's checks ----
+
+# ---------------------------------------------------------------- the project pages in the prompt (0.16) ----
+# PROJECT_PAGES_RECENT, over the study section's stand-ins: a house folder and a clock of its own. Every project here is invented,
+# every file's time is set, and a day is said by the section's clock.
+def _wp_at(y, mo, d, h=12, mi=0):
+    return int(_st_dt.datetime(y, mo, d, h, mi).timestamp())
+
+
+# (name, its Location as the page writes it, its folder under creations/, last touched, as a line says it)
+_WP = [("Lamp Atlas", "projects/lamps/", "projects/lamps", _wp_at(2031, 5, 10), "May 10"),
+       ("Paper Boats", "boats/", "projects/boats", _wp_at(2031, 5, 23), "May 23"),  # bare, under the projects home
+       ("Seed Drawer", "seeds/", "seeds", _wp_at(2031, 2, 8), "Feb 8"),  # outside the projects home
+       ("Tin Whistle", "projects/whistle/", "projects/whistle", _wp_at(2031, 5, 21), "May 21"),
+       ("Salt Road", "projects/salt/", "projects/salt", _wp_at(2031, 3, 1), "Mar 1"),
+       ("Kite Museum", "projects/kites/", "projects/kites", _wp_at(2031, 1, 30), "Jan 30"),
+       ("Quiet Loom", "projects/loom/", "projects/loom", _wp_at(2031, 5, 24, 9), "May 24")]
+_WP_THREE = ("Paper Boats", "Tin Whistle", "Quiet Loom")
+_WP_NOW = _wp_at(2031, 5, 24, 18)
+_WP_OLD_NOTE = ("(one line a project: what it is, when it is done, where it lives. Everything else about a project lives in its README.md, "
+                "which rides in my prompt while the project is Active.)")
+_WP_NEW_NOTE = ("(one line a project: what it is, when it is done, where it lives. Everything else about a project lives in its README.md, "
+                "which rides in my prompt whole while the project is among the ones I touched most recently.)")
+_WP_OLD_HEAD = ("=== YOUR PROJECTS, WHERE THEY STAND — for each Active project with a Location, the README.md of its folder: the page you keep of what "
+                "is known, what is open, and the next step; a wake begins from here, does one real step, and updates the page. clip_web keeps a page "
+                "you read in the project's sources/ ===\n")
+_WP_NEW_HEAD = ("=== YOUR PROJECTS, WHERE THEY STAND — the README.md of the Active projects you touched most recently rides here whole: the page you "
+                "keep of what is known, what is open, and the next step. Your other Active projects are named under them, each with its folder; "
+                "read_creation opens any of their pages. clip_web keeps a page you read in the project's sources/ ===\n")
+_WP_HINT = ("(no README.md yet — write_creation “projects/salt/README.md” is the page where the project stands: what you know, what is still open, "
+            "the next step, the parts so far. ")
+_WP_RIDES = "rides in your prompt whole while the project is among the Active ones you touched most recently, and is named there in one line otherwise"
+
+
+def _wp_readme(name):
+    return f"# {name}\n\nWhat is known of {name}. Next: go on."
+
+
+def _wp_whole(name, extra="", body=None):
+    return f"## {name} — creations/{next(r[2] for r in _WP if r[0] == name)}/\n{body or _wp_readme(name)}{extra}"
+
+
+def _wp_line(name, day=None):
+    r = next(r for r in _WP if r[0] == name)
+    return f"- {name} — creations/{r[2]}/ (its page: {r[2]}/README.md, last touched {day or r[4]})"
+
+
+def _wp_said(whole=_WP_THREE, blocks=None, lines=None, rows=None):
+    """The section as it should be: these whole, the rest a line each, both in the page's order; blocks / lines: one said otherwise."""
+    names = [r[0] for r in rows or _WP]
+    out = [(blocks or {}).get(n) or _wp_whole(n) for n in names if n in whole]
+    rest = [(lines or {}).get(n) or _wp_line(n) for n in names if n not in whole]
+    return "\n\n".join(out + (["\n".join(rest)] if rest else []))
+
+
+def _wp_put(rel, text, when):
+    p = config.CREATIONS_DIR / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(text.encode("utf-8"))
+    _st_os.utime(p, (when, when))
+
+
+@_st_cl.contextmanager
+def _wp_house(files=None, rows=None, without=(), dirs=(), touched=None, today=None, **knobs):
+    """The projects in a house of its own. files: {path: (text, time)} beside or over the READMEs; without: whose README is not
+    there; touched: {name: another time for its README}."""
+    rows = rows or _WP
+    knobs = {"STUDY_ON": False, "OFFLINE": True, "PROJECT_PAGES_RECENT": 3, "PROJECT_PAGES_IN_PROMPT": True, "PROJECT_PAGE_CHARS": 12000,
+             "PROJECTS_CHARS_IN_PROMPT": 30000, "PROJECTS_HOME": "projects", "PAGE_WARN_AT": 0.8, "KEPT_PAGES": (), **knobs}
+    with _st_house(**knobs) as (tmp, _c):
+        if today:
+            _st_at(*today)
+        config.PROJECTS_FILE.write_bytes(("# My projects\n\n## Active\n\n" + "\n".join(f"- **{r[0]}** — a thing. Done when: it is. (Location: {r[1]})" for r in rows)
+                                          + "\n- **Loose Thread** — a project with no place.\n\n## Completed or set aside\n\n- **Old Gate** — over. (Location: projects/gate/)\n").encode("utf-8"))
+        _wp_put("projects/gate/README.md", "# Old Gate\n", _wp_at(2031, 5, 24, 19))
+        for name, _loc, folder, when, _day in rows:
+            if name not in without:
+                _wp_put(f"{folder}/README.md", _wp_readme(name) + "\n", (touched or {}).get(name, when))
+        for d in dirs:
+            (config.CREATIONS_DIR / d).mkdir(parents=True, exist_ok=True)
+        for rel, (text, when) in (files or {}).items():
+            _wp_put(rel, text, when)
+        yield tmp
+
+
+def _wp_section(**k):
+    with _wp_house(**k):
+        return assemble.project_pages()
+
+
+@_st_cl.contextmanager
+def _wp_hurt(method, rel, error):
+    """One path of the house that can't be read, walked or looked at."""
+    real, target = getattr(Path, method), config.CREATIONS_DIR / rel
+
+    def bad(self, *a, **k):
+        if self == target:
+            raise error
+        return real(self, *a, **k)
+    setattr(Path, method, bad)
+    try:
+        yield
+    finally:
+        setattr(Path, method, real)
+
+
+def _wp_tried(fn):
+    try:
+        return fn()
+    except Exception as e:  # noqa: BLE001 — what the knob off does with a fault is compared too
+        return f"RAISED {type(e).__name__}"
+
+
+def _wp_prompts():
+    out = {f"{m} {w}": _wp_tried(lambda: assemble.system_prompt("the river", mode=m, warm=w))
+           for m in ("chat", "telegram", "auto", "reverie", "afterglow", "pause", "condense") for w in (False, True)}
+    out["night"] = _wp_tried(_st_cons.night_prompt)
+    return out
+
+
+def _wp_row(start):
+    return [x for x in _wp_watch.report().splitlines() if x.startswith(f"· {start}")]
+
+
+import pagewatch as _wp_watch, projects_page as _wp_page
+_wp_none = lambda n, said: {n: f"- {n} — creations/{next(r[2] for r in _WP if r[0] == n)}/ ({said})"}
+
+# which ride whole, and how the others are said
+_wp_got = {
+    "seven": (_wp_section(), _wp_said()),
+    "a touch brings one in and puts one out": (_wp_section(files={"projects/kites/notes.md": ("a note", _WP_NOW)}),
+        _wp_said(("Paper Boats", "Kite Museum", "Quiet Loom"), {"Kite Museum": _wp_whole("Kite Museum", "\n(files: notes.md)")})),
+    "a clipped page is a touch": (_wp_section(files={"projects/kites/sources/wind.md": ("a page", _WP_NOW)}),
+        _wp_said(("Paper Boats", "Kite Museum", "Quiet Loom"), {"Kite Museum": _wp_whole("Kite Museum", "\n(sources/: 1 clipped page (search_creations finds them))")})),
+    "a file deep down is a touch": (_wp_section(files={"projects/kites/a/b/c.txt": ("deep", _WP_NOW)}),
+        _wp_said(("Paper Boats", "Kite Museum", "Quiet Loom"), {"Kite Museum": _wp_whole("Kite Museum", "\n(files: a/b/c.txt)")})),
+    "a dot-file is none": (_wp_section(files={"projects/kites/.cache": ("x", _WP_NOW), "projects/salt/.git/HEAD": ("x", _WP_NOW)}), _wp_said()),
+    "what Python leaves is none": (_wp_section(files={"projects/kites/__pycache__/a.cpython-313.pyc": ("x", _WP_NOW), "projects/kites/__pycache__/note": ("x", _WP_NOW),
+        "projects/salt/b.PYC": ("x", _WP_NOW), "projects/boats/c.pyc": ("x", _WP_NOW)}), _wp_said(blocks={"Paper Boats": _wp_whole("Paper Boats", "\n(files: c.pyc)")})),
+    "ties: the first of the page": (_wp_section(touched={r[0]: _wp_at(2031, 5, 20) for r in _WP}),
+        _wp_said([r[0] for r in _WP[:3]], lines={r[0]: _wp_line(r[0], "May 20") for r in _WP})),
+    "two tied for the last place": (_wp_section(touched={"Lamp Atlas": _wp_at(2031, 5, 21)}), _wp_said(("Lamp Atlas", "Paper Boats", "Quiet Loom"))),
+    "fewer than three": (_wp_section(rows=_WP[:2]), _wp_said(rows=_WP[:2], whole=("Lamp Atlas", "Paper Boats"))),
+    "one": (_wp_section(PROJECT_PAGES_RECENT=1), _wp_said(("Quiet Loom",))),
+    "as many as there are": (_wp_section(PROJECT_PAGES_RECENT=7), _wp_said([r[0] for r in _WP])),
+    "another year": (_wp_section(touched={"Seed Drawer": _wp_at(2029, 9, 8)}), _wp_said(lines={"Seed Drawer": _wp_line("Seed Drawer", "Sep 8, 2029")})),
+    "the year turned": (_wp_section(today=(2032, 1, 1, 0, 5)), _wp_said(lines={r[0]: _wp_line(r[0], r[4] + ", 2031") for r in _WP})),
+    "just past midnight": (_wp_section(touched={"Seed Drawer": _wp_at(2031, 2, 9, 0, 30)}), _wp_said(lines={"Seed Drawer": _wp_line("Seed Drawer", "Feb 9")})),
+    "a time ahead counts as now": (_wp_section(rows=_WP[4:6], PROJECT_PAGES_RECENT=1, files={"projects/salt/a.md": ("a", _wp_at(2033, 1, 1)), "projects/kites/a.md": ("a", _wp_at(2035, 1, 1))}),
+        _wp_said(("Salt Road",), {"Salt Road": _wp_whole("Salt Road", "\n(files: a.md)")}, {"Kite Museum": _wp_line("Kite Museum", "May 24")}, rows=_WP[4:6])),
+    "no folder": (_wp_section(without=("Salt Road",)), _wp_said(lines=_wp_none("Salt Road", "no folder yet"))),
+    "an empty folder": (_wp_section(without=("Salt Road",), dirs=("projects/salt",)), _wp_said(lines=_wp_none("Salt Road", "no README.md yet"))),
+    "only a dot-file": (_wp_section(without=("Salt Road",), files={"projects/salt/.keep": ("", _WP_NOW)}), _wp_said(lines=_wp_none("Salt Road", "no README.md yet"))),
+    "no README, a line": (_wp_section(without=("Salt Road",), files={"projects/salt/plan.txt": ("p", _wp_at(2031, 3, 1))}),
+        _wp_said(lines=_wp_none("Salt Road", "no README.md yet, last touched Mar 1"))),
+    "no README, whole": (_wp_section(without=("Salt Road",), files={"projects/salt/plan.txt": ("p", _WP_NOW)}), _wp_said(("Paper Boats", "Salt Road", "Quiet Loom"),
+        {"Salt Road": _wp_whole("Salt Road", "\n(files: plan.txt)", _WP_HINT + "It rides here whole while the project is among the ones you touched most recently)")})),
+    "a README deeper down is a file": (_wp_section(without=("Salt Road",), files={"projects/salt/docs/README.md": ("# Deep", _wp_at(2031, 3, 1))}),
+        _wp_said(lines=_wp_none("Salt Road", "no README.md yet, last touched Mar 1"))),
+    "a README deeper down, beside the page": (_wp_section(without=("Salt Road",), files={"projects/salt/A/README.md": ("# Deep", _WP_NOW), "projects/salt/ReadMe.md": ("# Root", _wp_at(2031, 3, 1))}),
+        _wp_said(("Paper Boats", "Salt Road", "Quiet Loom"), {"Salt Road": _wp_whole("Salt Road", "\n(files: A/README.md)", "# Root")})),
+    "never touched, fewer than three": (_wp_section(rows=_WP[3:5], without=("Salt Road",)), _wp_said(rows=_WP[3:5], whole=("Tin Whistle", "Salt Road"), blocks={
+        "Salt Road": _wp_whole("Salt Road", body="(no folder yet — make_folder “projects/salt”, then write_creation “projects/salt/README.md”: where the project stands)")})),
+    "a long page": (_wp_section(files={"projects/boats/README.md": ("y" * 5000, _wp_at(2031, 5, 23))}, PROJECT_PAGE_CHARS=4000),
+        _wp_said(blocks={"Paper Boats": _wp_whole("Paper Boats", body="y" * 4000 + "\n(…the page goes on — read_creation “projects/boats/README.md” for all of it)")}))}
+if hasattr(time, "tzset"):  # the day is the house's own, not UTC's: two hours east, half past midnight
+    _wp_tz = _st_os.environ.get("TZ")
+    try:
+        _st_os.environ["TZ"] = "HOUSE-2"
+        time.tzset()
+        _wp_got["just past midnight, east"] = (_wp_section(touched={"Seed Drawer": _wp_at(2031, 2, 9, 0, 30)}), _wp_said(lines={"Seed Drawer": _wp_line("Seed Drawer", "Feb 9")}))
+    finally:
+        _st_os.environ.pop("TZ", None) if _wp_tz is None else _st_os.environ.update(TZ=_wp_tz)
+        time.tzset()
+_wp_red = {k: v for k, v in _wp_got.items() if v[0] != v[1]}
+check("projects (0.16): PROJECT_PAGES_RECENT — the three touched most recently ride whole in the page's order, every other Active project is one line under them: its "
+      "folder, its page, the day it was last touched (the year when it is another); a touch is any file's in the folder, sources/ and deeper too, never a dot-file "
+      "or what Python leaves, and a time ahead of the clock is now; ties go to the first; no README, no folder, a README deeper down and a cut page each said to the letter",
+      not _wp_red, _wp_red)
+
+# the ceiling
+_wp_big = {f"{r[2]}/README.md": (c * n, r[3]) for r, c, n in ((_WP[1], "b", 3000), (_WP[3], "w", 2500), (_WP[6], "l", 3000))}
+_wp_bodies = {"Paper Boats": _wp_whole("Paper Boats", body="b" * 3000), "Tin Whistle": _wp_whole("Tin Whistle", body="w" * 2500), "Quiet Loom": _wp_whole("Quiet Loom", body="l" * 3000)}
+_wp_fits = _wp_said(blocks=_wp_bodies)
+_wp_falls = _wp_said(("Paper Boats", "Quiet Loom"), _wp_bodies)
+_wp_room = {
+    "exactly enough": (_wp_section(files=_wp_big, PROJECTS_CHARS_IN_PROMPT=len(_wp_fits)), _wp_fits),
+    "one character short": (_wp_section(files=_wp_big, PROJECTS_CHARS_IN_PROMPT=len(_wp_fits) - 1), _wp_falls),
+    "the newest too long, the other two still whole": (_wp_section(files={"projects/loom/README.md": ("l" * 5000, _WP[6][3])}, PROJECTS_CHARS_IN_PROMPT=3000), _wp_said(("Paper Boats", "Tin Whistle"))),
+    "room for no page": (_wp_section(PROJECTS_CHARS_IN_PROMPT=100), _wp_said(()))}
+_wp_drop = _wp_section(files={f"{r[2]}/README.md": (r[0][0] * 1000, r[3]) for r in _WP}, PROJECTS_CHARS_IN_PROMPT=4000, PROJECT_PAGES_RECENT=0)
+check("projects (0.16): nothing drops out under PROJECTS_CHARS_IN_PROMPT — the section is measured as it rides, lines and all; a page that doesn't fit is its line, no older one "
+      "takes its place, and the lines ride whatever the ceiling (the knob off: every project after the first that doesn't fit is gone without a word, as before)",
+      all(a == b for a, b in _wp_room.values()) and [r[0] for r in _WP if r[0] in _wp_drop] == [r[0] for r in _WP[:3]], {k: v for k, v in _wp_room.items() if v[0] != v[1]} or _wp_drop[-200:])
+
+# steady, and only read
+with _wp_house(files={"projects/kites/b.md": ("b", _wp_at(2031, 1, 30)), "projects/boats/z.md": ("z", _wp_at(2031, 5, 23)), "projects/boats/a.md": ("a", _wp_at(2031, 5, 23))}) as _wp_tmp:
+    _wp_all = lambda: {str(p): (p.read_bytes(), p.stat().st_mtime_ns) for p in [config.PROJECTS_FILE, *config.CREATIONS_DIR.rglob("*")] if p.is_file()}
+    _wp_was, _wp_first, _wp_walk = _wp_all(), assemble.project_pages(), Path.rglob
+    Path.rglob = lambda self, *a, **k: reversed(sorted(_wp_walk(self, *a, **k)))
+    try:
+        _st_at(2031, 5, 24, 23, 59)
+        _wp_then = assemble.project_pages()
+    finally:
+        Path.rglob = _wp_walk
+    _wp_prompts(), _wp_watch.report(), _wp_watch.due()
+    _wp_still = _wp_all() == _wp_was
+check("projects (0.16): the section is the same later in the day and whatever order the disk lists the files in; the prompts and the size watch only read the friend's pages",
+      _wp_first == _wp_then and "(files: a.md, z.md)" in _wp_first and _wp_still, (_wp_first, _wp_then))
+
+# the prompts
+with _wp_house():
+    _wp_on, _wp_sec = _wp_prompts(), assemble.project_pages()
+with _wp_house(PROJECT_PAGES_RECENT=0):
+    _wp_off, _wp_osec = _wp_prompts(), assemble.project_pages()
+with _wp_house(PROJECT_PAGES_IN_PROMPT=False):
+    _wp_no = _wp_prompts()
+check("projects (0.16): the header in every mode's prompt and the night's, warm and plain, to the letter — the pages touched most recently ride whole, the others are named; the rest of "
+      "the prompt is the same as with the knob off, whose header is the one of before; no section, no header",
+      len(_wp_on) == 15 and all(p.count(_WP_NEW_HEAD + _wp_sec + "\n\n") == 1 and "does one real step" not in p for p in _wp_on.values())
+      and all(p.count(_WP_OLD_HEAD + _wp_osec + "\n\n") == 1 and _wp_on[k].replace(_WP_NEW_HEAD + _wp_sec, "@@") == p.replace(_WP_OLD_HEAD + _wp_osec, "@@") for k, p in _wp_off.items())
+      and _wp_osec == "\n\n".join(_wp_whole(r[0]) for r in _WP) and not any("WHERE THEY STAND" in p for p in _wp_no.values()), _wp_on["auto False"][-6000:])
+
+# a page that can't be read
+_wp_locked = lambda n: {n: f"- {n} — creations/{next(r[2] for r in _WP if r[0] == n)}/ (its page could not be read just now)"}
+_wp_faults = {}
+for _wp_n, _wp_how in {"locked, a line": ("read_text", "seeds/README.md", PermissionError(13, "locked")), "locked, a recent one": ("read_text", "projects/boats/README.md", PermissionError(13, "locked")),
+                       "a name it can't hold": ("read_text", "seeds/README.md", UnicodeEncodeError("utf-8", "x", 0, 1, "surrogates")),
+                       "the walk falls": ("rglob", "seeds", OSError(5, "the walk fell")), "a look falls": ("is_file", "seeds/README.md", OSError(5, "no look"))}.items():
+    for _wp_k in (3, 0):
+        with _wp_house(PROJECT_PAGES_RECENT=_wp_k), _wp_hurt(*_wp_how):
+            _wp_faults[_wp_n, _wp_k] = (_wp_tried(assemble.project_pages), _wp_tried(lambda: assemble.system_prompt("x", mode="auto")), len(_wp_row("README ")), len(_wp_row("the project pages that ride, together: ")),
+                                        _wp_watch.warnings())
+_wp_fault_red = [k for (k, on), v in _wp_faults.items() if on and not (
+    v[0] == (_wp_said(("Tin Whistle", "Quiet Loom"), lines=_wp_locked("Paper Boats")) if k == "locked, a recent one" else _wp_said(lines=_wp_locked("Seed Drawer")))
+    and _WP_NEW_HEAD + v[0] in v[1] and v[2] >= 6 and v[3] == 1 and v[4] == [])]
+check("projects (0.16): a page that can't be read, a folder that can't be walked: its line says so and the prompt is built; a locked page keeps its place among the three, so no older one "
+      "moves in for a moment; the size watch keeps its other rows (the knob off: the fault goes up, as before)",
+      not _wp_fault_red and all(v[0].startswith("RAISED ") and v[1].startswith("RAISED ") for (_k, on), v in _wp_faults.items() if not on), (_wp_fault_red, _wp_faults))
+with _wp_house(files={"projects/kites/new.md": ("n", _WP_NOW), "projects/kites/old.md": ("n", _wp_at(2031, 2, 2))}):
+    _wp_real = assemble._newest_ns
+
+    def _wp_gone(files, *a):  # a file deleted between the listing and the look at its time
+        files = list(files)
+        for _q in files:
+            if _q.name == "new.md":
+                _q.unlink()
+        return _wp_real(files, *a)
+    assemble._newest_ns = _wp_gone
+    try:
+        _wp_left = _wp_tried(assemble.project_pages)
+    finally:
+        assemble._newest_ns = _wp_real
+check("projects (0.16): a file gone between the listing and the look at its time is passed over", _wp_left == _wp_said(lines={"Kite Museum": _wp_line("Kite Museum", "Feb 2")}), _wp_left)
+
+# the knob
+_wp_vals = []
+with _st_house(STUDY_ON=False):
+    for _wp_v in ("2.5", "abc", float("inf"), float("nan"), -1, 0.5, [3], "", None, 0, False, " 2 ", 2.5, 4):
+        config.PROJECT_PAGES_RECENT = _wp_v
+        _wp_vals.append(_wp_tried(_wp_page.pages_recent))
+    config.PROJECT_PAGES_RECENT = 3
+check("projects (0.16): a PROJECT_PAGES_RECENT that can't be read or is below 1 is off, and never a fault", _wp_vals == [0] * 11 + [2, 2, 4], _wp_vals)
+
+# the size watch
+_WP_ROW, _WP_WAS = "the project pages that ride, together", "all project READMEs together"
+with _wp_house(files={"seeds/README.md": ("s" * 13000, _WP[2][3])}):
+    _wp_w, _wp_rows, _wp_tot, _wp_len = _wp_watch.warnings(), _wp_row("README "), _wp_row("the project pages") + _wp_row(_WP_WAS), len(assemble.project_pages())
+_wp_n = len(_wp_readme("Lamp Atlas"))
+check("projects (0.16): the size watch — what the section carries is one row under its own name; a page that rides as a line says so and warns of nothing, however long, also under a bare Location",
+      _wp_tot == [f"· {_WP_ROW}: {_wp_len:,} — whole ({100 * _wp_len // 30000}% of 30,000)"] and _wp_w == [] and len(_wp_rows) == 7
+      and _wp_rows[0] == f"· README lamps: {_wp_n} — rides as one line ({_wp_n} characters; whole it would be 0% of 12,000)"
+      and _wp_rows[1] == f"· README boats: {len(_wp_readme('Paper Boats'))} — whole (0% of 12,000)"
+      and _wp_rows[2] == "· README seeds: 13,000 — rides as one line (13,000 characters; whole it would be 108% of 12,000)"
+      and ["rides as one line" in x for x in _wp_rows] == [r[0] not in _WP_THREE for r in _WP], (_wp_w, _wp_rows, _wp_tot))
+with _wp_house(PROJECT_PAGES_RECENT=1):
+    _wp_bare = _wp_row("README boats")
+_wp_cap = len(_wp_said()) + 10
+with _wp_house(PROJECTS_CHARS_IN_PROMPT=_wp_cap):
+    _wp_near = _wp_watch.warnings(), _wp_watch.due(), _wp_watch.due()
+_wp_near_line = f"📄 {_WP_ROW} is at {_wp_cap - 10:,} of {_wp_cap:,} ({100 * (_wp_cap - 10) // _wp_cap}%) — PROJECTS_CHARS_IN_PROMPT before it's cut."
+with _wp_house(files=_wp_big, PROJECTS_CHARS_IN_PROMPT=len(_wp_fits) - 1):
+    _wp_fell = _wp_watch.warnings(), _wp_watch.due(), _wp_watch.due(), _wp_row(_WP_ROW)
+    _wp_put("projects/boats/README.md", "b" * 9000, _WP[1][3])  # the same day, another page outgrows the room
+    _wp_put("projects/whistle/README.md", "w", _WP[3][3])
+    _wp_again = _wp_watch.due(), _wp_watch.due()
+_wp_fell_line = (f"⚠️ a project page fell to one line (Tin Whistle): the pages that ride would be {len(_wp_fits):,} characters — only {len(_wp_fits) - 1:,} ride. "
+                 "Raise PROJECTS_CHARS_IN_PROMPT, or ask for the pages to be tightened.")
+with _wp_house(PROJECTS_CHARS_IN_PROMPT=300):
+    _wp_three = _wp_watch.warnings()
+check("projects (0.16): the size watch says when the section nears its ceiling and when a page fell to its line, by name, with what the pages would come to, once a day — and again when another falls",
+      "rides as one line" in _wp_bare[0] and _wp_near == ([(_WP_ROW, "near", _wp_near_line)], [_wp_near_line], [])
+      and _wp_fell == ([(_WP_ROW, "fell: Tin Whistle", _wp_fell_line)], [_wp_fell_line], [],
+                       [f"· {_WP_ROW}: {len(_wp_falls):,} — a project page fell to one line (Tin Whistle) — with it whole, {len(_wp_fits):,} of {len(_wp_fits) - 1:,} (PROJECTS_CHARS_IN_PROMPT)"])
+      and len(_wp_again[0]) == 1 and "fell to one line (Paper Boats)" in _wp_again[0][0] and _wp_again[1] == []
+      and [w[2] for w in _wp_three] == [f"⚠️ 3 project pages fell to one line each (Paper Boats, Tin Whistle, Quiet Loom): the pages that ride would be {len(_wp_said()):,} characters — only 300 ride. "
+                                        "Raise PROJECTS_CHARS_IN_PROMPT, or ask for the pages to be tightened."], (_wp_bare, _wp_near, _wp_fell, _wp_again, _wp_three))
+
+
+# the friend's project tools
+def _wp_acts(knob, note):
+    """The three tools over a page with this line under its title: their answers, the page after each, the old README untouched."""
+    with _wp_house(PROJECT_PAGES_RECENT=knob):
+        config.PROJECTS_FILE.write_bytes((f"# My projects\n\n{note}## Active\n\n- **Alive** — a. (Location: projects/alive/)\n- **Also** — b.\n\n## Completed or set aside\n\n"
+                                          "- **Bygone** — c. (Location: projects/gate/) · finished on 2031-04-01\n- **Older** — d. · finished on 2031-02-01\n").encode("utf-8"))
+        old = (config.CREATIONS_DIR / "projects/gate/README.md").stat().st_mtime_ns
+        out = []
+        for act in (lambda: tools.start_project("Glass Bell", "bell", "a new thing", "it is"), lambda: tools.finish_project("Also", "rested"),
+                    lambda: tools.set_aside_project("Alive"), lambda: tools.reopen_project("Bygone")):
+            out += [act(), config.PROJECTS_FILE.read_text(encoding="utf-8")]
+        return out + [(config.CREATIONS_DIR / "projects/gate/README.md").stat().st_mtime_ns == old]
+
+
+_wp_t = {n: (_wp_acts(3, t), _wp_acts(0, t)) for n, t in (("the engine's", _WP_OLD_NOTE + "\n\n"), ("their own", "(my list. mine.)\n\n"), ("none", ""))}
+check("projects (0.16): start_project and reopen_project say when the page rides — whole while it is among the most recently touched, else one line; reopening touches no file",
+      all(on[0] == off[0].replace("It rides in every prompt while the project is Active; ", f"It {_WP_RIDES}; ") != off[0] and on[1] == off[1] and on[2] == off[2] and on[4] == off[4] and on[8] and off[8]
+          and on[6] == "“Bygone” is among your Active projects again: its page rides whole once you touch it, and is named in one line until then"
+          and off[6] == "“Bygone” is Active again — its README rides in your prompt from the next door" for on, off in _wp_t.values()), _wp_t)
+check("projects (0.16): the line under the title of the friend's page stays through finish, set-aside and reopen; a page with none is given the engine's, which says what is true "
+      "(the knob off: the engine's line every time, as before)",
+      all(on[i].count(want) == 1 and on[i] == off[i].replace(_WP_OLD_NOTE, want) and off[i].count(_WP_OLD_NOTE) == 1
+          for n, want in (("the engine's", _WP_OLD_NOTE), ("their own", "(my list. mine.)"), ("none", _WP_NEW_NOTE)) for on, off in (_wp_t[n],) for i in (3, 5, 7)), _wp_t)
+
+
+def _wp_defs(line):
+    """The tool definitions as an engine starting with this knob makes them (they are made when tools.py is read)."""
+    p = _st_sp.run([sys.executable, "-B", "-c", "import json, sys; sys.path.insert(0, sys.argv[1])\nfrom pathlib import Path\nPath.mkdir = lambda *a, **k: None\nimport config\n" + line
+                    + "\nimport tools; print('@@' + json.dumps({d['function']['name']: d for d in tools.DEFINITIONS}))", str(Path(config.__file__).parent)],
+                   capture_output=True, text=True, encoding="utf-8", errors="replace")
+    return _st_json.loads(p.stdout.rsplit("@@", 1)[1]) if "@@" in p.stdout else {"fell": p.stderr[-1500:]}
+
+
+_wp_d3, _wp_d0, _wp_da = _wp_defs("config.PROJECT_PAGES_RECENT = 3"), _wp_defs("config.PROJECT_PAGES_RECENT = float('inf')"), _wp_defs("del config.PROJECT_PAGES_RECENT")
+_wp_desc = lambda d, n: d.get(n, {}).get("function", {}).get("description", "")
+check("projects (0.16): the descriptions of start_project and reopen_project say the same, and no other definition changes; the knob off, absent or unreadable: every definition as before",
+      _wp_d0 == _wp_da and len(_wp_da) > 20 and list(_wp_d3) == list(_wp_da) and sorted(k for k in _wp_d3 if _wp_d3[k] != _wp_da[k]) == ["reopen_project", "start_project"]
+      and "the next step — and it rides in every prompt while the project is Active. A project with no end written into it" in _wp_desc(_wp_da, "start_project")
+      and _wp_desc(_wp_d3, "start_project") == _wp_desc(_wp_da, "start_project").replace("rides in every prompt while the project is Active", _WP_RIDES)
+      and _wp_desc(_wp_da, "reopen_project") == "Bring a finished or set-aside project back to Active: its README rides in your prompt again."
+      and _wp_desc(_wp_d3, "reopen_project") == "Bring a finished or set-aside project back to Active: its page rides whole in your prompt once you touch it, and is named in one line until then.",
+      (_wp_d0.get("fell"), _wp_da.get("fell"), _wp_d3.get("fell"), _wp_desc(_wp_d3, "start_project"), _wp_desc(_wp_d3, "reopen_project")))
+
+
+# off
+def _wp_as_before(knob):
+    with _wp_house(PROJECT_PAGES_RECENT=knob, without=("Salt Road",), files={"projects/salt/docs/README.md": ("# Deep", _WP_NOW), "seeds/README.md": ("s" * 13000, _WP[2][3])}) as tmp:
+        out = [assemble.project_pages(), _wp_prompts(), _wp_watch.report(), _wp_watch.warnings(), _wp_watch.due(),
+               (config.MEMORY_DIR / "page_warnings.json").read_text(encoding="utf-8")]
+        config.PROJECTS_CHARS_IN_PROMPT = 400
+        return out + [assemble.project_pages(), _wp_watch.report(), _wp_watch.warnings()]
+
+
+_wp_zero = _wp_as_before(0)
+with _wp_house(PROJECT_PAGES_RECENT=0, without=("Salt Road",), dirs=("projects/salt",)):
+    _wp_hint = assemble.project_pages()
+check("projects (0.16): PROJECT_PAGES_RECENT 0, False, absent or unreadable — the same as each other, in the words of before: every page whole in the page's order, the first README found at any depth, the hint, "
+      "the size watch's row for all of them together, its warnings and what it has told",
+      all(_wp_as_before(v) == _wp_zero for v in (False, _ST_MISSING, "two")) and "## Salt Road — creations/projects/salt/\n# Deep" in _wp_zero[0]
+      and _wp_zero[0].startswith(_wp_whole("Lamp Atlas") + "\n\n" + _wp_whole("Paper Boats") + "\n\n## Seed Drawer — creations/seeds/\nsss") and "last touched" not in _wp_zero[0]
+      and _WP_HINT + "It rides here while the project is Active, so a wake begins where the last one left off)" in _wp_hint
+      and f"· {_WP_WAS}: " in _wp_zero[2] and _WP_ROW not in _wp_zero[2] and "rides as one line" not in _wp_zero[2] and [w[:2] for w in _wp_zero[3]] == [("README seeds", "cut")]
+      and [w[:2] for w in _wp_zero[8]] == [("README seeds", "cut"), (_WP_WAS, "cut")] and "Kite Museum" not in _wp_zero[6], (_wp_zero[0][:600], _wp_zero[2:6], _wp_hint))
+_wp_cfg = (Path(config.ROOT) / "engine" / "config.py").read_text(encoding="utf-8")
+check("config (0.16): PROJECT_PAGES_RECENT ships at 3, on one tab of the panel with help, in README and in CHANGELOG's Fixed",
+      "\nPROJECT_PAGES_RECENT = 3\n" in _wp_cfg and len([t for t, ks in panel.TABS.items() if "PROJECT_PAGES_RECENT" in ks]) == 1 and panel._HELP.get("PROJECT_PAGES_RECENT")
+      and all("`PROJECT_PAGES_RECENT`" in x for x in ((Path(config.ROOT) / "CHANGELOG.md").read_text(encoding="utf-8").split("## 0.15", 1)[0].split("### Fixed", 1)[1],
+                                                       (Path(config.ROOT) / "README.md").read_text(encoding="utf-8"))))
+# ---------------------------------------------------------------- end of the project pages' checks ----
 
 failed = [n for n, ok, _ in results if not ok]
 _took = time.time() - _check_clock[0]

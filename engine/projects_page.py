@@ -9,7 +9,8 @@ projects.md is a list, not a project: a title, a line of what the page is, then
     - **Name** — … (Location: projects/<folder>/) · README: … · finished on 2026-01-15: their note
 
 Everything else about a project — vision, tracks, next steps — lives in its README.md, which rides in their prompt while
-the project is Active. start_project adds a line under Active; finish_project / set_aside_project move one to the
+the project is Active (PROJECT_PAGES_RECENT: whole while it is among the ones touched most recently, else named in one
+line). start_project adds a line under Active; finish_project / set_aside_project move one to the
 second list (with the date and their note); reopen_project brings one back. update_projects (whole page or one passage)
 still writes the page, but not a page that loses this shape (PROJECTS_PAGE_SHAPE): it says why, and nothing is
 written. The section name starts with "## Completed" because assemble.project_pages reads Active up to there.
@@ -24,10 +25,21 @@ import config
 TITLE = "# My projects"
 NOTE = ("(one line a project: what it is, when it is done, where it lives. Everything else about a project lives in "
         "its README.md, which rides in my prompt while the project is Active.)")
+NOTE_RECENT = NOTE.replace("rides in my prompt while the project is Active.",  # with PROJECT_PAGES_RECENT on
+                           "rides in my prompt whole while the project is among the ones I touched most recently.")
 ACTIVE = "## Active"
 CLOSED = "## Completed or set aside"
 _ITEM = re.compile(r"^\s*[-*]\s+\*\*(.+?)\*\*")
 _CLOSED_MARK = re.compile(r"\s·\s(?:finished on|set aside on|not yet sorted)\b.*$")
+
+
+def pages_recent() -> int:
+    """PROJECT_PAGES_RECENT: how many project pages ride whole in the prompt; 0 = every one, as before. Anything that
+    isn't a number of 1 or more is off. Never raises: tools.py asks while it is being read."""
+    try:
+        return max(int(getattr(config, "PROJECT_PAGES_RECENT", 0) or 0), 0)
+    except (TypeError, ValueError, OverflowError):
+        return 0
 
 
 def read() -> str:
@@ -80,8 +92,8 @@ def refusal(why: str) -> str:
             "set_aside_project and reopen_project move a project between the lists.)")
 
 
-def render(active: list[str], closed: list[str], title: str = TITLE) -> str:
-    out = [title, "", NOTE, "", ACTIVE, ""]
+def render(active: list[str], closed: list[str], title: str = TITLE, note: str = NOTE) -> str:
+    out = [title, "", note, "", ACTIVE, ""]
     out += active or ["(none right now — start_project begins one)"]
     out += ["", CLOSED, ""]
     out += closed or ["(none yet)"]
@@ -93,6 +105,16 @@ def _title(text: str) -> str:
         if line.startswith("# "):
             return line.strip()
     return TITLE
+
+
+def _note(text: str) -> str:
+    """The page's one line under its title. With PROJECT_PAGES_RECENT on, the line a page already has is the friend's and
+    stays as it is; only a page with none is given the engine's. Off: the engine's every time, as before."""
+    if not pages_recent():
+        return NOTE
+    top = re.split(r"(?mi)^\s*## ", text, maxsplit=1)[0]
+    own = [s for s in (line.strip() for line in top.splitlines()) if s.startswith("(") and s.endswith(")")]
+    return "\n".join(own) or NOTE_RECENT
 
 
 def _find(lines: list[str], name: str) -> list[int]:
@@ -129,7 +151,7 @@ def close(name: str, how: str, note: str = "") -> str:
     line = _CLOSED_MARK.sub("", line)
     line = re.sub(r"\s*Status:\s*Active\.?", "", line)
     closed.insert(0, line + mark)
-    _write(render(active, closed, _title(text)))
+    _write(render(active, closed, _title(text), _note(text)))
     proj = _ITEM.match(line).group(1)
     return (f"“{proj}” is {word} — on the second list of your projects page, dated"
             + (", with your note" if n else "") + ". Its folder and README stay as they are; reopen_project brings it back")
@@ -146,5 +168,8 @@ def reopen(name: str) -> str:
                 else "(more than one project has that name in it — give more of it)")
     line = _CLOSED_MARK.sub("", closed.pop(hits[0]))
     active.append(line)
-    _write(render(active, closed, _title(text)))
+    _write(render(active, closed, _title(text), _note(text)))
+    if pages_recent():  # reopening touches no file, so an old page comes back as its line
+        return (f"“{_ITEM.match(line).group(1)}” is among your Active projects again: its page rides whole once you touch "
+                "it, and is named in one line until then")
     return f"“{_ITEM.match(line).group(1)}” is Active again — its README rides in your prompt from the next door"

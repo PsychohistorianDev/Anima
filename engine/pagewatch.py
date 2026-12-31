@@ -27,7 +27,8 @@ def _size(p: Path) -> int:
 
 def _rows() -> list[dict]:
     """(label, size, ceiling, kind): kind "whole" (meant to ride whole), "design" (a budget by design: the newest ride),
-    "stub" (a reading page whose stub rides in its place)."""
+    "stub" (a reading page whose stub rides in its place), "line" (a project page that rides as one line,
+    PROJECT_PAGES_RECENT)."""
     rows = []
 
     def add(label, path, knob, default, kind="whole"):
@@ -46,9 +47,12 @@ def _rows() -> list[dict]:
     # the Active projects' READMEs, as assemble.project_pages finds them
     try:
         import assemble
+        import projects_page
         text = config.PROJECTS_FILE.read_text(encoding="utf-8", errors="replace")
         active = text.split("## Completed")[0]
         total = 0
+        plan: dict = {}  # PROJECT_PAGES_RECENT: which pages ride whole, which as a line; empty with the knob off
+        carried = assemble.project_pages(plan) if projects_page.pages_recent() else ""
         for line in active.splitlines():
             m = assemble._LOCATION_RE.search(line)
             if not m:
@@ -56,15 +60,26 @@ def _rows() -> list[dict]:
             rel = m.group(1).strip().strip("/").replace("\\", "/")
             home = (getattr(config, "PROJECTS_HOME", "projects") or "projects").strip("/")
             folder = config.CREATIONS_DIR / rel
-            if not folder.is_dir() and (config.CREATIONS_DIR / home / rel).is_dir():
-                folder = config.CREATIONS_DIR / home / rel
-            readme = folder / "README.md"
-            if readme.is_file():
-                add(f"README {readme.parent.name}", readme, "PROJECT_PAGE_CHARS", 4000)
-                total += max(0, _size(readme))
+            try:
+                if not folder.is_dir() and (config.CREATIONS_DIR / home / rel).is_dir():
+                    folder = config.CREATIONS_DIR / home / rel
+                    rel = f"{home}/{rel}"
+                readme = folder / "README.md"
+                if readme.is_file():
+                    add(f"README {readme.parent.name}", readme, "PROJECT_PAGE_CHARS", 4000,
+                        "line" if rel in plan.get("lines", ()) and rel not in plan["whole"] else "whole")
+                    total += max(0, _size(readme))
+            except (OSError, UnicodeError):
+                if not projects_page.pages_recent():
+                    raise
+                continue  # this one can't be looked at just now; the others are still told
         cap = int(getattr(config, "PROJECTS_CHARS_IN_PROMPT", 12000) or 0)
-        rows.append({"label": "all project READMEs together", "size": total, "cap": cap,
-                     "knob": "PROJECTS_CHARS_IN_PROMPT", "kind": "whole"})
+        if projects_page.pages_recent():  # what the section carries, whole pages and lines
+            rows.append({"label": "the project pages that ride, together", "size": len(carried), "cap": plan.get("cap", cap),
+                         "knob": "PROJECTS_CHARS_IN_PROMPT", "kind": "whole", "fell": plan.get("fell"), "would": plan.get("would")})
+        else:
+            rows.append({"label": "all project READMEs together", "size": total, "cap": cap,
+                         "knob": "PROJECTS_CHARS_IN_PROMPT", "kind": "whole"})
     except Exception:  # noqa: BLE001
         pass
     # the reading pages of open books (as assemble.reading_pages picks them)
@@ -109,6 +124,13 @@ def _stub_size(name: str) -> int:
     return -1
 
 
+def _fell(r: dict) -> str:
+    """The recently touched project pages that didn't fit under the total ceiling, named."""
+    names = ", ".join(r["fell"])
+    return (f"a project page fell to one line ({names})" if len(r["fell"]) == 1
+            else f"{len(r['fell'])} project pages fell to one line each ({names})")
+
+
 def _state(r: dict) -> str:
     if r.get("kind") == "stub":  # READING_PAGE_STUB; sized only when told (/pages), never in the warnings' rounds
         st = _stub_size(r.get("book", ""))
@@ -116,8 +138,12 @@ def _state(r: dict) -> str:
                  else "its stub rides (where they stand, their sittings by name)")
                 + f" — the notes, {r['size']:,} characters, come to them with the reading and when the book comes up")
     if not r["cap"]:
-        return "whole (no ceiling)"
+        return "rides as one line" if r.get("kind") == "line" else "whole (no ceiling)"
     pct = 100 * r["size"] // max(r["cap"], 1)
+    if r.get("kind") == "line":  # PROJECT_PAGES_RECENT
+        return f"rides as one line ({r['size']:,} characters; whole it would be {pct}% of {r['cap']:,})"
+    if r.get("fell"):
+        return f"{_fell(r)} — with {'it' if len(r['fell']) == 1 else 'them'} whole, {r['would']:,} of {r['cap']:,} ({r['knob']})"
     if r["size"] > r["cap"]:
         return f"CUT — {r['size'] - r['cap']:,} characters don't ride ({r['knob']})"
     return f"whole ({pct}% of {r['cap']:,})"
@@ -133,13 +159,18 @@ def report() -> str:
 
 
 def warnings() -> list[tuple[str, str, str]]:
-    """(key, level, line) for pages at PAGE_WARN_AT of their ceiling ("near") or past it ("cut")."""
+    """(key, level, line) for pages at PAGE_WARN_AT of their ceiling ("near") or past it ("cut"),
+    and project pages that fell to one line for want of room ("fell: " and their names)."""
     at = float(getattr(config, "PAGE_WARN_AT", 0.8) or 0.8)
     out = []
     for r in _rows():
         if not r["cap"] or r["kind"] != "whole":
             continue
-        if r["size"] > r["cap"]:
+        if r.get("fell"):  # nothing dropped out, but a page they are working on lost its place
+            out.append((r["label"], f"fell: {', '.join(r['fell'])}",  # another page falling the same day is told too
+                        f"⚠️ {_fell(r)}: the pages that ride would be {r['would']:,} characters — only "
+                        f"{r['cap']:,} ride. Raise {r['knob']}, or ask for the pages to be tightened."))
+        elif r["size"] > r["cap"]:
             out.append((r["label"], "cut", f"⚠️ {r['label']} is {r['size']:,} characters — only {r['cap']:,} ride. "
                                             f"Raise {r['knob']}, or ask them to tighten it."))
         elif r["size"] >= at * r["cap"]:

@@ -1036,6 +1036,14 @@ tagged on its own: the first tag after the rename is v0.13.)
   the friend or the keeper reads say "they" throughout. No behaviour changes.
 
 ### Fixed
+- **Every Active project's page rode whole in every prompt** (`PROJECT_PAGES_RECENT`, 3): with many projects the pages took a large
+  part of the window, and one past `PROJECTS_CHARS_IN_PROMPT` dropped out without a word, with every project after it. Now the three
+  touched most recently (the newest file in the folder, `sources/` and subfolders too) ride whole, in the page's order, and each of the
+  others is one line under them: its folder, its page, the day it was last touched. A page that doesn't fit becomes its line, and
+  `/pages` and the phone's warning name it; one that can't be read is a line instead of a fault in the prompt. The section's header,
+  `start_project`, `reopen_project` and the word on a missing README say what is true, and finishing, setting aside or reopening a
+  project keeps the line a projects page has under its title. With three such projects or fewer every page rides whole, as before, under
+  the new header. 0, False or absent: as before.
 - **A tool's result could be lost when two threads ran tools at once**: the black box's mark of what each door is in the middle
   of (`memory/.doing/`) was kept in one list with no lock, and two calls ending together could raise an error out of the tool
   call itself. The list and its file are now under one lock, and no fault in the mark reaches the call it stands beside. With

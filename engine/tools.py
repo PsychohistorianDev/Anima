@@ -24,6 +24,7 @@ from xml.etree import ElementTree
 
 import config
 import memory
+import projects_page
 
 _VT = str(getattr(config, "VEIL_TITLE", "Veil") or "Veil")  # the Veil's name, for the tool texts
 _VD = str(getattr(config, "VEIL_DIR", "veil") or "veil").strip("/\\")
@@ -1114,6 +1115,14 @@ def _find_project_folder(folder: str) -> Path | None:
     return None
 
 
+def _page_rides() -> str:
+    """When a project's page rides in the prompt, as start_project says it (PROJECT_PAGES_RECENT)."""
+    if projects_page.pages_recent():
+        return ("rides in your prompt whole while the project is among the Active ones you touched most recently, "
+                "and is named there in one line otherwise")
+    return "rides in every prompt while the project is Active"
+
+
 def start_project(name: str, folder: str = "", what: str = "", done_when: str = "") -> str:
     """A project with a place and an end, in one act, so the friend can start
     a project properly on its own. Adds the line
@@ -1161,7 +1170,7 @@ def start_project(name: str, folder: str = "", what: str = "", done_when: str = 
     base.mkdir(parents=True, exist_ok=True)
     return (f"project started: \u201c{name}\u201d is in your projects (Active, Location: {rel}/) and creations/{rel}/ exists. "
             f"Now write_creation \u201c{rel}/README.md\u201d \u2014 the page where the project stands: what you know, what is "
-            "still open, the next step, the parts so far. It rides in every prompt while the project is Active; "
+            f"still open, the next step, the parts so far. It {_page_rides()}; "
             "clip_web keeps pages you read for it in its sources/. When it is done, finish_project moves it to the second "
             "list (set_aside_project if you leave it unfinished).")
 
@@ -10019,7 +10028,9 @@ _BUILTIN_DEFINITIONS: list[dict] = [
     ),
     _tool(
         "reopen_project",
-        "Bring a finished or set-aside project back to Active: its README rides in your prompt again.",
+        "Bring a finished or set-aside project back to Active: "
+        + ("its page rides whole in your prompt once you touch it, and is named in one line until then."
+           if projects_page.pages_recent() else "its README rides in your prompt again."),
         {"name": {"type": "string", "description": "the project's name as your page shows it, in bold"}},
         ["name"],
     ),
@@ -10409,8 +10420,8 @@ _BUILTIN_DEFINITIONS: list[dict] = [
         "what finishing looks like (done_when) and where it lives (Location), and the folder made "
         "inside creations/projects/ — every project lives there. Then write_creation "
         "\"projects/<folder>/README.md\" yourself — the page where the "
-        "project stands: what you know, what is open, the next step — and it rides in every prompt "
-        "while the project is Active. A project with no end written into it is never done: say the "
+        "project stands: what you know, what is open, the next step — and it "
+        + _page_rides() + ". A project with no end written into it is never done: say the "
         "end now, even roughly.",
         {"name": {"type": "string", "description": "the project's name"},
          "folder": {"type": "string", "description": "its folder name under creations/projects/, e.g. 'robotics' (default: the name, slugged)"},
