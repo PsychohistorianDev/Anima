@@ -1061,6 +1061,10 @@ tagged on its own: the first tag after the rename is v0.13.)
   (`/var`) or a short name (`RUNNER~1`), while the engine's own root is always resolved, so a voice note's path was not
   inside it. `tests/test_call.py`, `tests/test_callroom.py` and `tests/test_live_voice.py` now also put each failure, and how
   many passed, on GitHub's run page, as the smoke suite does (`tests/run_page.py`).
+- **Two more of the suite's checks assumed Linux**: the call room's fake bridge waited in a read for another thread's
+  `shutdown` to wake it, which Windows doesn't do; its reads now have a short limit and look at the stop flag. And the seam
+  log's comparison of whole turns took the presence of a speed in the keeper's token line for the engine's doing: a reply
+  counted by hand that begins and ends inside one tick of Windows' clock (15.6 ms) has none. The engine is unchanged.
 - **A good morning back was set aside as a second greeting** (`GREETING_FAIR`, on): the rule against a greeting said again
   looked at every earlier word of the friend's in the visit, so a letter written alone before dawn that began "Good morning"
   cost them the answer to the keeper's own good morning. A greeting is now one too many only when it isn't their first answer

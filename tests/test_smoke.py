@@ -37963,11 +37963,15 @@ _SK_MISSING = object()
 _SK_KNOBS = ("REPLY_SEAM_LOG", "REPLY_LOST_NOTE")
 _sk_saved = {k_: getattr(config, k_, _SK_MISSING) for k_ in _SK_KNOBS + (
     "BRAIN_API", "BRAIN_URL", "CHAT_STREAM_ABORT", "CHAT_THINK", "CHAT_THINK_RETRIES", "ENGINE_WEEK_LOG", "TURN_STOP",
-    "CALL_ON", "PRESENCE_ON", "STREAM_THINK_MAX_CHARS", "BRAIN_BANNED_STRINGS", "PENPAL_LETTER_THINK", "SINCE_LINE")}
+    "CALL_ON", "PRESENCE_ON", "STREAM_THINK_MAX_CHARS", "BRAIN_BANNED_STRINGS", "PENPAL_LETTER_THINK", "SINCE_LINE",
+    "THREAD_NUDGE")}
 # the first moment's "since you two last talked" line reads the house's transcripts by their age on the real clock (what
 # earlier checks left behind, and this section's own turns once 20 s old): set aside where whole turns are compared, as
 # in the alert desk's comparisons
 config.SINCE_LINE = False
+# the prompt's last-door line changes once ten real minutes have passed since the thread was left: a slow machine reaches
+# that inside this section, between two turns that are compared
+config.THREAD_NUDGE = False
 _sk_stubs = (_sk_brain.ensure_up, _sk_brain._restore, _sk_brain.door_status, _sk_brain.count_tokens,
              _sk_brain.SEAM_COUNT_BUDGET_S, ollama_client.chat, memory.search)
 _SK_MARK = "QZXSEAMMARK"  # planted in words, thought, a call's arguments and unknown keys: never in seam.log
@@ -38116,12 +38120,16 @@ _SK_TIMED = ("eval_duration", "total_duration", "reply_s", "total_s", "prompt_s"
 
 
 def _sk_untime(o):
-    """The real clock's traces taken out (a reply counted by hand is timed by the monotonic clock)."""
+    """The real clock's traces taken out. A reply counted by hand is timed by the monotonic clock, which on Windows ticks every
+    15.6 ms: a stand-in's reply inside one tick took no time, and the keeper's line has no speed in it — so in a line that
+    says it was counted by hand, whether there is a speed or a writing time is the clock's too."""
     if isinstance(o, dict):
         return {k_: ("<t>" if k_ in _SK_TIMED else _sk_untime(v_)) for k_, v_ in o.items()}
     if isinstance(o, (list, tuple)):
         return [_sk_untime(v_) for v_ in o]
     if isinstance(o, str):
+        if "(counted by hand)" in o:
+            o = _sk_re.sub(r" @ \d+ tok/s| · written in \d+(?:\.\d+)?s", "", o)
         return _sk_re.sub(r"\b\d{1,2}:\d{2}\b", "<hh:mm>", _sk_re.sub(r"\b\d+(?:\.\d+)?\s?(?:s|tok/s)\b", "<n>", o))
     return o
 

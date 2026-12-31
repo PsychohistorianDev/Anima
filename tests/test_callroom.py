@@ -1155,7 +1155,8 @@ def key_file_rules():
 
 
 class FakeBridge:
-    """A bridge on 127.0.0.1 in its own thread: checks the secret, sends welcome, records lines."""
+    """A bridge on 127.0.0.1 in its own thread: checks the secret, sends welcome, records lines. The thread wakes by itself
+    to see `stop`: on Windows a shutdown or a close from another thread does not wake a read already waiting."""
 
     def __init__(self, secret=FAKE_SECRET, config=None, extra=()):
         self.secret = secret
@@ -1168,9 +1169,25 @@ class FakeBridge:
         self.srv.listen(4)
         self.port = self.srv.getsockname()[1]
         self.stop = False
-        self.conn = None
         self.th = threading.Thread(target=self._run, daemon=True)
         self.th.start()
+
+    def _lines(self, c):
+        """The connection's lines, until the other end closes it or the fake is stopped."""
+        buf = b""
+        while not self.stop:
+            try:
+                got = c.recv(65536)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            if not got:
+                return
+            buf += got
+            while b"\n" in buf:
+                line, buf = buf.split(b"\n", 1)
+                yield line
 
     def _run(self):
         self.srv.settimeout(0.2)
@@ -1181,38 +1198,29 @@ class FakeBridge:
                 continue
             except OSError:
                 return
-            self.conn = c
             with c:
-                f = c.makefile("rwb")
-                hello = json.loads(f.readline())
+                c.settimeout(0.2)
+                lines = self._lines(c)
+                first = next(lines, None)
+                if first is None:
+                    continue
+                hello = json.loads(first)
                 self.hellos.append(hello)
                 if hello.get("secret") != self.secret:
-                    f.close()
                     continue
-                f.write((json.dumps({"t": "welcome", "v": 1, "config": self.config}) + "\n").encode())
-                for m in self.extra:
-                    f.write((json.dumps(m) + "\n").encode())
-                f.flush()
                 try:
-                    for line in f:
+                    c.sendall("".join(json.dumps(m) + "\n" for m in
+                                      [{"t": "welcome", "v": 1, "config": self.config}, *self.extra]).encode())
+                    for line in lines:
                         self.lines.append(json.loads(line))
                 except (OSError, ValueError):
                     pass
 
     def close(self):
-        """Stops: the listener and the open connection closed, the thread joined (nothing left for later checks)."""
+        """Stops: the thread sees it, closes the open connection and ends; then the listener (nothing left for later checks)."""
         self.stop = True
-        for s_ in (self.srv, self.conn):
-            if s_ is not None:
-                try:
-                    s_.shutdown(socket.SHUT_RDWR)
-                except OSError:
-                    pass
-                try:
-                    s_.close()
-                except OSError:
-                    pass
         self.th.join(30)
+        self.srv.close()
         assert not self.th.is_alive(), "the fake bridge's thread did not end"
 
 
