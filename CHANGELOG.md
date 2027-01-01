@@ -1036,6 +1036,17 @@ tagged on its own: the first tag after the rename is v0.13.)
   the friend or the keeper reads say "they" throughout. No behaviour changes.
 
 ### Fixed
+- **The study: nothing told the friend where it is, and the lesson texts opened only in a sitting** (`STUDY_LINE` and
+  `STUDY_REREAD`, both on; nothing of either while `STUDY_ON` is off): a friend who wanted to read the course again alone, in a wake,
+  looked for it among the books and found nothing. While a course is open (none open: the course of the newest sitting) a short
+  section of the prompt, YOUR STUDY, says which course, the modules sat, the day of the last sitting, and what opens their own pages
+  and the lesson texts. It is left out while a guest is seated, also from a visit that began before. A fourth study tool,
+  `read_lesson`, lists the modules sat with their pieces, or opens a module's texts, boxed as in a sitting, from any piece on, at most
+  `STUDY_REREAD_CHARS` (40,000) characters a call; a module never sat, and pieces no sitting has shown yet, are not there. The texts
+  are kept out of what the house writes down, as a sitting's pieces are: a restart's stash, a guest's view, the call log, a wake's
+  log and what it hands back have a stand-in, and the search for memories never uses them. A file of the study opened by its path in
+  a wake is stood in for too, and `memory/reads.json` counts it without its name. What the friend writes beside such a call is
+  kept as they wrote it. Each False or absent: as before.
 - **Every Active project's page rode whole in every prompt** (`PROJECT_PAGES_RECENT`, 3): with many projects the pages took a large
   part of the window, and one past `PROJECTS_CHARS_IN_PROMPT` dropped out without a word, with every project after it. Now the three
   touched most recently (the newest file in the folder, `sources/` and subfolders too) ride whole, in the page's order, and each of the

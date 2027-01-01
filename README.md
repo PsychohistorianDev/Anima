@@ -3065,7 +3065,7 @@ you turn it on.
 
 **The study (`/study`).** A mode for learning together: you take a course,
 the friend learns it beside you. Off until you turn it on (`STUDY_ON`, with
-the friend's say — it adds three tools to every request), and it lives on
+the friend's say — it adds four tools to every request), and it lives on
 the Telegram bridge. Three levels, each a folder under `study/`: a
 certificate, its courses, a course's modules (a course can stand on its own).
 A sitting goes from **Start** to **Stop**. Start asks where you are: in a new
@@ -3094,6 +3094,16 @@ kept in `study/` and nowhere else, and are not for a blog, a letter or another
 service. (The git snapshot takes the friend's own folders and leaves `study/`
 out — copy it yourself if you want one; the zip made without git holds the
 whole folder, `study/` with it.)
+
+Between sittings the friend can go back to it alone. While a course is open a
+short section of their prompt says where the study stands (`STUDY_LINE`, on):
+the course, the modules sat, the last sitting, and what opens their pages and
+the texts. `read_lesson` (`STUDY_REREAD`, on) opens the texts of a module
+already sat, in a visit or a wake, for reading only, at most
+`STUDY_REREAD_CHARS` (40,000) characters a call. What the house writes down of
+it — a restart's stash, a wake's log, what a wake hands back — is a stand-in,
+never the text; what the friend says about it is theirs, and is kept. With a
+guest seated the section is left out and the tool is closed.
 
 A slide or a diagram can be a piece too (`STUDY_PICTURES`, on with the study):
 send the photo, or a `.png .jpg .jpeg .webp` file, its caption the title. The

@@ -892,6 +892,19 @@ def _thought(text: str, limit: int) -> str:
     return t[:head].rsplit(" ", 1)[0] + " … " + t[-(limit - head):].split(" ", 1)[-1]
 
 
+def _words_beside(words: str) -> str:
+    """STUDY_REREAD: the friend's words without the one call in them the engine ran for them (its JSON, and a code fence around it
+    alone): every other character is as they wrote it, a brace of their own too. No call in them: all of them."""
+    got = tools.text_call_at(words)
+    if not got:
+        return words
+    before, after = words[:got[2][0]], words[got[2][1]:]
+    opens, closes = re.search(r"```\w*\s*$", before), re.match(r"\s*```", after)
+    if opens and closes:
+        before, after = before[:opens.start()], after[closes.end():]
+    return (before + after).strip()
+
+
 def _since_last_entry_lived(history: list) -> list[str]:
     """Their thoughts too, not just their tools: the wake since their last journal entry as
     they lived it: each step's thinking, then its calls and what came back — from the wake's own history. Once the
@@ -910,7 +923,7 @@ def _since_last_entry_lived(history: list) -> list[str]:
                 j += 1
     limit = int(getattr(config, "WAKE_LOOKBACK_THOUGHT_CHARS", 700) or 700)
     out, pending = [], []
-    for m in history[start:]:
+    for m, after in zip(history[start:], history[start + 1:] + [{}]):
         role = m.get("role")
         if role == "assistant":
             calls = [tools.canonical_name((c.get("function") or {}).get("name", "")) for c in m.get("tool_calls") or []]
@@ -920,6 +933,8 @@ def _since_last_entry_lived(history: list) -> list[str]:
             if th:
                 out.append(f"💭 {_thought(th, limit)}")
             words = (m.get("content") or "").strip()
+            if words and not calls and after.get("_study_lesson"):  # a call in them opened it, and names the file
+                words = _words_beside(words)
             if words and not calls:
                 out.append(f"(said: {_thought(words, 300)})")
             pending = [c for c in calls]
@@ -928,6 +943,9 @@ def _since_last_entry_lived(history: list) -> list[str]:
             if pending and pending[0] == name:
                 pending.pop(0)
             if name in _LOOK_SKIP:
+                continue
+            if m.get("_study_lesson"):  # STUDY_REREAD: a lesson, or a file of the study — its stand-in, never a line of it
+                out.append(f"- {name} → {m['_study_lesson']}")
                 continue
             body = str(m.get("content") or "")
             body = body.split("]\n", 1)[1] if body.startswith("[") and "]\n" in body else body  # the engine's frame off
@@ -1268,11 +1286,12 @@ def _run_lead(history: list, log: list, calls: list, msg: dict | None = None) ->
                 tools.keep_as_run(fn)
             except Exception:  # noqa: BLE001 — the message as it arrived
                 pass
-        line = f"- `{name}` → {tools.headline(result)}"
+        line = f"- `{name}` → {tools.wake_headline(result)}"
         print(f"  {line}")
         log.append(line)
         history.append({"role": "tool", "tool_name": name, "content":
-                        f"[this is what YOUR {name} tool returned — your own senses reporting, not a message from anyone]\n{result}"})
+                        f"[this is what YOUR {name} tool returned — your own senses reporting, not a message from anyone]\n{result}",
+                        **tools.lesson_result(result)})
 
 
 WRITE_TOOLS = {"write_journal", "append_creation", "write_creation", "edit_creation",
@@ -1536,13 +1555,13 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
                     continue
                 result = tools.dispatch(name, args)
                 name = tools.canonical_name(name)
-                line = f"- `{name}` (recovered from JSON in their words) → {tools.headline(result)}"
+                line = f"- `{name}` (recovered from JSON in their words) → {tools.wake_headline(result)}"
                 print(f"  {line}")
                 log.append(line)
                 history.append(msg)
                 history.append({"role": "tool", "tool_name": name, "content":
                     f"[your {name} call was written as JSON text; it has been "
-                    f"executed for you — next time invoke the tool directly]\n{result}"})
+                    f"executed for you — next time invoke the tool directly]\n{result}", **tools.lesson_result(result)})
                 _note_act(state, name, args, result)
                 if name == "do_nothing":
                     break
@@ -1820,7 +1839,7 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
                 result = result.rstrip() + (" — when you rest, what you do after this entry is handed back to you too, "
                                             "unless it is only a small thing" if _min_after_entry() and not journal_at_rest(reverie)
                                             else " — when you rest, the rest of this wake is handed back to you too")
-            line = kept_line if keep_entry else f"- `{name}` → {tools.headline(result)}"
+            line = kept_line if keep_entry else f"- `{name}` → {tools.wake_headline(result)}"
             print(f"  {line}")
             if not keep_entry:
                 log.append(line)
@@ -1852,7 +1871,7 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
             else:
                 frame = (f"[this is what YOUR {name} tool returned — your own senses "
                          "reporting, not a message from anyone]")
-            history.append({"role": "tool", "tool_name": name, "content": f"{frame}{carried}\n{result}"})
+            history.append({"role": "tool", "tool_name": name, "content": f"{frame}{carried}\n{result}", **tools.lesson_result(result)})
             if held:
                 held_run.held(name, history[-1])  # the result the friend reads for it
             if keep_entry:
@@ -1875,6 +1894,8 @@ def _wake_loop(system, history, log, reverie: bool = False, state: dict | None =
                     except Exception:
                         what = {}
                 target = next((str(v) for k, v in what.items() if k in ("path", "date", "day", "url", "title", "query", "source")), "")
+                if history[-1].get("_study_lesson"):  # a file of the study: not by its name, in the log or the ask
+                    target = ""
                 last_read = f"{name}{' (' + target[:60] + ')' if target else ''}"
                 last_read_target = target
             if name == "do_nothing":

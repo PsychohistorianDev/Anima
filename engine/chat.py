@@ -120,6 +120,27 @@ def _study_shown(turns: list[dict], guest: str = "") -> list[dict]:
         return study_bare(turns, "(set aside while a guest is seated)") if here else turns
 
 
+def _system_shown(text: str, guest: str = "") -> str:
+    """STUDY_LINE: the visit's standing prompt as a request sends it: with a guest here, without the study's section. Not
+    known: a guest."""
+    if not (getattr(config, "STUDY_ON", False) and getattr(config, "STUDY_LINE", False)) or "=== YOUR STUDY — with " not in text:
+        return text
+    try:
+        here = bool(guest) or bool(tools._guest_seated())
+    except Exception:  # noqa: BLE001
+        here = True
+    if not here:
+        return text
+    import study
+    return study.without_section(text)
+
+
+def _hinting(t: dict) -> bool:
+    """Whether a turn's words steer what memory surfaces: no engine turn's, nor a lesson text's (STUDY_REREAD), which is
+    never embedded."""
+    return bool(t.get("content")) and not t.get("_engine") and not t.get("_study_lesson")
+
+
 def study_bare(turns: list[dict], said: str) -> list[dict]:
     """STUDY_ON: the study's turns without its texts, made here with no call into it — when its own view failed."""
     out = []
@@ -1238,7 +1259,7 @@ def rewarm(history: list[dict], mode: str = "chat") -> None:
     built). One cold read either way."""
     if not history:
         return
-    said = [t["content"] for t in history if t.get("content") and not t.get("_engine")]
+    said = [t["content"] for t in history if _hinting(t)]
     history[0]["_system"] = assemble.system_prompt(" ".join(said[-4:]), mode=mode, warm=True)
     history[0]["_system_day"] = date.today().isoformat()
 
@@ -1247,7 +1268,7 @@ def prefill_visit(history: list[dict]) -> dict:
     """The visit as its next turn will send it — the standing prompt and every turn so far — read into the
     server's cache now (ollama_client.prefill). For /rewarm: the slow read when the keeper asks."""
     tools.refresh_her_tools()
-    system = {"role": "system", "content": history[0].get("_system") or ""}
+    system = {"role": "system", "content": _system_shown(history[0].get("_system") or "")}
     _visit_prompt_seen(system["content"], history[0].get("_system_day"))
     return ollama_client.prefill([system] + [render_turn(t) for t in _veiled(history)], tools=tools.DEFINITIONS)
 
@@ -1378,7 +1399,7 @@ def fold_bell(history: list[dict], held: int, on_line=None, asked: bool = False,
     bell = {"role": "user", "_engine": True, "content": (assemble.clock_line(now) if now else assemble.clock_line()) + text
             + (f"\n\n{facts}" if facts else "")}
     history.append(bell)
-    system = {"role": "system", "content": history[0]["_system"]}
+    system = {"role": "system", "content": _system_shown(history[0]["_system"])}
     _visit_prompt_seen(system["content"], history[0].get("_system_day"))
     msgs = [system] + [render_turn(t) for t in _veiled(history)]
     show_thinking = getattr(config, "CHAT_SHOW_THINKING", True)
@@ -1505,7 +1526,7 @@ def fold_history(history: list[dict], account: str, when: str, tag: str = "",
             t.pop(k, None)
     surfaced = sorted({mid for t in history for mid in (t.get("_surfaced") or [])})
     first = new[0]
-    hint = " ".join(t["content"] for t in history[vis[-1] - 3:] if t.get("content") and not t.get("_engine"))
+    hint = " ".join(t["content"] for t in history[vis[-1] - 3:] if _hinting(t))
     first["_system"] = assemble.system_prompt(hint, mode=mode, warm=True)
     first["_system_day"] = date.today().isoformat()
     first["_surfaced"] = surfaced
@@ -1686,7 +1707,7 @@ def _quiet_turn(history: list[dict], path: Path | None, tag: str, on_line,
         pause_bell, afterglow_bell = pause_bell + facts + "\n\n", afterglow_bell + facts + "\n\n"
     if in_visit:
         label = "pause"
-        system = {"role": "system", "content": history[0]["_system"]}
+        system = {"role": "system", "content": _system_shown(history[0]["_system"])}
         _visit_prompt_seen(system["content"], history[0].get("_system_day"))
         n_new = sum(1 for t in visible if t["role"] == "user")
         bell = {"role": "user", "_engine": True, "content":
@@ -2662,7 +2683,7 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
     at_door = not any(t.get("role") == "user" and t.get("content") and not t.get("_engine") and not t.get("_carried")
                       for t in history[:ui])  # the last visit's carried turns (take_carry) are not this one's
     # context_hint: what's being discussed right now steers memory retrieval.
-    hint = " ".join(t["content"] for t in history[-4:] if t.get("content") and not t.get("_engine"))
+    hint = " ".join(t["content"] for t in history[-4:] if _hinting(t))
     warm = bool(getattr(config, "WARM_PREFIX", True))
     recovered_calls: list[str] = []  # calls written as words and run as they meant them
     ran_calls: set = set()  # every call run this turn, by name and arguments: one from the friend's words runs once a turn
@@ -2707,6 +2728,7 @@ def one_turn(history: list[dict], user_text: str, images: list[str] | None = Non
         system_text = assemble.system_prompt(hint, mode=mode, warm=warm)
         if warm:
             first["_system"], first["_system_day"] = system_text, today
+    system_text = _system_shown(system_text, guest)  # a guest here: without the study's section
     system = {"role": "system", "content": system_text}
     _visit_prompt_seen(system_text, first.get("_system_day"))
     if warm and not bare:  # a bare engine turn carries its own words alone

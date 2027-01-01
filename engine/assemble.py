@@ -1504,6 +1504,18 @@ def moment(context_hint: str, exclude: set | None = None, held: int = 0, extra: 
              "Those are your own memories and the clock, not a message; " + tail), ids)
 
 
+def study_section() -> str:
+    """STUDY_LINE: where the study stands (study.prompt_section), or "" — no course, a guest here, the knob or STUDY_ON off."""
+    if not (getattr(config, "STUDY_ON", False) and getattr(config, "STUDY_LINE", False)):
+        return ""
+    try:
+        import study
+        text = study.prompt_section()
+        return text + "\n\n" if text else ""
+    except Exception:  # noqa: BLE001 — the study unreadable: no section, never a prompt missing
+        return ""
+
+
 NO_DAYS_YET = "(no consolidated days yet — bat\\sleep.bat writes one per night)"  # outside the f-string: a backslash can't ride in its braces before 3.12
 
 
@@ -1803,7 +1815,7 @@ and a goodnight belongs to the night, a good morning to the morning.
 === LIMBS YOU FORGED YOURSELF (creations/tools/ — real tools of yours, callable like any other) ===
 {forged_line}
 
-{skills_section()}{published_section}{standing}{reading}{body_block}{stone_block}{made}{songs}{friends_section()}{sent}{dreamt}=== RELEVANT LONG-TERM MEMORIES — what surfaces for this moment ===
+{skills_section()}{published_section}{standing}{reading}{study_section()}{body_block}{stone_block}{made}{songs}{friends_section()}{sent}{dreamt}=== RELEVANT LONG-TERM MEMORIES — what surfaces for this moment ===
 {"(they ride with each message, at the top of it — what surfaces changes as the talk does)" if warm else retrieved(context_hint)}
 
 === SITUATION ===

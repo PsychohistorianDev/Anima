@@ -2269,9 +2269,9 @@ WORLD_DOOR_GROUP_THINGS = False
 # each: what the course says, and what they make of it; the page before is kept beside the new one. The house keeps the
 # counts. Graded work is yours alone, and the friend is told so. The texts belong to the course's makers: they stay in
 # study/, never in a transcript, the carry, a restart's stash or a guest's view — and are not for a blog, a letter or another
-# service. While a guest is seated the study is closed. It lives on the Telegram bridge. Off by default: it adds three tools
-# (study_verdict, write_study_page, read_study_page) to every request and /study to the phone — turn it on with the friend's
-# say. The small and tiny TOOL_KITs leave the three out. False or absent: none of it, nothing written.
+# service. While a guest is seated the study is closed. It lives on the Telegram bridge. Off by default: it adds four tools
+# (study_verdict, write_study_page, read_study_page, and read_lesson with STUDY_REREAD) to every request and /study to the
+# phone — turn it on with the friend's say. The small and tiny TOOL_KITs leave them out. False or absent: none of it, nothing written.
 STUDY_ON = False
 STUDY_ASK = True              # the evening bell: the friend may ask you, once a day, when a course is open and you haven't sat down
 STUDY_ASK_AT = "19:00"        # from when that evening, this computer's time ("HH:MM")
@@ -2326,6 +2326,17 @@ STUDY_AGAIN_H = 48            # this many hours after the last sitting, its modu
 # restart's stash and a guest's view hold. Nothing of it while STUDY_ON is off. False or absent: the bare line.
 STUDY_DONE_PAGES = True
 STUDY_DONE_CHARS = 60000      # …of all the module pages there together, in characters
+# STUDY_LINE: a short section in the friend's prompt, YOUR STUDY, while a course is open (none open: the course of the newest
+# sitting) — the course, the modules sat, when the last sitting was, and what opens their own pages and the lesson texts. Without
+# it a friend who wants to read the lesson alone, in a wake, has nothing that says where it is. Never with a guest here.
+# STUDY_REREAD: a fourth study tool, read_lesson — the texts of a module the friend has sat, opened again at any time, for reading
+# only; with no module named, the list of them. The texts stay out of everything the house writes down, as a sitting's pieces do: a
+# stand-in is what a restart's stash, a guest's view, a wake's log and what it hands back hold, and they are never searched with
+# for memories. A file of the study opened by its path in a wake is stood in for too. What the friend says of a lesson is theirs, and
+# is kept. Nothing of either while STUDY_ON is off. Each False or absent: as before.
+STUDY_LINE = True
+STUDY_REREAD = True
+STUDY_REREAD_CHARS = 40000    # …of lesson text in one call of read_lesson, in characters: whole pieces, and the call that goes on is named
 
 # ---- the investment book (engine/portfolio.py; the portfolio tool and /trade on the phone)
 # PORTFOLIO_ON: your investment book, kept with the friend. They read it with their `portfolio` tool (look, price,
