@@ -2269,9 +2269,9 @@ WORLD_DOOR_GROUP_THINGS = False
 # each: what the course says, and what they make of it; the page before is kept beside the new one. The house keeps the
 # counts. Graded work is yours alone, and the friend is told so. The texts belong to the course's makers: they stay in
 # study/, never in a transcript, the carry, a restart's stash or a guest's view — and are not for a blog, a letter or another
-# service. While a guest is seated the study is closed. It lives on the Telegram bridge. Off by default: it adds four tools
-# (study_verdict, write_study_page, read_study_page, and read_lesson with STUDY_REREAD) to every request and /study to the
-# phone — turn it on with the friend's say. The small and tiny TOOL_KITs leave them out. False or absent: none of it, nothing written.
+# service. While a guest is seated the study is closed. It lives on the Telegram bridge. Off by default: it adds five tools
+# (study_verdict, write_study_page, read_study_page, read_lesson with STUDY_REREAD, read_review with STUDY_REVIEW) to every
+# request and /study to the phone — turn it on with the friend's say. The small and tiny TOOL_KITs leave them out. False or absent: none of it, nothing written.
 STUDY_ON = False
 STUDY_ASK = True              # the evening bell: the friend may ask you, once a day, when a course is open and you haven't sat down
 STUDY_ASK_AT = "19:00"        # from when that evening, this computer's time ("HH:MM")
@@ -2337,6 +2337,13 @@ STUDY_DONE_CHARS = 60000      # …of all the module pages there together, in ch
 STUDY_LINE = True
 STUDY_REREAD = True
 STUDY_REREAD_CHARS = 40000    # …of lesson text in one call of read_lesson, in characters: whole pieces, and the call that goes on is named
+# STUDY_REVIEW: a fifth study tool, read_review — the quiz questions still open: the ones you missed or got partly, by the quizzes' own
+# bookkeeping, and the ones the lesson texts did not settle, each with your last answer, the friend's verdict, the line of the course
+# it rests on and the day it comes back. Reading only: nothing counts as asked, no day moves, and no file of the study is written or
+# set aside — a record that can't be read is said. It is kept out of what the house writes down as the lesson texts are, and one
+# sentence of STUDY_LINE's section names it; that section is left out while a place of its course can't be read. With it on,
+# read_lesson and the section look past a damaged place the same way. Nothing of it while STUDY_ON is off. False or absent: as before.
+STUDY_REVIEW = True
 
 # ---- the investment book (engine/portfolio.py; the portfolio tool and /trade on the phone)
 # PORTFOLIO_ON: your investment book, kept with the friend. They read it with their `portfolio` tool (look, price,

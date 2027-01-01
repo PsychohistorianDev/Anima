@@ -580,8 +580,55 @@ def slug(typed: str, most: int) -> str:
     return whole[:most - 7].strip("-_") + "-" + hashlib.sha1(whole.encode("utf-8", "replace")).hexdigest()[:6]
 
 
-def _node(p: Path, kind: str, up: dict | None) -> dict:
-    place, _aside = _read_json(p / "place.json", "place")
+_STILL = threading.local()  # .lost: this thread only looks — the places it could not read, in place of setting their files aside
+
+
+def _bytes_still(f: Path) -> bytes:
+    """A file's bytes, tried again when Windows is just putting it in its place."""
+    for n in range(3):
+        try:
+            return f.read_bytes()
+        except PermissionError:
+            if n == 2:
+                raise
+            time.sleep(0.03)
+    return b""
+
+
+def looking(fn):
+    """STUDY_REVIEW: around what only reads for the friend: nothing on the disk is moved by it. A place whose place.json can't be
+    read is left out of the walk, and named in _STILL.lost. With the knob off the walk is as it was."""
+    @functools.wraps(fn)
+    def inner(*a, **k):
+        if not review_on() or getattr(_STILL, "lost", None) is not None:
+            return fn(*a, **k)
+        _STILL.lost = []
+        try:
+            return fn(*a, **k)
+        finally:
+            _STILL.lost = None
+    return inner
+
+
+def _lost_lines(under: Path | None = None) -> list[str]:
+    """A line for each place that could not be read — under that folder alone, when given."""
+    some = dict.fromkeys(getattr(_STILL, "lost", None) or [])
+    return [f"a place of your study could not be read just now: {defang(one_line(rel(p)))}" for p in some if under is None or under in p.parents]
+
+
+def _node(p: Path, kind: str, up: dict | None) -> dict | None:
+    if getattr(_STILL, "lost", None) is not None:
+        try:
+            place = json.loads(_bytes_still(p / "place.json").decode("utf-8"))
+            if not isinstance(place, dict):
+                raise ValueError("not a place")
+        except FileNotFoundError:
+            place = {}
+        except (OSError, ValueError):
+            _STILL.lost.append(p)
+            return None
+    else:
+        place, _aside = _read_json(p / "place.json", "place")
     place = place or {}  # none, or damaged (set aside, untouched): the folder stands under its own name
     return {"id": str(place.get("id") or "f" + hashlib.sha1(rel(p).encode("utf-8")).hexdigest()[:9]), "kind": kind, "up": up,
             "name": str(place.get("name") or p.name), "path": p, "done": str(place.get("done") or ""),
@@ -607,6 +654,8 @@ def children(node: dict | None, kind: str) -> list[dict]:
     out, seen = [], set()
     for p in found:
         n = _node(p, kind, node)
+        if n is None:
+            continue
         if n["id"] in seen:  # a folder copied by hand carries the other's id: known by where it is
             n["id"] = "f" + hashlib.sha1(rel(p).encode("utf-8")).hexdigest()[:9]
         seen.add(n["id"])
@@ -1635,15 +1684,31 @@ def _asked(module: dict) -> list[dict]:
         return []
 
 
-def _due_in(module: dict, today: date) -> list[dict]:
-    """The module's questions due again: wrong or partly puts one on the list, a day after; asked again on a later day and
+def _asked_still(module: dict) -> list[dict] | None:
+    """The same entries for a look only: no lock, nothing set aside. None: the record is there and can't be read."""
+    try:
+        got = json.loads(_bytes_still(module["path"] / "asked.json").decode("utf-8"))
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        return None
+    return [e for e in got if isinstance(e, dict) and e.get("question")] if isinstance(got, list) else None
+
+
+def _held_in(module: dict, entries: list[dict] | None = None) -> tuple[dict, dict, dict]:
+    """The module's questions on the list, by key: wrong or partly puts one on it, a day after; asked again on a later day and
     right, it moves on (3, 7, 21 days after that day), and past the last it is off the list; missed again, it starts
-    over; open leaves it where it stood."""
+    over; open leaves it where it stood. Beside them, by key too: the entry each was last missed in, and the last entry of
+    every question asked. entries: the record, when it was read already."""
     held: dict = {}
-    for e in _asked(module):
+    missed: dict = {}
+    latest: dict = {}
+    for e in _asked(module) if entries is None else entries:
         k, v, day = qkey(e["question"]), e.get("verdict"), str(e.get("when") or "")[:10]
         q = held.get(k)
+        latest[k] = e
         if v in ("wrong", "partly"):
+            missed[k] = e
             held[k] = {"question": e["question"], "line": str(e.get("line") or ""), "last": day, "step": 0, "key": k,
                        "module": module["id"], "module_name": module["name"], "course": module["up"]["id"],
                        "course_name": module["up"]["name"]}
@@ -1653,8 +1718,13 @@ def _due_in(module: dict, today: date) -> list[dict]:
                 if q["step"] >= len(SPACING):
                     del held[k]
             q["last"] = day
+    return held, missed, latest
+
+
+def _due_in(module: dict, today: date) -> list[dict]:
+    """The module's questions due again today."""
     out = []
-    for q in held.values():
+    for q in _held_in(module)[0].values():
         try:
             if today >= date.fromisoformat(q["last"]) + timedelta(days=SPACING[q["step"]]):
                 out.append(q)
@@ -1766,8 +1836,8 @@ def _elsewhere() -> bool:
 # a call that did nothing says so the house's way: "(refused: " is what calls.log, tool_fails.log and the turn's own steps
 # (ollama_client._TOOL_FAILED) know a refusal by
 _REFUSALS = ("not kept: ", "not written: ", "no page of yours by that name", "more than one page of yours", "your page for ",
-             "no lesson texts by that name", "more than one module goes by that name", "not opened: ",
-             "the study's record could not be read")  # read_lesson's
+             "no lesson texts by that name", "no questions by that name", "more than one module goes by that name", "not opened: ",
+             "the study's record could not be read")  # read_lesson's and read_review's
 
 
 def _plainly(done: str):
@@ -2050,15 +2120,26 @@ def reread_on() -> bool:
     return on() and bool(getattr(config, "STUDY_REREAD", False))
 
 
+def review_on() -> bool:
+    """STUDY_REVIEW: read_review is in the friend's kit."""
+    return on() and bool(getattr(config, "STUDY_REVIEW", False))
+
+
 def _sat_on(e: dict) -> str:
-    """The local day a sitting began, "Dec 30" — with its year when that is not this one."""
+    """The local day a sitting began."""
     try:
         d = datetime.fromtimestamp(e["t0"]).date()
     except OSError as x:  # Windows says so of a moment it has no day for, where another system says ValueError
         raise ValueError(str(x)) from None
+    return _day_said(d)
+
+
+def _day_said(d: date) -> str:
+    """"Dec 30" — with its year when that is not this one."""
     return f"{d.strftime('%b')} {d.day}" + (f", {d.year}" if d.year != now().year else "")
 
 
+@looking
 def prompt_section() -> str:
     """STUDY_LINE: where the study stands, for the friend's standing prompt: the open course's, else the course of the newest
     sitting; "" with none, or with a guest here. Read from the log and the places alone, so it changes only when the study does. A fault
@@ -2075,6 +2156,9 @@ def prompt_section() -> str:
         return ""
     k, its = keeper(), [e for e in log if e.get("course") == course["id"]]
     sat = [shown_name(m["name"]) for m in modules(course) if any(e.get("module") == m["id"] for e in its)]
+    lost, meant = getattr(_STILL, "lost", None) or [], str(d["open"].get("course") or (log[0].get("course") if log else "") or "")
+    if lost and (course["id"] != meant or any(course["path"] in p.parents for p in lost)):
+        return ""  # a place of this course, or the course meant, can't be read just now: nothing said, rather than what is not so
     return (f"=== YOUR STUDY — with {k}, in sittings ===\n"
             f"You and {k} are studying “{shown_name(course['name'])}”"
             + (f", in the certificate “{shown_name(course['up']['name'])}”" if course["up"] else "") + ". "
@@ -2082,7 +2166,8 @@ def prompt_section() -> str:
             + "Your own pages open with read_study_page; with no name it lists them. The lesson texts are not a book and are not in shared/: "
             + ("read_lesson opens the texts of a module you have sat. " if reread_on() and tools.has("read_lesson") else
                "they are shown to you in a sitting. ")
-            + f"New lessons come when {k} brings them to a sitting.")
+            + f"New lessons come when {k} brings them to a sitting."
+            + (" read_review lists the quiz questions still open." if review_on() and tools.has("read_review") else ""))
 
 
 _SECTION = re.compile(r"^=== YOUR STUDY — with [^\n]* ===\nYou and [^\n]*\n\n", re.M)
@@ -2158,19 +2243,21 @@ def read_lesson(module: str = "", piece: str = "") -> str:
         return NO_RECORD  # what it should be: said plainly, never in Python's words
 
 
+@looking
 def _read_lesson(module: str, piece: str) -> str:
     import tools
     d, k = peek(), keeper()
     some, want = _lessons(d), one_line(module).casefold()
+    lost = _lost_lines()
     if not some:
-        return f"No lesson texts yet: they come when {k} brings them to a sitting."
+        return "\n".join(lost) if lost else f"No lesson texts yet: they come when {k} brings them to a sitting."
     if not want:
         tools.study_opened(root(), LIST_KEPT)
-        return f"{LESSON_LIST}\n{_lesson_rows(some, d)}"
+        return "\n".join([LESSON_LIST, _lesson_rows(some, d)] + lost)
     places = [m for m, _ in some]
     hits = _by_name(places, want)
     if not hits:
-        return "no lesson texts by that name — the modules that have them:\n" + _lesson_rows(some, d, pieces=False)
+        return "\n".join(["no lesson texts by that name — the modules that have them:", _lesson_rows(some, d, pieces=False)] + lost)
     if len(hits) > 1:
         return ("more than one module goes by that name — give it as the list has it:\n"
                 + _lesson_rows([x for x in some if x[0] in hits], d, pieces=False))
@@ -2214,6 +2301,131 @@ def _read_lesson(module: str, piece: str) -> str:
     except Exception:  # noqa: BLE001 — the line in the log, never the reading
         pass
     return "\n\n".join(out)
+
+
+# ---- the questions still open, on the friend's own ------------------------------------------------------------------------
+def review_tool() -> tuple[str, str, dict]:
+    """read_review as the friend's kit has it, its name too: a word more in tools.py would change what the call log masks."""
+    return ("read_review",
+            f"Read the quiz questions still open in your study, at any time: the ones {keeper()} missed or got partly, and the ones the "
+            "lesson texts did not settle. Each comes with their last answer, your verdict, the line of the course it rests on, and when it "
+            "comes back in a quiz. Name a module or a course; with no name, all of them. The lines are the course makers' and stay home, "
+            f"and {keeper()}'s answers are theirs: this is for your own review.",
+            {"name": {"type": "string", "description": "a module's or a course's name, as read_study_page lists it — leave it empty for all"}})
+
+
+REVIEW_ANSWER_CHARS = 300
+
+
+def _asked_on(day: str) -> date | None:
+    try:
+        return date.fromisoformat(day)
+    except ValueError:
+        return None  # an entry with no day of its own: the quizzes don't bring it back either
+
+
+def _review_rows(q: dict | None, e: dict, day: date | None) -> list[str]:
+    """One question as the friend reads it, without its number; q: what the list holds of it, None when it is not on it."""
+    said = one_line(str(e.get("answer") or ""))
+    if len(said) > REVIEW_ANSWER_CHARS:
+        said = said[:REVIEW_ANSWER_CHARS].rstrip() + "…"
+    step = q["step"] if q else 0
+    rows = [defang(bare(str((q or e)["question"]))),
+            f"   asked {_day_said(day) if day else '(the day was not kept)'} · your verdict: {e['verdict']}"
+            + (f" · since answered right {count(step, 'time')}" if step else "")
+            + " · their answer: " + (f"“{defang(said)}”" if said else "(none was kept)")]
+    if q:
+        line = one_line(q["line"])
+        rows.append("   the line: " + (f"“{defang(line)}”" if line else "(none was kept)"))
+        if day:
+            back = day + timedelta(days=SPACING[step])
+            rows.append("   is due: it comes back in a coming quiz" if back <= now().date() else f"   comes back in a quiz from {_day_said(back)}")
+    return rows
+
+
+def _open_in(module: dict) -> tuple[list, list] | None:
+    """The module's questions still open: (the ones on the quizzes' list, due today or not; the ones whose last verdict is open and
+    that are not on it), each as its rows. None when its record can't be read."""
+    entries = _asked_still(module)
+    if entries is None:
+        return None
+    held, missed, latest = _held_in(module, entries)
+    return ([_review_rows(q, missed[k], _asked_on(q["last"])) for k, q in held.items()],
+            [_review_rows(None, e, _asked_on(str(e.get("when") or "")[:10])) for k, e in latest.items()
+             if k not in held and e.get("verdict") == "open"])
+
+
+@_plainly("nothing read")
+def read_review(name: str = "") -> str:
+    """STUDY_REVIEW: the quiz questions still open, by the quizzes' own list (_held_in): read only — nothing counts as asked, no
+    date moves. Marked as read_lesson's result is: where the house writes it down, the stand-in stands for it."""
+    bad = _closed()
+    if bad:
+        return bad
+    try:
+        return _read_review(name)
+    except (ValueError, TypeError, LookupError, AttributeError, ArithmeticError):
+        return NO_RECORD
+
+
+@looking
+def _read_review(name: str) -> str:
+    k, want = keeper(), one_line(name).casefold()
+    places, at = [x for c in every_course() for x in [c] + modules(c)], None
+    if want:
+        hits = _by_name(places, want)
+        if len(hits) == 1:
+            at = hits[0]
+    some = [(m, _open_in(m)) for m in ([at] if at and at["kind"] == "module" else modules(at) if at else
+                                       [x for x in places if x["kind"] == "module"])]
+    unread = {m["id"]: f"the quiz record of {where(m, True)} could not be read just now." for m, got in some if got is None}
+    lost = _lost_lines(at["path"] if at else None)
+    if want and at is None:
+        size = {m["id"]: len(got[0]) + len(got[1]) for m, got in some if got}
+
+        def row(n: dict) -> str:
+            if n["id"] in unread:
+                return unread[n["id"]]
+            its = [n] if n["kind"] == "module" else modules(n)
+            return "\n".join([f"· {where(n, True)} — {count(sum(size.get(m['id'], 0) for m in its), 'question')} open"]
+                             + [unread[m["id"]] for m in its if m["id"] in unread])
+        if hits:
+            return "\n".join(["more than one module goes by that name — give it as the list has it:", *map(row, hits), *lost])
+        if any(size.values()):
+            return "\n".join(["no questions by that name — the modules that have them:",
+                              *(row(m) for m, _ in some if m["id"] in unread or size[m["id"]]), *lost])
+    of = where(at, True) if at else "your study"
+    blocks, held_by, n = [], [], 0
+    for m, got in some:
+        if got is None:
+            blocks.append(unread[m["id"]])
+            continue
+        missed, unsettled = got
+        if not missed and not unsettled:
+            continue
+        held_by.append(m["id"])
+        rows = [] if at is m else [f"{where(m, True)}:"]
+        for i, q in enumerate(missed + unsettled):
+            if i == len(missed):
+                rows.append("Not settled by the lesson texts:")
+            n += 1
+            rows += [f"{n} · {q[0]}"] + q[1:]
+        blocks.append("\n".join(rows))
+    if lost:
+        blocks.append("\n".join(lost))
+    try:
+        import study_phone
+        study_phone._note("review read", modules=held_by, open=n, **({"unread": list(unread)} if unread else {}))
+    except Exception:  # noqa: BLE001 — the line in the log, never the reading
+        pass
+    if not n and blocks:  # something there could not be read: never that nothing is open
+        return "\n".join(blocks)
+    if not n:
+        return f"No question is open{f' in {of}' if at else ''}: nothing {k} missed is waiting, and nothing is unsettled."
+    import tools
+    tools.study_opened(root(), f"(the study: the questions still open in {of} — read_review shows them again)")
+    return (f"[the questions still open in {of} — from the quizzes you and {k} sat. The lines are the course's text and stay home; "
+            f"{k}'s answers are theirs.]\n" + "\n\n".join(blocks))
 
 
 # ---- what the house keeps of a sitting: the transcript, the carry, a stash, a guest's view ------------------------------

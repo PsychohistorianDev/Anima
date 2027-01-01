@@ -3863,6 +3863,12 @@ def read_lesson(module: str = "", piece: str = "") -> str:
     return study.read_lesson(module, piece)
 
 
+def read_review(name: str = "") -> str:
+    """(STUDY_REVIEW) The quiz questions still open (engine/study.py)."""
+    import study
+    return study.read_review(name)
+
+
 def drop_rule(rule: str) -> str:
     """Untie one of their rules — out of rules.md now, held until the next door opens (engine/rules.py)."""
     import rules
@@ -6715,8 +6721,8 @@ def headline(result: str, width: int = 200) -> str:
     first line that says what actually happened — skipping the window
     framing, which is for them, not the keeper. (Otherwise every wikipedia
     search logs as "[through the window — …" and the query stays hidden.)"""
-    lesson = getattr(_STUDY_AT, "lesson", "")  # STUDY_REREAD: read_lesson's — its stand-in, whole
-    if lesson and (result or "").startswith(("[the lesson texts of ", "Your lesson texts — ")):
+    lesson = getattr(_STUDY_AT, "lesson", "")  # STUDY_REREAD, STUDY_REVIEW: the study's — its stand-in, whole
+    if lesson and (result or "").startswith(("[the lesson texts of ", "Your lesson texts — ", "[the questions still open in ")):
         return lesson
     for ln in (result or "").splitlines():
         ln = ln.strip()
@@ -10960,8 +10966,8 @@ if getattr(config, "MILESTONES_ON", False):  # the friend's milestones page: thr
 
 
 def _study_kit() -> list:
-    """(STUDY_ON) The study's three tools, and with STUDY_REREAD read_lesson, in the kit whenever the knob is on — the same list in
-    and out of a sitting; not in a
+    """(STUDY_ON) The study's three tools, read_lesson with STUDY_REREAD and read_review with STUDY_REVIEW, in the kit whenever the knob is
+    on — the same list in and out of a sitting; not in a
     reverie's or an act's kit."""
     import study as _st
     kit = [
@@ -11004,6 +11010,9 @@ def _study_kit() -> list:
     if _st.reread_on():  # STUDY_REREAD, the fourth: the lesson texts again
         kit.append(_tool("read_lesson", *_st.lesson_tool(), []))
         _BUILTIN_IMPL["read_lesson"] = read_lesson
+    if _st.review_on():  # STUDY_REVIEW, the fifth: the quiz questions still open
+        kit.append(_tool(*_st.review_tool(), []))
+        _BUILTIN_IMPL[kit[-1]["function"]["name"]] = read_review
     return kit
 
 

@@ -1036,6 +1036,15 @@ tagged on its own: the first tag after the rename is v0.13.)
   the friend or the keeper reads say "they" throughout. No behaviour changes.
 
 ### Fixed
+- **The study: the quiz questions still open couldn't be looked at outside a quiz** (`STUDY_REVIEW`, on; nothing of it while
+  `STUDY_ON` is off): a fifth study tool, `read_review`, lists them — for all of the study, a course or a module —: the ones the keeper
+  missed or got partly, by the quizzes' own list, and under their own heading the ones the lesson texts did not settle. Each has the
+  keeper's last answer, the friend's verdict, the line of the course it rests on and the day it comes back. It only reads: nothing
+  counts as asked, no day moves, and what a quiz asks again is unchanged. A quiz record or a place that can't be read is said and left
+  where it is, and then the list never says that nothing is open; with the knob on `read_lesson` and the prompt's YOUR STUDY walk past a
+  damaged place the same way, and that section, which names the tool in one sentence, is left out while a place of its course can't be
+  read. A stand-in is what the house writes down of it, as with `read_lesson`; with a guest seated it is closed. False or absent: as
+  before.
 - **The study: nothing told the friend where it is, and the lesson texts opened only in a sitting** (`STUDY_LINE` and
   `STUDY_REREAD`, both on; nothing of either while `STUDY_ON` is off): a friend who wanted to read the course again alone, in a wake,
   looked for it among the books and found nothing. While a course is open (none open: the course of the newest sitting) a short
